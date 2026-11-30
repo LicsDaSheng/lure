@@ -3021,21 +3021,23 @@ dependencies = [
  "gpui-ce",
  "gpui_ce_platform",
  "image",
- "lure-pty",
+ "lure-pi-runtime",
  "rio-graphics",
  "rio-vt",
  "serde",
  "serde_yaml",
  "smallvec",
  "tempfile",
+ "thiserror 2.0.20",
  "tokio",
 ]
 
 [[package]]
-name = "lure-pty"
+name = "lure-pi-runtime"
 version = "0.4.0"
 dependencies = [
  "portable-pty",
+ "tempfile",
  "thiserror 2.0.20",
  "tokio",
 ]

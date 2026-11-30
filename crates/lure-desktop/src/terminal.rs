@@ -1,40 +1,22 @@
 //! ANSI/VT 字节流的纯 Rust 终端模型。
 
-use crate::theme::Theme;
+pub(crate) mod palette;
+pub use palette::TerminalPalette;
 
-pub const TERMINAL_FONT_FAMILY: &str = "JetBrainsMono Nerd Font Mono";
-pub const TERMINAL_FONT_FALLBACKS: [&str; 4] = [
-    "Sarasa Mono SC",
-    "PingFang SC",
-    "Hiragino Sans GB",
-    "Apple Color Emoji",
-];
-pub const CELL_WIDTH: f32 = 8.0;
-pub const CELL_HEIGHT: f32 = 16.0;
-const CELL_WIDTH_PX: u32 = 8;
-const CELL_HEIGHT_PX: u32 = 16;
-pub const TITLEBAR_HEIGHT: f32 = 48.0;
-pub const TERMINAL_PADDING: f32 = 16.0;
-/// 窗口外框描边宽度，两侧合计占用可视宽度/高度。
-pub const WINDOW_BORDER: f32 = 1.0;
-/// 单张终端图片解码后的像素字节上限（RGBA，约 4096 × 1024）。
-pub const MAX_GRAPHIC_BYTES: usize = 16 * 1024 * 1024;
-/// 每个项目会话的图片纹理内存上限。
-pub const GRAPHICS_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
-/// 全应用所有项目会话合计的图片纹理内存上限。
-pub const GLOBAL_GRAPHICS_MEMORY_LIMIT: usize = 256 * 1024 * 1024;
-
-#[must_use]
-pub fn terminal_font() -> gpui::Font {
-    let mut font = gpui::font(TERMINAL_FONT_FAMILY);
-    font.fallbacks = Some(gpui::FontFallbacks::from_fonts(
-        TERMINAL_FONT_FALLBACKS
-            .iter()
-            .map(ToString::to_string)
-            .collect(),
-    ));
-    font
+/// Shared cell metrics for the terminal core, PTY winsize and GPUI geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellMetrics {
+    pub width: u16,
+    pub height: u16,
 }
+pub const CELL_METRICS: CellMetrics = CellMetrics {
+    width: 8,
+    height: 16,
+};
+pub const CELL_WIDTH: f32 = CELL_METRICS.width as f32;
+pub const CELL_HEIGHT: f32 = CELL_METRICS.height as f32;
+// Rio decoded-image storage is distinct from the display texture budget.
+const DECODED_GRAPHICS_LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalCell {
@@ -137,92 +119,9 @@ impl HoverLink {
     }
 }
 
-/// 终端字符网格在窗口中的几何位置。
-///
-/// 终端内容区相对窗口左上角的偏移由标题栏、可选侧栏与终端区域内边距决定，
-/// 与 `terminal_size_for_viewport` 使用同一口径，避免命中测试与网格换算错位。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TerminalGeometry {
-    origin_x: f32,
-    origin_y: f32,
-    rows: u16,
-    columns: u16,
-}
-
-impl TerminalGeometry {
-    #[must_use]
-    pub fn new(sidebar_width: f32, rows: u16, columns: u16) -> Self {
-        // 终端区域四周内边距各占 `TERMINAL_PADDING` 的一半。
-        let inset = TERMINAL_PADDING / 2.0;
-        Self {
-            origin_x: sidebar_width + inset,
-            origin_y: TITLEBAR_HEIGHT + inset,
-            rows,
-            columns,
-        }
-    }
-
-    /// 窗口坐标 → 单元格；落在标题栏、侧栏、网格外时返回 `None`。
-    #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    pub fn cell_at(&self, x: f32, y: f32) -> Option<(u16, u16)> {
-        if self.rows == 0 || self.columns == 0 {
-            return None;
-        }
-        let local_x = x - self.origin_x;
-        let local_y = y - self.origin_y;
-        if !local_x.is_finite() || !local_y.is_finite() || local_x < 0.0 || local_y < 0.0 {
-            return None;
-        }
-        let column = (local_x / CELL_WIDTH).floor();
-        let row = (local_y / CELL_HEIGHT).floor();
-        if column >= f32::from(self.columns) || row >= f32::from(self.rows) {
-            return None;
-        }
-        Some((row as u16, column as u16))
-    }
-
-    /// 窗口坐标 → 单元格；网格外按原行为夹取到最近的边界单元格。
-    #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    pub fn cell_at_or_clamped(&self, x: f32, y: f32) -> (u16, u16) {
-        let rows = f32::from(self.rows.max(1).saturating_sub(1));
-        let columns = f32::from(self.columns.max(1).saturating_sub(1));
-        let column = ((x - self.origin_x).max(0.0) / CELL_WIDTH)
-            .floor()
-            .clamp(0.0, columns);
-        let row = ((y - self.origin_y).max(0.0) / CELL_HEIGHT)
-            .floor()
-            .clamp(0.0, rows);
-        (row as u16, column as u16)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalLine {
     cells: Vec<TerminalCell>,
-}
-
-/// 缓存上一帧的可见行，最多保存一个视口，不随历史记录增长。
-pub struct VisibleRowCache<T> {
-    top: usize,
-    rows: Vec<Option<CachedRow<T>>>,
-    next: Vec<Option<CachedRow<T>>>,
-}
-
-impl<T> Default for VisibleRowCache<T> {
-    fn default() -> Self {
-        Self {
-            top: 0,
-            rows: Vec::new(),
-            next: Vec::new(),
-        }
-    }
-}
-
-struct CachedRow<T> {
-    line: TerminalLine,
-    rendered: std::rc::Rc<T>,
 }
 
 type GridRow = rio_vt::crosswords::grid::row::Row<rio_vt::crosswords::square::Square>;
@@ -330,7 +229,6 @@ pub struct TerminalGraphic {
     pub z_index: i32,
     pub pixel_width: usize,
     pub pixel_height: usize,
-    pub image: std::sync::Arc<gpui::RenderImage>,
 }
 
 impl std::fmt::Debug for TerminalGraphic {
@@ -365,12 +263,10 @@ pub enum ProgramActivity {
 
 /// ANSI/VT 网格由 rio-vt 终端内核维护，展示层只读取可见单元格与图片 placement。
 pub struct TerminalGrid {
-    theme: Theme,
+    palette: TerminalPalette,
     term: rio_vt::crosswords::Crosswords<TerminalEvents>,
     processor: rio_vt::performer::handler::Processor,
     events: TerminalEvents,
-    graphics_memory: usize,
-    graphics_limit: usize,
 }
 
 #[derive(Clone, Default)]
@@ -379,7 +275,8 @@ struct TerminalEvents(std::rc::Rc<std::cell::RefCell<TerminalQueues>>);
 #[derive(Default)]
 struct TerminalQueues {
     responses: Vec<TerminalResponse>,
-    textures: TextureStore,
+    graphics_changes: Vec<GraphicChange>,
+    image_dimensions: std::collections::HashMap<u32, (usize, usize)>,
     program_statuses: std::collections::HashMap<Option<String>, ProgramStatusRecord>,
     program_status_sequence: u64,
 }
@@ -462,95 +359,11 @@ enum TerminalResponse {
     ),
 }
 
-struct TextureEntry {
-    image: std::sync::Arc<gpui::RenderImage>,
-    bytes: usize,
-    sequence: u64,
-}
-
-#[derive(Default)]
-struct TextureStore {
-    map: std::collections::HashMap<u32, TextureEntry>,
-    bytes: usize,
-    /// 已被替换、删除或回收的纹理，等待展示层从 GPU atlas 中移除。
-    released: Vec<std::sync::Arc<gpui::RenderImage>>,
-}
-
-static TEXTURE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static GLOBAL_TEXTURE_BYTES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-impl TextureStore {
-    fn insert(&mut self, image_id: u32, graphic: &rio_graphics::GraphicData) {
-        use std::sync::atomic::Ordering;
-        let Some(image) = render_image(graphic) else {
-            return;
-        };
-        let bytes = graphic
-            .width
-            .saturating_mul(graphic.height)
-            .saturating_mul(4);
-        if bytes == 0 || bytes > MAX_GRAPHIC_BYTES {
-            return;
-        }
-        if let Some(old) = self.map.remove(&image_id) {
-            self.bytes = self.bytes.saturating_sub(old.bytes);
-            GLOBAL_TEXTURE_BYTES.fetch_sub(old.bytes, Ordering::AcqRel);
-            self.released.push(old.image);
-        }
-        let sequence = TEXTURE_SEQUENCE.fetch_add(1, Ordering::AcqRel);
-        self.map.insert(
-            image_id,
-            TextureEntry {
-                image,
-                bytes,
-                sequence,
-            },
-        );
-        self.bytes = self.bytes.saturating_add(bytes);
-        GLOBAL_TEXTURE_BYTES.fetch_add(bytes, Ordering::AcqRel);
-    }
-
-    fn remove(&mut self, image_id: u32) {
-        use std::sync::atomic::Ordering;
-        if let Some(old) = self.map.remove(&image_id) {
-            self.bytes = self.bytes.saturating_sub(old.bytes);
-            GLOBAL_TEXTURE_BYTES.fetch_sub(old.bytes, Ordering::AcqRel);
-            self.released.push(old.image);
-        }
-    }
-
-    fn evict_oldest(&mut self) -> bool {
-        use std::sync::atomic::Ordering;
-        let Some((&id, _)) = self.map.iter().min_by_key(|(_, entry)| entry.sequence) else {
-            return false;
-        };
-        if let Some(old) = self.map.remove(&id) {
-            self.bytes = self.bytes.saturating_sub(old.bytes);
-            GLOBAL_TEXTURE_BYTES.fetch_sub(old.bytes, Ordering::AcqRel);
-            self.released.push(old.image);
-        }
-        true
-    }
-
-    fn get(&self, image_id: u32) -> Option<&TextureEntry> {
-        self.map.get(&image_id)
-    }
-
-    /// 取走所有待释放纹理，交给展示层从 GPU atlas 移除。
-    fn take_released(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
-        std::mem::take(&mut self.released)
-    }
-
-    /// 清空当前项目会话的全部纹理（关闭会话时调用）。
-    fn clear(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
-        use std::sync::atomic::Ordering;
-        GLOBAL_TEXTURE_BYTES.fetch_sub(self.bytes, Ordering::AcqRel);
-        self.bytes = 0;
-        let mut released = std::mem::take(&mut self.released);
-        released.extend(self.map.drain().map(|(_, entry)| entry.image));
-        released
-    }
+/// Decoded image changes from rio-vt; converted/GPU resources are owned by the application.
+#[derive(Clone)]
+pub enum GraphicChange {
+    Insert(u32, rio_graphics::GraphicData),
+    Remove(u32),
 }
 
 fn push_link(links: &mut Vec<HoverLink>, uri: Option<String>, row: u16, column: u16, columns: u16) {
@@ -565,45 +378,6 @@ fn push_link(links: &mut Vec<HoverLink>, uri: Option<String>, row: u16, column: 
             kind: crate::links::LinkKind::Uri,
         });
     }
-}
-
-impl Drop for TextureStore {
-    fn drop(&mut self) {
-        use std::sync::atomic::Ordering;
-        GLOBAL_TEXTURE_BYTES.fetch_sub(self.bytes, Ordering::AcqRel);
-    }
-}
-
-/// 将 Rio 解码后的 RGB/RGBA 像素转换为 GPUI 需要的 BGRA 纹理。
-fn render_image(graphic: &rio_graphics::GraphicData) -> Option<std::sync::Arc<gpui::RenderImage>> {
-    let width = u32::try_from(graphic.width).ok()?;
-    let height = u32::try_from(graphic.height).ok()?;
-    let pixels = match graphic.color_type {
-        rio_graphics::ColorType::Rgba => {
-            if graphic.pixels.len() != graphic.width * graphic.height * 4 {
-                return None;
-            }
-            let mut pixels = graphic.pixels.clone();
-            for pixel in pixels.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-            pixels
-        }
-        rio_graphics::ColorType::Rgb => {
-            if graphic.pixels.len() != graphic.width * graphic.height * 3 {
-                return None;
-            }
-            let mut converted = Vec::with_capacity(graphic.width * graphic.height * 4);
-            for pixel in graphic.pixels.chunks_exact(3) {
-                converted.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
-            }
-            converted
-        }
-    };
-    let buffer = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, pixels)?;
-    Some(std::sync::Arc::new(gpui::RenderImage::new(
-        smallvec::smallvec![image::Frame::new(buffer)],
-    )))
 }
 
 impl rio_vt::event::EventListener for TerminalEvents {
@@ -634,14 +408,19 @@ impl rio_vt::event::EventListener for TerminalEvents {
             rio_vt::event::RioEvent::UpdateGraphics { mut queues, .. } => {
                 let mut queues_ref = self.0.borrow_mut();
                 for (image_id, graphic) in queues.pending_images.drain(..) {
-                    queues_ref.textures.insert(image_id, &graphic);
+                    queues_ref
+                        .image_dimensions
+                        .insert(image_id, (graphic.width, graphic.height));
+                    queues_ref
+                        .graphics_changes
+                        .push(GraphicChange::Insert(image_id, graphic));
                 }
                 for key in queues.remove_queue.drain(..) {
                     // Kitty 图片纹理以协议 image_id（u32）为键；atlas 图形使用更高命名空间。
                     if key < (1_u64 << 32) {
-                        queues_ref
-                            .textures
-                            .remove(u32::try_from(key).unwrap_or(u32::MAX));
+                        let id = u32::try_from(key).unwrap_or(u32::MAX);
+                        queues_ref.image_dimensions.remove(&id);
+                        queues_ref.graphics_changes.push(GraphicChange::Remove(id));
                     }
                 }
             }
@@ -652,8 +431,8 @@ impl rio_vt::event::EventListener for TerminalEvents {
 
 impl TerminalGrid {
     /// 仅更换绘制色板，不修改终端内容或子进程。
-    pub fn set_theme(&mut self, theme: Theme) {
-        self.theme = theme;
+    pub fn set_palette(&mut self, palette: TerminalPalette) {
+        self.palette = palette;
     }
 
     #[must_use]
@@ -668,12 +447,12 @@ impl TerminalGrid {
             rows,
             u32::try_from(columns)
                 .unwrap_or(u32::MAX)
-                .saturating_mul(CELL_WIDTH_PX),
+                .saturating_mul(u32::from(CELL_METRICS.width)),
             u32::try_from(rows)
                 .unwrap_or(u32::MAX)
-                .saturating_mul(CELL_HEIGHT_PX),
-            CELL_WIDTH_PX,
-            CELL_HEIGHT_PX,
+                .saturating_mul(u32::from(CELL_METRICS.height)),
+            u32::from(CELL_METRICS.width),
+            u32::from(CELL_METRICS.height),
         );
         let mut term = Crosswords::new(
             size,
@@ -684,21 +463,18 @@ impl TerminalGrid {
             10_000,
         );
         term.set_program_status_enabled(true);
-        term.graphics.total_limit = GRAPHICS_MEMORY_LIMIT;
+        term.graphics.total_limit = DECODED_GRAPHICS_LIMIT;
         Self {
             term,
             processor: rio_vt::performer::handler::Processor::default(),
             events,
             // 保持独立终端模型的默认色板；应用绘制前显式应用所选主题。
-            theme: Theme::Dark,
-            graphics_memory: 0,
-            graphics_limit: GRAPHICS_MEMORY_LIMIT,
+            palette: TerminalPalette::default(),
         }
     }
 
     pub fn process(&mut self, bytes: &[u8]) {
         self.processor.advance(&mut self.term, bytes);
-        self.enforce_graphics_limits();
     }
 
     /// 当前仍存在的 OSC 7501 记录中，最近更新记录的活动状态。
@@ -718,26 +494,9 @@ impl TerminalGrid {
         self.events.0.borrow_mut().clear_program_statuses();
     }
 
-    fn enforce_graphics_limits(&mut self) {
-        use std::sync::atomic::Ordering;
-        loop {
-            let (local, global) = {
-                let queues = self.events.0.borrow();
-                (
-                    queues.textures.bytes,
-                    GLOBAL_TEXTURE_BYTES.load(Ordering::Acquire),
-                )
-            };
-            let over_local = local > self.graphics_limit;
-            let over_global = global > GLOBAL_GRAPHICS_MEMORY_LIMIT;
-            if !over_local && !over_global {
-                break;
-            }
-            if !self.events.0.borrow_mut().textures.evict_oldest() {
-                break;
-            }
-        }
-        self.graphics_memory = self.events.0.borrow().textures.bytes;
+    #[must_use]
+    pub fn take_graphics_changes(&mut self) -> Vec<GraphicChange> {
+        std::mem::take(&mut self.events.0.borrow_mut().graphics_changes)
     }
 
     /// 当前终端可见范围内的 Kitty Graphics placement，按 z-index 升序。
@@ -760,14 +519,9 @@ impl TerminalGrid {
         };
         let mut graphics = Vec::new();
         for (&(image_id, placement_id), placement) in &self.term.graphics.kitty_placements {
-            let Some(texture) = queues.textures.get(image_id) else {
+            let Some(&(width, height)) = queues.image_dimensions.get(&image_id) else {
                 continue;
             };
-            let size = texture.image.size(0);
-            let (width, height) = (usize::try_from(size.width.0).unwrap_or(0), {
-                let h: i32 = size.height.0;
-                usize::try_from(h).unwrap_or(0)
-            });
             if width == 0 || height == 0 {
                 continue;
             }
@@ -785,42 +539,10 @@ impl TerminalGrid {
                 z_index: placement.z_index,
                 pixel_width: width,
                 pixel_height: height,
-                image: texture.image.clone(),
             });
         }
         graphics.sort_by_key(|graphic| graphic.z_index);
         graphics
-    }
-
-    /// 取走待释放的纹理，展示层应调用 `Window::drop_image` 释放 GPU 资源。
-    #[must_use]
-    pub fn take_released_images(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
-        self.events.0.borrow_mut().textures.take_released()
-    }
-
-    /// 释放当前项目会话 的全部图片纹理。
-    #[must_use]
-    pub fn release_all_images(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
-        self.graphics_memory = 0;
-        self.events.0.borrow_mut().textures.clear()
-    }
-
-    /// 当前项目会话 持有的图片纹理字节数。
-    #[must_use]
-    pub fn graphics_memory_bytes(&self) -> usize {
-        self.events.0.borrow().textures.bytes
-    }
-
-    /// 调整当前项目会话 的图片纹理内存上限；立即回收最久未使用的纹理直到满足上限。
-    pub fn set_graphics_memory_limit(&mut self, limit: usize) {
-        self.graphics_limit = limit;
-        self.term.graphics.total_limit = limit;
-        while self.events.0.borrow().textures.bytes > self.graphics_limit {
-            if !self.events.0.borrow_mut().textures.evict_oldest() {
-                break;
-            }
-        }
-        self.graphics_memory = self.events.0.borrow().textures.bytes;
     }
 
     /// 回复终端控制序列查询的字节必须由 PTY 发送，不能渲染成文本。
@@ -833,9 +555,9 @@ impl TerminalGrid {
             .filter_map(|response| match response {
                 TerminalResponse::Text(text) => Some(text),
                 TerminalResponse::Color(index, formatter) => {
-                    let palette = self.theme.palette();
+                    let palette = self.palette;
                     let rgb = if index < 16 {
-                        self.theme.indexed_color(u8::try_from(index).ok()?)
+                        self.palette.indexed_color(u8::try_from(index).ok()?)
                     } else if index == NamedColor::Foreground as usize {
                         palette.foreground
                     } else if index == NamedColor::Background as usize {
@@ -864,12 +586,12 @@ impl TerminalGrid {
             rows,
             u32::try_from(columns)
                 .unwrap_or(u32::MAX)
-                .saturating_mul(CELL_WIDTH_PX),
+                .saturating_mul(u32::from(CELL_METRICS.width)),
             u32::try_from(rows)
                 .unwrap_or(u32::MAX)
-                .saturating_mul(CELL_HEIGHT_PX),
-            CELL_WIDTH_PX,
-            CELL_HEIGHT_PX,
+                .saturating_mul(u32::from(CELL_METRICS.height)),
+            u32::from(CELL_METRICS.width),
+            u32::from(CELL_METRICS.height),
         ));
     }
 
@@ -1081,13 +803,6 @@ impl TerminalGrid {
         (row, column)
     }
 
-    /// 终端字符网格在窗口中的几何；侧栏展开状态影响水平偏移。
-    #[must_use]
-    pub fn geometry(&self, sidebar_width: f32) -> TerminalGeometry {
-        let (rows, columns) = self.size();
-        TerminalGeometry::new(sidebar_width, rows, columns)
-    }
-
     /// 扫描可见网格，返回按行、列排序的 OSC 8 链接区间。
     ///
     /// 只读取 rio-vt 单元格附带的超链接元数据，不根据输出文字推断路径或 URL。
@@ -1232,48 +947,29 @@ impl TerminalGrid {
             .collect()
     }
 
-    /// 只为变化的可见行调用 `build`。缓存应由同一绘制上下文和构建逻辑复用。
-    /// 在滚动或追加历史后尝试复用移位的行，始终按实际文本和样式校验。
-    pub fn cached_visible_rows<T>(
-        &self,
-        cache: &mut VisibleRowCache<T>,
-        mut build: impl FnMut(&TerminalLine) -> T,
-    ) -> Vec<std::rc::Rc<T>> {
-        let top = usize::try_from(self.term.lines_evicted())
+    #[must_use]
+    pub fn viewport_top(&self) -> usize {
+        usize::try_from(self.term.lines_evicted())
             .unwrap_or(usize::MAX)
             .saturating_add(
                 self.term
                     .history_size()
                     .saturating_sub(self.term.display_offset()),
-            );
-        let columns = self.term.columns();
-        let mut rendered = Vec::with_capacity(self.term.screen_lines());
-        for (index, row) in self.visible_grid_rows().enumerate() {
-            let previous = if top >= cache.top {
-                index.checked_add(top - cache.top)
-            } else {
-                index.checked_sub(cache.top - top)
-            };
-            let entry = previous
-                .and_then(|index| cache.rows.get_mut(index))
-                .and_then(Option::take)
-                .filter(|entry| {
-                    entry.line.cells.len() == columns
-                        && (0..columns)
-                            .all(|col| self.cell_view(row, col).matches(&entry.line.cells[col]))
-                })
-                .unwrap_or_else(|| {
-                    let line = self.terminal_line(row);
-                    let rendered = std::rc::Rc::new(build(&line));
-                    CachedRow { line, rendered }
-                });
-            rendered.push(std::rc::Rc::clone(&entry.rendered));
-            cache.next.push(Some(entry));
-        }
-        std::mem::swap(&mut cache.rows, &mut cache.next);
-        cache.next.clear();
-        cache.top = top;
-        rendered
+            )
+    }
+    #[must_use]
+    pub fn line_at(&self, index: usize) -> Option<TerminalLine> {
+        self.visible_grid_rows()
+            .nth(index)
+            .map(|row| self.terminal_line(row))
+    }
+    #[must_use]
+    pub fn line_matches(&self, index: usize, line: &TerminalLine) -> bool {
+        self.visible_grid_rows().nth(index).is_some_and(|row| {
+            line.cells.len() == self.term.columns()
+                && (0..self.term.columns())
+                    .all(|column| self.cell_view(row, column).matches(&line.cells[column]))
+        })
     }
 
     fn visible_grid_rows(&self) -> impl Iterator<Item = &GridRow> {
@@ -1299,8 +995,8 @@ impl TerminalGrid {
             return CellView {
                 base: Some(' '),
                 extras: &[],
-                foreground: self.theme.palette().foreground,
-                background: self.theme.palette().background,
+                foreground: self.palette.foreground,
+                background: self.palette.background,
                 bold: false,
                 italic: false,
                 underline: false,
@@ -1308,8 +1004,8 @@ impl TerminalGrid {
         }
         let square = row[Column(column)];
         let style = self.term.grid.style_of(&square);
-        let mut foreground = color(style.fg, self.theme.palette().foreground, self.theme);
-        let mut background = color(style.bg, self.theme.palette().background, self.theme);
+        let mut foreground = color(style.fg, self.palette.foreground, self.palette);
+        let mut background = color(style.bg, self.palette.background, self.palette);
         if style.flags.contains(StyleFlags::INVERSE) {
             std::mem::swap(&mut foreground, &mut background);
         }
@@ -1334,19 +1030,19 @@ impl TerminalGrid {
     }
 }
 
-fn color(color: rio_vt::config::colors::AnsiColor, default: u32, theme: Theme) -> u32 {
+fn color(color: rio_vt::config::colors::AnsiColor, default: u32, palette: TerminalPalette) -> u32 {
     use rio_vt::config::colors::{AnsiColor, NamedColor};
     match color {
         AnsiColor::Spec(rgb) => {
             (u32::from(rgb.r) << 16) | (u32::from(rgb.g) << 8) | u32::from(rgb.b)
         }
-        AnsiColor::Indexed(index) => theme.indexed_color(index),
+        AnsiColor::Indexed(index) => palette.indexed_color(index),
         AnsiColor::Named(
             NamedColor::Foreground | NamedColor::LightForeground | NamedColor::DimForeground,
-        ) => theme.palette().foreground,
-        AnsiColor::Named(NamedColor::Background) => theme.palette().background,
+        ) => palette.foreground,
+        AnsiColor::Named(NamedColor::Background) => palette.background,
         AnsiColor::Named(name) if (name as usize) < 16 => {
-            theme.indexed_color(u8::try_from(name as usize).unwrap_or_default())
+            palette.indexed_color(u8::try_from(name as usize).unwrap_or_default())
         }
         AnsiColor::Named(_) => default,
     }
@@ -1356,32 +1052,7 @@ fn color(color: rio_vt::config::colors::AnsiColor, default: u32, theme: Theme) -
 #[must_use]
 pub fn terminal_pixel_size(columns: u16, rows: u16) -> (u16, u16) {
     (
-        columns.saturating_mul(u16::try_from(CELL_WIDTH_PX).unwrap_or(u16::MAX)),
-        rows.saturating_mul(u16::try_from(CELL_HEIGHT_PX).unwrap_or(u16::MAX)),
+        columns.saturating_mul(CELL_METRICS.width),
+        rows.saturating_mul(CELL_METRICS.height),
     )
-}
-
-/// 对普通 ASCII run 按实际塑形宽度调整字距，令每个字符落在固定 8px 网格。
-/// 单字符和异常宽度不做调整；非 ASCII 字形由独立网格锚点定位。
-#[must_use]
-pub fn terminal_run_tracking(shaped_width: f32, glyphs: usize, columns: u16) -> Option<f32> {
-    if glyphs < 2
-        || usize::from(columns) != glyphs
-        || !shaped_width.is_finite()
-        || shaped_width <= 0.0
-    {
-        return None;
-    }
-    let target = f32::from(columns) * CELL_WIDTH;
-    Some((target - shaped_width) / f32::from(columns - 1))
-}
-
-#[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn terminal_size_for_viewport(width: f32, height: f32) -> (u16, u16) {
-    let border = WINDOW_BORDER * 2.0;
-    let columns = ((width - TERMINAL_PADDING - border).max(0.0) / CELL_WIDTH).floor() as u16;
-    let rows = ((height - TITLEBAR_HEIGHT - TERMINAL_PADDING - border).max(0.0) / CELL_HEIGHT)
-        .floor() as u16;
-    (columns.max(2), rows.max(1))
 }

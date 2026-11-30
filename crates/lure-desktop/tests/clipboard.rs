@@ -1,5 +1,5 @@
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat};
-use lure_desktop::clipboard::paste_text;
+use lure_desktop::platform::clipboard::paste_text;
 
 #[test]
 fn text_paste_does_not_create_files() {

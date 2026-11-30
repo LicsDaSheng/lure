@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lure-desktop", "crates/lure-pty"]
+members = ["crates/lure-desktop", "crates/lure-pi-runtime"]
 resolver = "3"
 
 [workspace.package]
@@ -9,6 +9,7 @@ rust-version = "1.95"
 license = "MIT"
 
 [workspace.dependencies]
+portable-pty = "0.9"
 async-channel = "2"
 gpui = { git = "https://github.com/gpui-ce/gpui-ce", rev = "f388375d03e63d75811fa1cca3a563203b920d98", package = "gpui-ce", default-features = false, features = ["font-kit"] }
 gpui_platform = { git = "https://github.com/gpui-ce/gpui-ce", rev = "f388375d03e63d75811fa1cca3a563203b920d98", package = "gpui_ce_platform", features = ["font-kit"] }
@@ -20,7 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["fs", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

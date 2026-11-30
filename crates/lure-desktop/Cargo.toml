@@ -14,13 +14,14 @@ image.workspace = true
 rio-graphics.workspace = true
 rio-vt.workspace = true
 smallvec.workspace = true
-lure-pty = { path = "../lure-pty" }
+lure-pi-runtime = { path = "../lure-pi-runtime" }
 serde.workspace = true
 serde_yaml.workspace = true
-tokio.workspace = true
 tempfile.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
+tokio.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 
 [lints]

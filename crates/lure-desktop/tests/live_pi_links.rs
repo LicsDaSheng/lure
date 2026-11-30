@@ -7,9 +7,32 @@ use std::time::{Duration, Instant};
 
 use lure_desktop::links::LinkKind;
 use lure_desktop::terminal::TerminalGrid;
-use lure_pty::{
-    PtyCommand, PtyEvent, PtyProcess, SpawnEnvResolver, TerminalSize, prune_host_terminal_marks,
+use lure_pi_runtime::{
+    LaunchRequest, PiRuntime, RunEvent, RunEventKind, RunEventSink, TerminalSize,
 };
+use std::sync::{Arc, mpsc};
+struct Sink(mpsc::Sender<RunEventKind>);
+impl RunEventSink for Sink {
+    fn send(&self, event: RunEvent) -> bool {
+        self.0.send(event.kind).is_ok()
+    }
+    fn is_closed(&self) -> bool {
+        false
+    }
+}
+fn wait_cleaned(events: &mpsc::Receiver<RunEventKind>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("确认真实 Pi 已回收")
+        {
+            RunEventKind::Cleaned => break,
+            RunEventKind::StopFailed(error) => panic!("{error:?}"),
+            _ => {}
+        }
+    }
+}
 
 #[test]
 fn live_pi_tool_card_path_becomes_a_clickable_link() {
@@ -18,43 +41,33 @@ fn live_pi_tool_card_path_becomes_a_clickable_link() {
         return;
     }
 
-    let mut command = PtyCommand::new(
-        std::env::var_os("LURE_PI_PATH").unwrap_or_else(|| "pi".into()),
-        env!("CARGO_MANIFEST_DIR"),
-    );
-    // 完全复刻 Lure 的 spawn 环境：登录 shell 合成 + 系统代理，
-    // 清理宿主终端标记后只声明超链接能力。缺代理会让 Pi 无法联网。
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("应能创建测试运行时");
-    let mut environment = runtime.block_on(SpawnEnvResolver::new().resolve());
-    environment = prune_host_terminal_marks(environment);
-    for (key, value) in [
-        ("TERM", "xterm-256color"),
-        ("COLORTERM", "truecolor"),
-        ("TERM_PROGRAM", "Lure"),
-        ("PI_HYPERLINKS", "1"),
-    ] {
-        environment.retain(|(name, _)| name != key);
-        environment.push((key.into(), value.into()));
-    }
-    command.environment = Some(environment);
+    let runtime = PiRuntime::new().expect("创建运行控制器");
+    let (sender, events) = mpsc::channel();
+    let mut process = runtime
+        .start(
+            LaunchRequest {
+                directory: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+                size: TerminalSize::new(120, 40),
+            },
+            Arc::new(Sink(sender)),
+        )
+        .expect("启动 Pi 运行任务");
 
-    let (mut process, events) =
-        PtyProcess::spawn(command, TerminalSize::new(120, 40)).expect("应能启动真实 Pi");
     let mut grid = TerminalGrid::new(40, 120);
 
     // 排空启动画面。
     let settle = Instant::now() + Duration::from_secs(6);
     while Instant::now() < settle {
-        if let Ok(PtyEvent::Output(bytes)) = events.recv_timeout(Duration::from_millis(200)) {
+        if let Ok(RunEventKind::Output(bytes)) = events.recv_timeout(Duration::from_millis(200)) {
             grid.process(&bytes);
+            for response in grid.take_responses() {
+                process.write_all(response.as_bytes()).unwrap();
+            }
         }
     }
 
     process
-        .write_all(b"read the file crates/lure-desktop/src/opener.rs\r")
+        .write_all(b"read the file crates/lure-desktop/src/platform/opener.rs\r")
         .expect("应能向 Pi 输入");
 
     // 工具卡片里的路径是纯文本；输入行也会被识别，因此必须等工具真正执行完，
@@ -63,11 +76,15 @@ fn live_pi_tool_card_path_becomes_a_clickable_link() {
     let mut found = None;
     while Instant::now() < deadline {
         match events.recv_timeout(Duration::from_millis(300)) {
-            Ok(PtyEvent::Output(bytes)) => {
+            Ok(RunEventKind::Output(bytes)) => {
                 grid.process(&bytes);
+                for response in grid.take_responses() {
+                    process.write_all(response.as_bytes()).unwrap();
+                }
                 let lines = grid.lines();
                 found = grid.visible_links().into_iter().find(|link| {
-                    link.uri.contains("crates/lure-desktop/src/opener.rs")
+                    link.uri
+                        .contains("crates/lure-desktop/src/platform/opener.rs")
                         && lines.get(usize::from(link.row)).is_some_and(|line| {
                             let text = line.text();
                             // 只接受 Read 工具卡片，不把用户输入或助手复述当作成功。
@@ -80,13 +97,15 @@ fn live_pi_tool_card_path_becomes_a_clickable_link() {
                     break;
                 }
             }
-            Ok(PtyEvent::Exited(status)) => panic!("Pi 提前退出：{status:?}"),
-            Ok(PtyEvent::ReadFailed(message)) => panic!("PTY 读取失败：{message}"),
-            Err(_) => {}
+            Ok(RunEventKind::Exited(status)) => panic!("Pi 提前退出：{status:?}"),
+            Ok(RunEventKind::IoFailed { error: message, .. }) => panic!("PTY 读取失败：{message}"),
+            Ok(RunEventKind::StartFailed(error)) => panic!("{error}"),
+            _ => {}
         }
     }
 
-    let _ = process.stop();
+    process.request_stop();
+    wait_cleaned(&events);
     // 网络不可用时 Pi 无法完成工具调用；这属于外部条件而非链接通道缺陷。
     let screen: String = grid
         .lines()
@@ -117,7 +136,8 @@ fn live_pi_tool_card_path_becomes_a_clickable_link() {
     }
     eprintln!("识别出的链接：{link:?}");
     assert!(
-        link.uri.contains("crates/lure-desktop/src/opener.rs"),
+        link.uri
+            .contains("crates/lure-desktop/src/platform/opener.rs"),
         "识别结果应指向卡片路径：{link:?}"
     );
     assert_eq!(link.kind, LinkKind::Path, "纯文本路径应标记为 Path 类型");

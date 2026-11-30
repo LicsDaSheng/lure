@@ -1,4 +1,4 @@
-use lure_pty::{PtyCommand, PtyEvent, PtyProcess, TerminalSize};
+use super::{PtyCommand, PtyEvent, PtyProcess, TerminalSize};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -26,7 +26,12 @@ fn pty_reports_pixel_size_to_child() {
             PtyEvent::Exited { .. } | PtyEvent::ReadFailed { .. } => break,
         }
     }
-    let _ = process.stop();
+    process.stop_handle().request_stop();
+    assert!(
+        process
+            .wait_for_exit(std::time::Duration::from_secs(3))
+            .unwrap()
+    );
     assert!(
         output.contains("(24, 80, 640, 384)"),
         "子进程应看到 (rows, cols, xpixel, ypixel) 像素尺寸: {output}"
@@ -51,5 +56,10 @@ fn resize_keeps_pixel_size_in_sync() {
         (size.columns, size.rows, size.pixel_width, size.pixel_height),
         (120, 40, 960, 640)
     );
-    let _ = process.stop();
+    process.stop_handle().request_stop();
+    assert!(
+        process
+            .wait_for_exit(std::time::Duration::from_secs(3))
+            .unwrap()
+    );
 }

@@ -8,47 +8,7 @@ pub const BORDER: u32 = 0x0044_475A;
 pub const ERROR: u32 = 0x00FF_5555;
 pub const ACCENT: u32 = 0x00BD_93F9;
 
-pub const ANSI_COLORS: [u32; 16] = [
-    0x0021_222C,
-    0x00FF_5555,
-    0x0050_FA7B,
-    0x00F1_FA8C,
-    0x00BD_93F9,
-    0x00FF_79C6,
-    0x008B_E9FD,
-    0x00F8_F8F2,
-    0x0062_72A4,
-    0x00FF_6E6E,
-    0x0069_FF94,
-    0x00FF_FFA5,
-    0x00D6_ACFF,
-    0x00FF_92DF,
-    0x00A4_FFFF,
-    0x00FF_FFFF,
-];
-
-#[must_use]
-pub fn indexed_color(index: u8) -> u32 {
-    if index < 16 {
-        return ANSI_COLORS[usize::from(index)];
-    }
-    if index < 232 {
-        let value = index - 16;
-        let component = |slot: u8| -> u32 {
-            if slot == 0 {
-                0
-            } else {
-                55 + u32::from(slot) * 40
-            }
-        };
-        let red = component(value / 36);
-        let green = component((value / 6) % 6);
-        let blue = component(value % 6);
-        return (red << 16) | (green << 8) | blue;
-    }
-    let gray = 8 + u32::from(index - 232) * 10;
-    (gray << 16) | (gray << 8) | gray
-}
+pub use crate::terminal::palette::{ANSI_COLORS, indexed_color};
 
 /// 应用主题仅支持手动深色和浅色，不订阅系统外观。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -256,6 +216,20 @@ mod status_tests {
             assert_ne!(working, running);
             assert_ne!(working, idle);
             assert_ne!(running, idle);
+        }
+    }
+}
+
+impl Theme {
+    #[must_use]
+    pub fn terminal_palette(self) -> crate::terminal::TerminalPalette {
+        let palette = self.palette();
+        crate::terminal::TerminalPalette {
+            foreground: palette.foreground,
+            background: palette.background,
+            ansi: std::array::from_fn(|index| {
+                self.indexed_color(u8::try_from(index).unwrap_or_default())
+            }),
         }
     }
 }

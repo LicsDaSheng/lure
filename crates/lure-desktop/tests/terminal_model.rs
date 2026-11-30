@@ -1,9 +1,9 @@
-use lure_desktop::terminal::{TerminalLine, VisibleRowCache};
+use lure_desktop::desktop::terminal_view::*;
+use lure_desktop::terminal::TerminalLine;
 
 use lure_desktop::input::{KeyInput, Modifiers, terminal_input};
 use lure_desktop::terminal::{
-    ProgramActivity, TERMINAL_FONT_FALLBACKS, TERMINAL_FONT_FAMILY, TerminalGeometry, TerminalGrid,
-    TerminalSelection, terminal_size_for_viewport,
+    ProgramActivity, TerminalGrid as CoreTerminalGrid, TerminalSelection,
 };
 use lure_desktop::theme::{
     ACCENT, ANSI_COLORS, BACKGROUND, BORDER, ERROR, FOREGROUND, MUTED, TITLEBAR, indexed_color,
@@ -118,7 +118,7 @@ fn color_queries_reply_with_the_active_terminal_palette() {
     use lure_desktop::theme::Theme;
 
     let mut grid = TerminalGrid::new(2, 12);
-    grid.set_theme(Theme::Light);
+    grid.set_palette(Theme::Light.terminal_palette());
     grid.process(b"\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]4;1;?\x07");
     assert_eq!(
         grid.take_responses(),
@@ -131,7 +131,7 @@ fn color_queries_reply_with_the_active_terminal_palette() {
     assert!(grid.take_responses().is_empty());
 
     grid.process(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07\x1b]4;1;?\x07");
-    grid.set_theme(Theme::Dark);
+    grid.set_palette(Theme::Dark.terminal_palette());
     assert_eq!(
         grid.take_responses(),
         vec![
@@ -432,7 +432,7 @@ fn maps_text_navigation_control_and_paste_shortcuts_to_terminal_bytes() {
 fn control_new_and_resume_shortcuts_submit_pi_commands() {
     for (key, command) in [("n", b"/new\r".as_slice()), ("r", b"/resume\r".as_slice())] {
         assert_eq!(
-            terminal_input(&KeyInput::new(
+            lure_desktop::application::pi_command(&KeyInput::new(
                 key,
                 None,
                 Modifiers {
@@ -921,7 +921,7 @@ fn real_pi_recording_survives_arbitrary_pty_chunk_boundaries() {
 
 #[test]
 fn long_ascii_runs_compensate_font_advance_instead_of_accumulating_drift() {
-    use lure_desktop::terminal::terminal_run_tracking;
+    use lure_desktop::desktop::terminal_view::terminal_run_tracking;
     // 系统中 JetBrainsMono NFM 13px 的自然单字进宽是 7.8px，
     // 100 个字符直接批量塑形会比 8px 网格提前 20px。
     let tracking = terminal_run_tracking(780.0, 100, 100).expect("长 run 需要字距补偿");
@@ -1071,7 +1071,7 @@ fn theme_switch_recolors_existing_terminal_without_changing_content_or_cursor() 
     let cursor = grid.cursor();
     let mut cache = VisibleRowCache::default();
     let dark = grid.cached_visible_rows(&mut cache, Clone::clone);
-    grid.set_theme(Theme::Light);
+    grid.set_palette(Theme::Light.terminal_palette());
     let light = grid.cached_visible_rows(&mut cache, Clone::clone);
     assert!(!std::rc::Rc::ptr_eq(&dark[0], &light[0]));
     let cells = light[0].cells();
@@ -1083,7 +1083,7 @@ fn theme_switch_recolors_existing_terminal_without_changing_content_or_cursor() 
     assert_eq!(cells[3].background, Theme::Light.palette().foreground);
     assert_eq!(light[0].text(), original[0].text());
     assert_eq!(grid.cursor(), cursor);
-    grid.set_theme(Theme::Dark);
+    grid.set_palette(Theme::Dark.terminal_palette());
     assert_eq!(grid.lines(), original);
 }
 
@@ -1243,4 +1243,63 @@ fn terminal_geometry_collapsed_sidebar_uses_full_width() {
     let geometry = TerminalGeometry::new(0.0, 20, 80);
     assert_eq!(geometry.cell_at(8.0, 56.0), Some((0, 0)));
     assert_eq!(geometry.cell_at(100.0, 200.0), Some((9, 11)));
+}
+
+// Exercise the actual model + display-resource boundary, not a second texture implementation.
+struct TerminalGrid {
+    model: CoreTerminalGrid,
+    resources: lure_desktop::platform::graphics::GraphicsResourceManager,
+    owner: lure_desktop::platform::graphics::GraphicsOwner,
+}
+impl std::ops::Deref for TerminalGrid {
+    type Target = CoreTerminalGrid;
+    fn deref(&self) -> &Self::Target {
+        &self.model
+    }
+}
+impl std::ops::DerefMut for TerminalGrid {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.model
+    }
+}
+impl TerminalGrid {
+    fn new(rows: u16, columns: u16) -> Self {
+        let mut sessions = lure_desktop::terminal_session::SessionRegistry::default();
+        let (session, _) = sessions.open_or_get(
+            lure_desktop::project_catalog::ProjectDirectory::new(std::path::Path::new("."))
+                .unwrap(),
+            |_| (),
+        );
+        Self {
+            model: CoreTerminalGrid::new(rows, columns),
+            resources: lure_desktop::platform::graphics::GraphicsResourceManager::default(),
+            owner: lure_desktop::platform::graphics::GraphicsOwner {
+                session,
+                generation: lure_desktop::terminal_session::ProcessGeneration::default(),
+            },
+        }
+    }
+    fn process(&mut self, bytes: &[u8]) {
+        self.model.process(bytes);
+        self.resources
+            .apply(self.owner, self.model.take_graphics_changes());
+    }
+    fn graphics(&self) -> Vec<lure_desktop::platform::graphics::RenderGraphic> {
+        self.resources.visible(self.owner, self.model.graphics())
+    }
+    fn graphics_memory_bytes(&self) -> usize {
+        self.resources.logical_bytes()
+    }
+    fn set_graphics_memory_limit(&mut self, limit: usize) {
+        self.resources.set_session_limit(self.owner.session, limit);
+    }
+    fn take_released_images(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
+        self.resources
+            .take_released_for(&std::collections::BTreeSet::from([self.owner.session]))
+    }
+    fn release_all_images(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
+        self.resources.release_session(self.owner.session);
+        self.resources
+            .take_released_for(&std::collections::BTreeSet::from([self.owner.session]))
+    }
 }

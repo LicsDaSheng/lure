@@ -10,6 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::time::Duration;
 
+use tokio::io::AsyncReadExt;
 use tokio::sync::OnceCell;
 
 /// 捕获输出中隔离 shell rc 噪音的哨兵行。
@@ -19,36 +20,44 @@ const ENV_SENTINEL: &str = "__LURE_ENV_7F3A9C_BEGIN__";
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 环境变量条目。
-pub type EnvVars = Vec<(OsString, OsString)>;
+pub(crate) type EnvVars = Vec<(OsString, OsString)>;
 
 /// 环境合成器：登录 shell 环境捕获一次并缓存，系统代理每次解析时重读。
 #[derive(Debug, Default)]
-pub struct SpawnEnvResolver {
+pub(crate) struct SpawnEnvResolver {
     shell_env: OnceCell<Option<EnvVars>>,
 }
 
 impl SpawnEnvResolver {
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// 合成一份完整的 Pi 子进程环境。
     ///
     /// shell 环境捕获失败时回退为继承当前进程环境，不劣于既有行为。
-    pub async fn resolve(&self) -> EnvVars {
-        let base = self
+    pub(crate) async fn resolve(&self) -> EnvVars {
+        let captured = self
             .shell_env
             .get_or_init(|| async { capture_login_shell_env(CAPTURE_TIMEOUT).await })
             .await
-            .clone()
-            .unwrap_or_else(|| std::env::vars_os().collect());
-        let home = lookup(&base, "HOME");
-        let path = lookup(&base, "PATH");
-        let runtime_path = pi_runtime_path(home.as_deref(), path.as_deref());
+            .clone();
         let proxy = system_proxy_env().await;
-        build_spawn_env(base, &proxy, runtime_path)
+        resolve_environment(captured, || std::env::vars_os().collect(), &proxy)
     }
+}
+
+fn resolve_environment(
+    captured: Option<EnvVars>,
+    inherited: impl FnOnce() -> EnvVars,
+    proxy: &[(String, String)],
+) -> EnvVars {
+    let base = captured.unwrap_or_else(inherited);
+    let home = lookup(&base, "HOME");
+    let path = lookup(&base, "PATH");
+    let runtime_path = pi_runtime_path(home.as_deref(), path.as_deref());
+    build_spawn_env(base, proxy, runtime_path)
 }
 
 fn lookup(vars: &EnvVars, key: &str) -> Option<OsString> {
@@ -62,7 +71,7 @@ fn lookup(vars: &EnvVars, key: &str) -> Option<OsString> {
 /// 通过 `$SHELL -lic` 执行「哨兵行 + `env -0`」，以 NUL 分隔解析，
 /// 隔离 rc 文件向 stdout 输出的噪音。失败（无 shell、超时、输出异常）
 /// 返回 `None`，由调用方回退为继承环境。
-pub async fn capture_login_shell_env(timeout: Duration) -> Option<EnvVars> {
+pub(crate) async fn capture_login_shell_env(timeout: Duration) -> Option<EnvVars> {
     capture_login_shell_env_with(
         std::env::var_os("SHELL").map(std::path::PathBuf::from),
         &[],
@@ -88,14 +97,34 @@ async fn capture_login_shell_env_with(
     for (name, value) in extra_env {
         command.env(name, value);
     }
-    let output = tokio::time::timeout(timeout, command.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
+    let output = capture_output(command, timeout).await?;
+    parse_captured_env(&output)
+}
+
+// Keep the child outside the timed future so timeout explicitly kills AND reaps it.
+// No detached pipe reader or Tokio reaper is left behind when the per-launch runtime ends.
+async fn capture_output(
+    mut command: tokio::process::Command,
+    timeout: Duration,
+) -> Option<Vec<u8>> {
+    command
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command.spawn().ok()?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill().await;
         return None;
+    };
+    let mut bytes = Vec::new();
+    let capture = async { tokio::try_join!(child.wait(), stdout.read_to_end(&mut bytes)) };
+    match tokio::time::timeout(timeout, capture).await {
+        Ok(Ok((status, _))) if status.success() => Some(bytes),
+        _ => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            None
+        }
     }
-    parse_captured_env(&output.stdout)
 }
 
 /// 解析 shell 捕获输出：哨兵行之后为 `env -0` 的 NUL 分隔条目。
@@ -136,17 +165,17 @@ fn os_string(bytes: &[u8]) -> OsString {
 
 /// macOS 系统代理配置。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SystemProxy {
-    pub http: Option<(String, u16)>,
-    pub https: Option<(String, u16)>,
-    pub socks: Option<(String, u16)>,
-    pub exceptions: Vec<String>,
+pub(crate) struct SystemProxy {
+    pub(crate) http: Option<(String, u16)>,
+    pub(crate) https: Option<(String, u16)>,
+    pub(crate) socks: Option<(String, u16)>,
+    pub(crate) exceptions: Vec<String>,
 }
 
 impl SystemProxy {
     /// 映射为代理环境变量（大小写双写，兼容 Node 生态的大小写差异）。
     #[must_use]
-    pub fn to_env_pairs(&self) -> Vec<(String, String)> {
+    pub(crate) fn to_env_pairs(&self) -> Vec<(String, String)> {
         let mut pairs = Vec::new();
         if let Some((host, port)) = &self.http {
             let url = format!("http://{host}:{port}");
@@ -190,7 +219,7 @@ impl SystemProxy {
 ///
 /// 需要认证的代理（`*ProxyAuthenticated : 1`）无法取得凭据，按未启用处理。
 #[must_use]
-pub fn parse_scutil_proxy(output: &str) -> SystemProxy {
+pub(crate) fn parse_scutil_proxy(output: &str) -> SystemProxy {
     let mut proxy = SystemProxy::default();
     let mut exceptions_started = false;
     for line in output.lines() {
@@ -254,25 +283,30 @@ fn prune(slot: &mut Option<(String, u16)>) {
 }
 
 /// 查询当前系统代理并映射为环境变量；非 macOS 或查询失败时为空。
-pub async fn system_proxy_env() -> Vec<(String, String)> {
+pub(crate) async fn system_proxy_env() -> Vec<(String, String)> {
     #[cfg(target_os = "macos")]
     {
-        let output = tokio::process::Command::new("scutil")
+        let mut command = tokio::process::Command::new("scutil");
+        command
             .arg("--proxy")
             .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .await;
-        match output {
-            Ok(output) if output.status.success() => {
-                parse_scutil_proxy(&String::from_utf8_lossy(&output.stdout)).to_env_pairs()
-            }
-            _ => Vec::new(),
-        }
+            .stderr(std::process::Stdio::null());
+        query_system_proxy(command, CAPTURE_TIMEOUT).await
     }
     #[cfg(not(target_os = "macos"))]
     {
         Vec::new()
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+async fn query_system_proxy(
+    command: tokio::process::Command,
+    timeout: Duration,
+) -> Vec<(String, String)> {
+    match capture_output(command, timeout).await {
+        Some(output) => parse_scutil_proxy(&String::from_utf8_lossy(&output)).to_env_pairs(),
+        None => Vec::new(),
     }
 }
 
@@ -308,7 +342,7 @@ const HOST_TERMINAL_KEYS: [&str; 11] = [
 
 /// 清理宿主终端泄露的能力探测标记，只保留 Lure 自身的终端身份。
 #[must_use]
-pub fn prune_host_terminal_marks(environment: EnvVars) -> EnvVars {
+pub(crate) fn prune_host_terminal_marks(environment: EnvVars) -> EnvVars {
     environment
         .into_iter()
         .filter(|(name, _)| !HOST_TERMINAL_KEYS.iter().any(|key| name == OsStr::new(key)))
@@ -317,7 +351,7 @@ pub fn prune_host_terminal_marks(environment: EnvVars) -> EnvVars {
 
 /// 合并合成环境：base 优先，系统代理仅补缺，PATH 强制覆盖。
 #[must_use]
-pub fn build_spawn_env(
+pub(crate) fn build_spawn_env(
     base: EnvVars,
     proxy_pairs: &[(String, String)],
     runtime_path: OsString,
@@ -338,7 +372,7 @@ pub fn build_spawn_env(
 
 /// 计算 Pi 子进程的运行时 PATH：继承 PATH + 常见用户级安装目录。
 #[must_use]
-pub fn pi_runtime_path(home: Option<&OsStr>, inherited_path: Option<&OsStr>) -> OsString {
+pub(crate) fn pi_runtime_path(home: Option<&OsStr>, inherited_path: Option<&OsStr>) -> OsString {
     let mut directories: Vec<std::path::PathBuf> = inherited_path
         .map(std::env::split_paths)
         .into_iter()
@@ -482,7 +516,7 @@ mod tests {
     #[tokio::test]
     async fn capture_returns_none_on_timeout() {
         let temp = TestDir::new();
-        std::fs::write(temp.0.join(".zshrc"), "sleep 5\n").unwrap();
+        std::fs::write(temp.0.join(".zshrc"), "while true; do :; done\n").unwrap();
         let vars = capture_login_shell_env_with(
             Some(std::path::PathBuf::from("/bin/zsh")),
             &[
@@ -678,5 +712,93 @@ mod tests {
             .expect("合成环境必须有 PATH");
         let path = path.to_string_lossy();
         assert!(path.contains("/opt/homebrew/bin") || path.contains("/usr/local/bin"));
+    }
+    #[cfg(unix)]
+    fn assert_query_reaped(path: &Path) {
+        let pid = std::fs::read_to_string(path).expect("query must have started before timeout");
+        let pid: u32 = pid.trim().parse().unwrap();
+        let status = std::process::Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "timed-out query PID {pid} still exists (including zombies)"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn login_timeout_reaps_query_and_uses_inherited_environment_fallback() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join(".zshrc"),
+            "printf '%s' $$ > \"$ZDOTDIR/query.pid\"; while true; do :; done\n",
+        )
+        .unwrap();
+        let captured = capture_login_shell_env_with(
+            Some("/bin/zsh".into()),
+            &[
+                ("ZDOTDIR".into(), directory.path().as_os_str().into()),
+                ("HOME".into(), directory.path().as_os_str().into()),
+            ],
+            Duration::from_millis(500),
+        )
+        .await;
+        assert!(captured.is_none());
+        assert_query_reaped(&directory.path().join("query.pid"));
+        let inherited = vars(&[
+            ("PATH", "/inherited/bin"),
+            ("LURE_TEST_MARKER", "fallback"),
+            ("https_proxy", "http://inherited:9"),
+        ]);
+        let resolved = resolve_environment(
+            captured,
+            || inherited,
+            &[("https_proxy".into(), "http://system:8".into())],
+        );
+        assert_eq!(
+            lookup(&resolved, "LURE_TEST_MARKER"),
+            Some("fallback".into())
+        );
+        assert_eq!(
+            lookup(&resolved, "https_proxy"),
+            Some("http://inherited:9".into())
+        );
+        assert!(
+            std::env::split_paths(&lookup(&resolved, "PATH").unwrap())
+                .any(|path| path == Path::new("/inherited/bin"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn proxy_timeout_reaps_query_and_does_not_override_environment() {
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("proxy.pid");
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .args([
+                "-c",
+                "printf '%s' $$ > \"$1\"; while true; do :; done",
+                "proxy-query",
+            ])
+            .arg(&pid_file);
+        let proxies = query_system_proxy(command, Duration::from_millis(500)).await;
+        assert!(proxies.is_empty());
+        assert_query_reaped(&pid_file);
+        let resolved = resolve_environment(
+            Some(vars(&[
+                ("PATH", "/usr/bin"),
+                ("http_proxy", "http://explicit:9"),
+            ])),
+            Vec::new,
+            &proxies,
+        );
+        assert_eq!(
+            lookup(&resolved, "http_proxy"),
+            Some("http://explicit:9".into())
+        );
     }
 }

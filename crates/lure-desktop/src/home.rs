@@ -1,6 +1,6 @@
 //! 首页项目搜索与会话状态过滤，不解析 Pi 终端输出。
 
-use crate::projects::ProjectEntry;
+use crate::project_catalog::ProjectEntry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectFilter {
@@ -26,7 +26,7 @@ pub fn matches_project(
         && (query.is_empty()
             || project.display_name().to_lowercase().contains(&query)
             || project
-                .path
+                .path()
                 .to_string_lossy()
                 .to_lowercase()
                 .contains(&query))
@@ -35,13 +35,16 @@ pub fn matches_project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::project_catalog::ProjectDirectory;
 
     #[test]
     fn searches_name_and_path_case_insensitively() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Lure");
+        std::fs::create_dir(&path).unwrap();
         let entry = ProjectEntry {
             name: "桌面项目".into(),
-            path: PathBuf::from("/work/Lure"),
+            directory: ProjectDirectory::new(&path).unwrap(),
         };
         assert!(matches_project(&entry, " 桌面 ", false, ProjectFilter::All));
         assert!(matches_project(&entry, "lURE", false, ProjectFilter::All));
@@ -50,9 +53,12 @@ mod tests {
 
     #[test]
     fn filters_only_process_state() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("demo");
+        std::fs::create_dir(&path).unwrap();
         let entry = ProjectEntry {
             name: String::new(),
-            path: PathBuf::from("/work/demo"),
+            directory: ProjectDirectory::new(&path).unwrap(),
         };
         assert!(matches_project(
             &entry,

@@ -309,8 +309,8 @@ mod tests {
     #[test]
     fn recognises_relative_paths_and_bare_filenames() {
         assert_eq!(
-            targets("read crates/lure-desktop/src/opener.rs"),
-            [path("crates/lure-desktop/src/opener.rs")]
+            targets("read crates/lure-desktop/src/platform/opener.rs"),
+            [path("crates/lure-desktop/src/platform/opener.rs")]
         );
         assert_eq!(targets("见 Cargo.toml"), [path("Cargo.toml")]);
         assert_eq!(targets("见 README.md"), [path("README.md")]);
@@ -319,8 +319,8 @@ mod tests {
     #[test]
     fn chinese_punctuation_separates_paths_without_stalling() {
         assert_eq!(
-            targets("已读取 crates/lure-desktop/src/opener.rs（约 300 行）。"),
-            [path("crates/lure-desktop/src/opener.rs")]
+            targets("已读取 crates/lure-desktop/src/platform/opener.rs（约 300 行）。"),
+            [path("crates/lure-desktop/src/platform/opener.rs")]
         );
         assert_eq!(targets("（）（）【】；，。"), []);
     }

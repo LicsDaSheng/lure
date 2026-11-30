@@ -3,13 +3,14 @@
 //! 这里的用例只读 rio-vt 暴露的单元格元数据与纯函数策略，不启动窗口，
 //! 因此可以在 CI 中稳定复现 iTerm2 的「按住 Cmd 悬停路径可点击」行为。
 
+use lure_desktop::desktop::terminal_view::{
+    TERMINAL_PADDING, TITLEBAR_HEIGHT, TerminalGeometry, TerminalPresentationExt,
+};
 use std::path::{Path, PathBuf};
 
 use lure_desktop::links::LinkKind;
-use lure_desktop::opener::{OpenError, OpenTarget, resolve_link, resolve_target};
-use lure_desktop::terminal::{
-    CELL_HEIGHT, CELL_WIDTH, TERMINAL_PADDING, TITLEBAR_HEIGHT, TerminalGeometry, TerminalGrid,
-};
+use lure_desktop::platform::opener::{OpenError, OpenTarget, resolve_link, resolve_target};
+use lure_desktop::terminal::{CELL_HEIGHT, CELL_WIDTH, TerminalGrid};
 
 const SIDEBAR: f32 = 220.0;
 
@@ -240,15 +241,15 @@ fn diagnostic_bel_terminated_osc8() {
 #[test]
 fn real_pi_tool_card_bytes_expose_the_path_as_a_clickable_link() {
     // 该片段来自真实 Pi 1.5.2 交互式 TUI 的 Read 工具卡片输出（PTY 原始字节）：
-    // `✓ Read crates/lure-desktop/src/opener.rs`，路径是纯文本、没有 OSC 8。
-    let bytes = b"\x1b[2;1H\x1b[2K \x1b[38;2;80;220;100m\xe2\x9c\x93\x1b[39m \x1b[39mRead\x1b[39m \x1b[39m\x1b[2mcrates/lure-desktop/src/opener.rs\x1b[22;39m\x1b[39m\x1b[0m\x1b]8;;\x07";
+    // `✓ Read crates/lure-desktop/src/platform/opener.rs`，路径是纯文本、没有 OSC 8。
+    let bytes = b"\x1b[2;1H\x1b[2K \x1b[38;2;80;220;100m\xe2\x9c\x93\x1b[39m \x1b[39mRead\x1b[39m \x1b[39m\x1b[2mcrates/lure-desktop/src/platform/opener.rs\x1b[22;39m\x1b[39m\x1b[0m\x1b]8;;\x07";
     let mut terminal = grid(6, 100);
     terminal.process(bytes);
 
     let links = terminal.visible_links();
     assert_eq!(links.len(), 1, "应恰好识别出卡片里的路径：{links:?}");
     let link = &links[0];
-    assert_eq!(link.uri, "crates/lure-desktop/src/opener.rs");
+    assert_eq!(link.uri, "crates/lure-desktop/src/platform/opener.rs");
     assert_eq!(link.kind, LinkKind::Path);
     // 卡片前缀 ` ✓ Read ` 共 8 列（U+2713 属窄字符，占 1 列），路径从第 8 列开始。
     assert_eq!(link.row, 1);
@@ -258,7 +259,7 @@ fn real_pi_tool_card_bytes_expose_the_path_as_a_clickable_link() {
     assert_eq!(
         resolve_link(link.kind, &link.uri, Path::new("/Users/me/project")),
         Ok(OpenTarget::File(PathBuf::from(
-            "/Users/me/project/crates/lure-desktop/src/opener.rs"
+            "/Users/me/project/crates/lure-desktop/src/platform/opener.rs"
         )))
     );
 }
@@ -280,7 +281,7 @@ fn real_pi_startup_bytes_do_not_fake_links_out_of_ui_chrome() {
 fn soft_wrapped_long_path_is_clickable_across_rows() {
     let mut terminal = grid(4, 24);
     // 24 列太窄，长路径必然软换行。`\x1b[7m` 只为干扰样式，不影响识别。
-    terminal.process(b"edit crates/lure-desktop/src/opener.rs now");
+    terminal.process(b"edit crates/lure-desktop/src/platform/opener.rs now");
 
     let links: Vec<_> = terminal
         .visible_links()
@@ -291,7 +292,7 @@ fn soft_wrapped_long_path_is_clickable_across_rows() {
     // 跨行时按行拆成多个片段，目标一致。
     assert!(links.len() >= 2, "应拆成多行片段：{links:?}");
     for link in &links {
-        assert_eq!(link.uri, "crates/lure-desktop/src/opener.rs");
+        assert_eq!(link.uri, "crates/lure-desktop/src/platform/opener.rs");
         assert!(terminal.link_at((link.row, link.column)).is_some());
     }
     let rows: Vec<u16> = links.iter().map(|link| link.row).collect();
@@ -309,7 +310,8 @@ fn link_scanning_stays_cheap_on_a_full_viewport() {
     // 铺满带路径的文本，测量单次全视口识别成本。
     for row in 0..40 {
         terminal.process(
-            format!("row {row} crates/lure-desktop/src/opener.rs 中文内容 a/b\r\n").as_bytes(),
+            format!("row {row} crates/lure-desktop/src/platform/opener.rs 中文内容 a/b\r\n")
+                .as_bytes(),
         );
     }
     let start = Instant::now();
