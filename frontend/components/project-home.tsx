@@ -3,14 +3,14 @@ import {
   ArrowUpRight,
   ChevronDown,
   CirclePause,
+  ChevronRight,
   Folder,
   FolderPlus,
   LayoutGrid,
   List,
   Play,
   Plus,
-  Search,
-  Terminal,
+  ListFilter,
 } from "lucide-react";
 import type { Project } from "../lib/bridge";
 import { cn } from "../lib/utils";
@@ -22,6 +22,7 @@ export function ProjectHome({
   visible,
   running,
   loading,
+  creating,
   filter,
   view,
   sort,
@@ -39,6 +40,7 @@ export function ProjectHome({
   visible: Project[];
   running: number;
   loading: boolean;
+  creating: boolean;
   filter: string;
   view: "grid" | "list";
   sort: string;
@@ -71,7 +73,7 @@ export function ProjectHome({
             ].map(({ label, Icon, tone }, index) => (
               <div className="workspace-stat" key={label}>
                 <span className={cn("stat-icon", tone)}>
-                  <Icon size={19} />
+                  <Icon size={24} />
                 </span>
                 <span>
                   <strong>{loading ? "—" : counts[index]}</strong>
@@ -83,6 +85,14 @@ export function ProjectHome({
         </div>
       </div>
       <div className="project-controls">
+        <Button
+          className="project-create"
+          disabled={creating}
+          onClick={onCreate}
+        >
+          <Plus />
+          新建项目
+        </Button>
         <div className="project-filters" aria-label="项目筛选">
           {[
             ["all", "全部"],
@@ -119,7 +129,7 @@ export function ProjectHome({
               aria-pressed={view === "grid"}
               onClick={() => onView("grid")}
             >
-              <LayoutGrid size={16} />
+              <LayoutGrid size={21} />
             </button>
             <button
               aria-label="列表视图"
@@ -127,7 +137,7 @@ export function ProjectHome({
               aria-pressed={view === "list"}
               onClick={() => onView("list")}
             >
-              <List size={17} />
+              <List size={21} />
             </button>
           </div>
           <label className="project-sort">
@@ -195,10 +205,10 @@ export function ProjectHome({
                 </div>
                 <div className="project-card-footer">
                   <span>
-                    <Terminal size={14} />
+                    <ChevronRight size={17} />
                     {modes[project.path] ? "继续工作" : "打开工作区"}
                   </span>
-                  <ArrowUpRight size={15} />
+                  <ArrowUpRight size={21} />
                 </div>
               </button>
             ))}
@@ -207,7 +217,7 @@ export function ProjectHome({
           <div className="project-empty">
             <span className="project-empty-icon">
               {projects.length ? (
-                <Search size={28} />
+                <ListFilter size={28} />
               ) : (
                 <FolderPlus size={28} />
               )}
@@ -219,7 +229,7 @@ export function ProjectHome({
             </h2>
             <p>
               {projects.length
-                ? "试试其他项目名称、路径，或调整筛选条件。"
+                ? "调整状态筛选，或重置筛选查看全部项目。"
                 : "选择工作目录，让 Pi 与你一起开始工作。"}
             </p>
             {projects.length ? (
@@ -227,7 +237,7 @@ export function ProjectHome({
                 重置筛选
               </Button>
             ) : (
-              <Button onClick={onCreate}>
+              <Button disabled={creating} onClick={onCreate}>
                 <Plus />
                 选择项目目录
               </Button>
