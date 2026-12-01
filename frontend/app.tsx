@@ -8,16 +8,7 @@ import {
 } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import {
-  Folder,
-  LayoutGrid,
-  Moon,
-  PanelLeft,
-  Plus,
-  Sun,
-  Search,
-  X,
-} from "lucide-react";
+import { Folder, House, Moon, Plus, Sun, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { ProjectHome } from "./components/project-home";
 
@@ -45,9 +36,8 @@ export function App() {
   const [modes, setModes] = useState<Record<string, WorkspaceMode>>({});
   const [active, setActive] = useState<string | null>(null);
   const [dark, setDark] = useState(false);
-  const [sidebar, setSidebar] = useState(true);
+  const [sidebar, setSidebar] = useState(false);
   const [filter, setFilter] = useState("all");
-  const [query, setQuery] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [sort, setSort] = useState("default");
   const [error, setError] = useState("");
@@ -58,12 +48,12 @@ export function App() {
   );
   const [saving, setSaving] = useState(false);
   const [pickingDirectory, setPickingDirectory] = useState(false);
-  const [picker, setPicker] = useState(false);
-  const [selection, setSelection] = useState(0);
   const [, refresh] = useReducer((n) => n + 1, 0);
   const sessions = useMemo(() => new Sessions(bridge, refresh), []);
   const chats = useMemo(() => new ChatSessions(chatBridge, refresh), []);
   const sidebarButton = useRef<HTMLButtonElement>(null);
+  const sidebarArea = useRef<HTMLDivElement>(null);
+  const sidebarKeyboard = useRef(false);
   const load = useCallback(() => {
     setLoading(true);
     void listProjects()
@@ -90,7 +80,6 @@ export function App() {
       )
       ?.focus();
   const openProject = useCallback((project: Project) => {
-    setPicker(false);
     if (modeRef.current.has(project.path)) {
       setActive(project.path);
       requestAnimationFrame(focusWorkspace);
@@ -121,30 +110,25 @@ export function App() {
       ),
     [],
   );
-  const togglePicker = () => {
-    setSelection(
-      Math.max(
-        0,
-        projects.findIndex((project) => project.path === active),
-      ),
-    );
-    setPicker((value) => !value);
-  };
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.isComposing || draft || pickingDirectory || modeProject) return;
-      const mod = event.metaKey || event.ctrlKey;
-      if (mod && event.key.toLowerCase() === "e") {
+      if (sidebar && event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        togglePicker();
+        setSidebar(false);
+        sidebarKeyboard.current = false;
+        if (sidebarArea.current?.contains(document.activeElement))
+          sidebarButton.current?.focus();
         return;
       }
-      if (picker) return;
+      const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key.toLowerCase() === "b") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        setSidebar((value) => !value);
+        sidebarKeyboard.current = !sidebar;
+        setSidebar(!sidebar);
+        sidebarButton.current?.focus();
       }
       if (event.key === "F6") {
         event.preventDefault();
@@ -156,19 +140,15 @@ export function App() {
       if (
         event.key === "Escape" &&
         active &&
-        !document.activeElement?.closest(".xterm, [data-chat-input]")
+        !document.activeElement?.closest(
+          ".xterm, [data-chat-input], .project-sidebar",
+        )
       )
         focusWorkspace();
     };
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
   });
-  useEffect(() => {
-    if (picker)
-      document
-        .querySelector(`[data-project-index="${selection}"]`)
-        ?.scrollIntoView({ block: "nearest" });
-  }, [picker, selection]);
   const create = async () => {
     setPickingDirectory(true);
     try {
@@ -240,15 +220,12 @@ export function App() {
       />
     );
   };
-  const search = query.trim().toLocaleLowerCase();
   const visible = projects.filter(
     (project) =>
-      (filter === "all" ||
-        (filter === "running"
-          ? isRunning(project.path)
-          : !isRunning(project.path))) &&
-      (!search ||
-        `${project.name} ${project.path}`.toLocaleLowerCase().includes(search)),
+      filter === "all" ||
+      (filter === "running"
+        ? isRunning(project.path)
+        : !isRunning(project.path)),
   );
   if (sort === "name")
     visible.sort((a, b) =>
@@ -258,27 +235,122 @@ export function App() {
       }),
     );
   return (
-    <div className="app-shell flex h-full flex-col bg-background text-foreground">
-      <header className="app-toolbar">
+    <div className="app-shell">
+      <nav className="app-rail" aria-label="主导航">
         <Button
-          ref={sidebarButton}
           variant="ghost"
           size="icon"
-          aria-label="切换侧栏"
-          title="切换侧栏 ⌘/Ctrl B"
-          onClick={() => setSidebar((value) => !value)}
+          className="rail-button"
+          aria-label="项目首页"
+          title="项目首页"
+          aria-current={!active ? "page" : undefined}
+          onClick={() => setActive(null)}
         >
-          <PanelLeft />
+          <House />
         </Button>
+        <div
+          ref={sidebarArea}
+          className="project-navigation"
+          onMouseEnter={() => {
+            sidebarKeyboard.current = false;
+            setSidebar(true);
+          }}
+          onMouseLeave={() => {
+            if (!sidebarKeyboard.current) setSidebar(false);
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              sidebarKeyboard.current = false;
+              setSidebar(false);
+            }
+          }}
+        >
+          <Button
+            ref={sidebarButton}
+            variant="ghost"
+            size="icon"
+            className="rail-button"
+            aria-label="切换侧栏"
+            title="项目列表 ⌘/Ctrl B"
+            aria-expanded={sidebar}
+            aria-controls="project-panel"
+            onClick={(event) => {
+              sidebarKeyboard.current = event.detail === 0;
+              setSidebar(true);
+            }}
+          >
+            <Folder />
+          </Button>
+          {sidebar && (
+            <aside
+              id="project-panel"
+              aria-label="项目导航"
+              className="project-sidebar"
+            >
+              <nav aria-label="项目列表导航" className="sidebar-projects">
+                {projects.map((project) => (
+                  <button
+                    key={project.path}
+                    onClick={() => {
+                      setSidebar(false);
+                      sidebarKeyboard.current = false;
+                      sidebarButton.current?.focus();
+                      openProject(project);
+                    }}
+                    title={project.path}
+                    aria-current={active === project.path ? "page" : undefined}
+                    className={cn(
+                      "sidebar-project",
+                      active === project.path && "is-selected",
+                    )}
+                  >
+                    <Folder
+                      size={14}
+                      className="shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0 flex-1 truncate">
+                      {project.name}
+                    </span>
+                    {modes[project.path] && (
+                      <span className="text-[10px] text-muted-foreground">
+                        {modes[project.path] === "chat" ? "对话" : "终端"}
+                      </span>
+                    )}
+                    {status(project.path)}
+                  </button>
+                ))}
+              </nav>
+              {projects.length === 0 && (
+                <p className="sidebar-empty">
+                  {loading ? "正在读取项目…" : "尚未添加项目"}
+                </p>
+              )}
+            </aside>
+          )}
+        </div>
+        <div className="rail-bottom">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="rail-button"
+            aria-label={dark ? "使用浅色外观" : "使用深色外观"}
+            title={dark ? "使用浅色外观" : "使用深色外观"}
+            onClick={() => setDark((value) => !value)}
+          >
+            {dark ? <Moon /> : <Sun />}
+          </Button>
+        </div>
+      </nav>
+      <header className="app-toolbar">
         <Button
           variant="ghost"
           className="app-brand"
+          title="Lure v0.4.0 · 返回项目首页"
           onClick={() => setActive(null)}
         >
           <img src={logoUrl} width={34} height={34} alt="" />
           <span>Lure</span>
         </Button>
-        <span className="app-version">v0.4.0</span>
         {current && (
           <>
             <span className="mx-1 text-muted-foreground">/</span>
@@ -290,97 +362,28 @@ export function App() {
             </span>
           </>
         )}
-        <div className="toolbar-actions">
-          {!active && (
-            <label className="project-search">
-              <Search size={16} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="搜索项目"
-                placeholder="搜索项目名称或路径…"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-            onClick={() => setDark((value) => !value)}
-          >
-            {dark ? <Sun /> : <Moon />}
-          </Button>
-          <Button disabled={pickingDirectory} onClick={() => void create()}>
-            <Plus />
-            新建项目
-          </Button>
-        </div>
-      </header>
-      <div className="flex min-h-0 flex-1">
-        {sidebar && (
-          <aside aria-label="项目导航" className="project-sidebar">
-            <button
-              onClick={() => setActive(null)}
-              aria-current={!active ? "page" : undefined}
-              className={cn("sidebar-home", !active && "is-selected")}
+        {active && (
+          <div className="toolbar-actions">
+            <Button
+              className="project-create"
+              disabled={pickingDirectory}
+              onClick={() => void create()}
             >
-              <LayoutGrid size={15} />
-              项目
-              <span className="sidebar-count">{projects.length}</span>
-            </button>
-            <div className="sidebar-section-label">
-              本地工作区
-              <button
-                className="ml-auto rounded p-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                title="切换项目 ⌘/Ctrl E"
-                aria-label="切换项目"
-                onClick={togglePicker}
-              >
-                <span className="font-mono">⌘ E</span>
-              </button>
-            </div>
-            <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-              {projects.map((project) => (
-                <button
-                  key={project.path}
-                  onClick={() => openProject(project)}
-                  title={project.path}
-                  aria-current={active === project.path ? "page" : undefined}
-                  className={cn(
-                    "sidebar-project",
-                    active === project.path && "is-selected",
-                  )}
-                >
-                  <Folder
-                    size={14}
-                    className="shrink-0 text-muted-foreground"
-                  />
-                  <span className="min-w-0 flex-1 truncate">
-                    {project.name}
-                  </span>
-                  {modes[project.path] && (
-                    <span className="text-[10px] text-muted-foreground">
-                      {modes[project.path] === "chat" ? "对话" : "终端"}
-                    </span>
-                  )}
-                  {status(project.path)}
-                </button>
-              ))}
-            </nav>
-            <div className="sidebar-local">
-              <span aria-hidden="true" />
-              本地运行 · 由 Pi 驱动
-            </div>
-          </aside>
+              <Plus />
+              新建项目
+            </Button>
+          </div>
         )}
-        <main className="relative min-w-0 flex-1">
+      </header>
+      <div className="app-body">
+        <main className="app-main">
           {!active && (
             <ProjectHome
               projects={projects}
               visible={visible}
               running={running}
               loading={loading}
+              creating={pickingDirectory}
               filter={filter}
               view={view}
               sort={sort}
@@ -390,10 +393,7 @@ export function App() {
               onFilter={setFilter}
               onView={setView}
               onSort={setSort}
-              onReset={() => {
-                setFilter("all");
-                setQuery("");
-              }}
+              onReset={() => setFilter("all")}
               onOpen={openProject}
               onCreate={() => void create()}
             />
@@ -521,85 +521,6 @@ export function App() {
               </Button>
             </div>
           </form>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={picker}
-        onOpenChange={(value) => {
-          setPicker(value);
-          if (!value) requestAnimationFrame(focusWorkspace);
-        }}
-      >
-        <DialogContent
-          className="p-2"
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            document
-              .querySelector<HTMLElement>(`[data-project-index="${selection}"]`)
-              ?.focus();
-          }}
-          onKeyDown={(event) => {
-            const mod = event.metaKey || event.ctrlKey;
-            const delta =
-              event.key === "ArrowDown" ||
-              (mod && event.key.toLowerCase() === "j")
-                ? 1
-                : event.key === "ArrowUp" ||
-                    (mod && event.key.toLowerCase() === "k")
-                  ? -1
-                  : 0;
-            if (delta) {
-              event.preventDefault();
-              setSelection((value) =>
-                Math.max(0, Math.min(projects.length - 1, value + delta)),
-              );
-            }
-            if (event.key === "Enter") {
-              event.preventDefault();
-              if (projects[selection]) openProject(projects[selection]);
-            }
-          }}
-        >
-          <DialogTitle className="px-3 pb-1 pt-2 text-sm font-semibold">
-            切换项目
-          </DialogTitle>
-          <DialogDescription className="px-3 pb-3 text-xs text-muted-foreground">
-            ↑ ↓ 选择 · Enter 打开 · Esc 关闭
-          </DialogDescription>
-          <div
-            className="max-h-80 space-y-1 overflow-y-auto"
-            role="listbox"
-            aria-label="选择项目"
-          >
-            {projects.map((project, index) => (
-              <button
-                role="option"
-                aria-selected={index === selection}
-                data-project-index={index}
-                key={project.path}
-                onFocus={() => setSelection(index)}
-                onClick={() => openProject(project)}
-                className={cn(
-                  "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  index === selection && "bg-accent",
-                )}
-              >
-                <Folder size={16} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{project.name}</span>
-                  <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                    {project.path}
-                  </span>
-                </span>
-                {status(project.path)}
-              </button>
-            ))}
-            {!projects.length && (
-              <p className="p-6 text-center text-muted-foreground">
-                请先创建一个项目
-              </p>
-            )}
-          </div>
         </DialogContent>
       </Dialog>
     </div>
