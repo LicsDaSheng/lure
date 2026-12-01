@@ -1,9 +1,11 @@
+mod name_edit;
 mod project_picker;
 use lure_desktop::application::sessions::{AppMessage, SessionController, SessionState};
 use lure_desktop::terminal_session::{
     SessionPhase as Phase, SessionSnapshot as ProjectSessionSnapshot,
     TerminalSessionId as SessionId,
 };
+use name_edit::{NameEdit, byte_offset};
 mod window_geometry;
 
 use project_picker::{NextProject, PreviousProject, ProjectPicker};
@@ -101,6 +103,8 @@ impl gpui::Global for SharedGraphics {}
 struct LureApp {
     theme: Theme,
     focus: FocusHandle,
+    draft_cancel_focus: FocusHandle,
+    draft_confirm_focus: FocusHandle,
     route: Route,
     current_id: Option<SessionId>,
     controller: SessionController,
@@ -116,6 +120,7 @@ struct LureApp {
     projects_path: PathBuf,
     projects_error: Option<String>,
     project_draft: Option<ProjectDraft>,
+    name_edit: NameEdit,
     home_filter: ProjectFilter,
     sidebar_visibility: SidebarVisibility,
     project_picker: Option<ProjectPicker>,
@@ -182,7 +187,7 @@ impl LureApp {
         });
         cx.on_release_in(window, |app, window, _| app.close_all(window))
             .detach();
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window, cx);
         let dimensions = (80, 24);
         let (messages, receiver) = async_channel::unbounded();
@@ -225,6 +230,8 @@ impl LureApp {
         let app = Self {
             theme: Theme::default(),
             focus,
+            draft_cancel_focus: cx.focus_handle(),
+            draft_confirm_focus: cx.focus_handle(),
             route: Route::Home,
             current_id: None,
             controller,
@@ -239,6 +246,7 @@ impl LureApp {
             projects_path,
             projects_error,
             project_draft: None,
+            name_edit: NameEdit::default(),
             home_filter: ProjectFilter::All,
             sidebar_visibility: SidebarVisibility::Expanded,
             project_picker: None,
@@ -355,6 +363,7 @@ impl LureApp {
                                 .and_then(|name| name.to_str())
                                 .unwrap_or_default()
                                 .to_string();
+                            this.name_edit = NameEdit::default();
                             this.project_draft = Some(ProjectDraft {
                                 path,
                                 name,
@@ -380,6 +389,7 @@ impl LureApp {
     }
 
     fn save_project_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
         let Some(draft) = self.project_draft.take() else {
             return;
         };
@@ -486,6 +496,7 @@ impl LureApp {
                     self.project_picker_scroll.scroll_to_item(index);
                 }
                 self.project_picker = Some(picker);
+                self.focus.focus(window, cx);
                 self.selection_active = false;
                 self.reported_mouse_cell = None;
                 self.marked_text.clear();
@@ -519,6 +530,134 @@ impl LureApp {
         false
     }
 
+    fn handle_name_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        if let Some(draft) = self.project_draft.as_mut() {
+            if !draft.marked_text.is_empty() {
+                if key == "escape" {
+                    draft.marked_text.clear();
+                    cx.notify();
+                }
+                return true;
+            }
+            let modifiers = event.keystroke.modifiers;
+            if modifiers.platform {
+                match key {
+                    "a" => self.name_edit.select_all(&draft.name),
+                    "c" | "x" => {
+                        let range = self.name_edit.range(&draft.name);
+                        if !range.is_empty() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                draft.name[range].into(),
+                            ));
+                            if key == "x" {
+                                self.name_edit.replace(&mut draft.name, None, "");
+                            }
+                        }
+                    }
+                    "v" => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                            self.name_edit.replace(&mut draft.name, None, &text);
+                        }
+                    }
+                    "z" => self.name_edit.undo(&mut draft.name),
+                    "left" | "right" => self.name_edit.move_cursor(
+                        &draft.name,
+                        key == "right",
+                        modifiers.shift,
+                        true,
+                    ),
+                    _ => {}
+                }
+            } else {
+                match key {
+                    "backspace" | "delete" => {
+                        self.name_edit.delete(&mut draft.name, key == "delete");
+                    }
+                    "left" | "right" | "home" | "end" => self.name_edit.move_cursor(
+                        &draft.name,
+                        key == "right" || key == "end",
+                        modifiers.shift,
+                        key == "home" || key == "end",
+                    ),
+                    "enter" if draft.marked_text.is_empty() => {
+                        self.save_project_draft(window, cx);
+                    }
+                    "escape" => {
+                        self.project_draft = None;
+                    }
+                    _ => {}
+                }
+            }
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    fn handle_desktop_focus_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // 桌面焦点与终端焦点分离；终端内 Tab 仍原样交给 Pi。
+        let key = event.keystroke.key.as_str();
+        let input_focused = self.focus.is_focused(window);
+        if self.project_picker.is_none()
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && !event.keystroke.modifiers.platform
+            && (key == "f6"
+                || (key == "tab"
+                    && (self.route == Route::Home
+                        || self.project_draft.is_some()
+                        || !input_focused)))
+        {
+            if self.project_draft.is_some() {
+                let stops = [
+                    &self.focus,
+                    &self.draft_cancel_focus,
+                    &self.draft_confirm_focus,
+                ];
+                let current = stops
+                    .iter()
+                    .position(|focus| focus.is_focused(window))
+                    .unwrap_or(0);
+                let next = (current
+                    + if event.keystroke.modifiers.shift {
+                        2
+                    } else {
+                        1
+                    })
+                    % 3;
+                stops[next].focus(window, cx);
+            } else if key == "f6" && !input_focused {
+                self.focus.focus(window, cx);
+            } else if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            cx.stop_propagation();
+            return true;
+        }
+        if !input_focused {
+            if key == "escape" {
+                self.project_draft = None;
+                self.focus.focus(window, cx);
+                cx.notify();
+            }
+            return true;
+        }
+        false
+    }
+
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Printable commits belong to InputHandler, not both key-down and text input.
         // Native IME preedit is delivered separately and must never reach the PTY here.
@@ -530,47 +669,23 @@ impl LureApp {
         {
             return;
         }
-        if let Some(draft) = self.project_draft.as_mut() {
-            if event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("a") {
-                draft.name.clear();
-                draft.marked_text.clear();
+        if self.project_draft.is_none() {
+            if self.handle_project_picker_key(event, window, cx) {
+                return;
+            }
+            if event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("b") {
+                self.sidebar_visibility.toggle();
+                // 侧栏宽度变化会改变字符网格，链接区间随之失效。
+                self.links.clear_hover();
+                self.links.invalidate();
                 cx.notify();
                 return;
             }
-            if event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("v") {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    draft.name.push_str(&text);
-                    cx.notify();
-                }
-                return;
-            }
-            match event.keystroke.key.as_str() {
-                "backspace" => {
-                    draft.name.pop();
-                    cx.notify();
-                }
-                "escape" => {
-                    self.project_draft = None;
-                    cx.notify();
-                }
-                _ => {
-                    if let Some(text) = event.keystroke.key_char.as_deref() {
-                        draft.name.push_str(text);
-                        cx.notify();
-                    }
-                }
-            }
+        }
+        if self.handle_desktop_focus_key(event, window, cx) {
             return;
         }
-        if self.handle_project_picker_key(event, window, cx) {
-            return;
-        }
-        if event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("b") {
-            self.sidebar_visibility.toggle();
-            // 侧栏宽度变化会改变字符网格，链接区间随之失效。
-            self.links.clear_hover();
-            self.links.invalidate();
-            cx.notify();
+        if self.handle_name_key(event, window, cx) {
             return;
         }
         if self.route != Route::Terminal {
@@ -915,7 +1030,12 @@ impl LureApp {
         let path = project.path().display().to_string();
         div()
             .id(("project-card", index))
+            .debug_selector(move || format!("project-card-{index}"))
             .role(Role::Button)
+            .focusable()
+            .tab_index(0)
+            .focus_style(move |style| control_focus_style(style, palette.accent))
+            .active_style(move |style| style.opacity(0.72))
             .aria_label(format!("打开项目 {name}"))
             .w(px(310.0))
             .h(px(190.0))
@@ -1097,6 +1217,12 @@ impl LureApp {
                                     div()
                                         .id(("project-picker-item", index))
                                         .role(Role::Button)
+                                        .focusable()
+                                        .tab_index(0)
+                                        .focus_style(move |style| {
+                                            control_focus_style(style, palette.accent)
+                                        })
+                                        .active_style(move |style| style.opacity(0.72))
                                         .px(px(12.0))
                                         .py(px(8.0))
                                         .rounded(px(8.0))
@@ -1128,24 +1254,100 @@ impl LureApp {
             )
     }
 
+    fn name_input_text(&self) -> Option<String> {
+        let draft = self.project_draft.as_ref()?;
+        let mut text = draft.name.clone();
+        if !draft.marked_text.is_empty() {
+            text.replace_range(self.name_edit.range(&draft.name), &draft.marked_text);
+        }
+        Some(text)
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn project_name_input(
         &self,
         name_input_focused: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let palette = self.theme.palette();
-        let name = self
-            .project_draft
-            .as_ref()
-            .map_or_else(String::new, |draft| {
-                format!("{}{}", draft.name, draft.marked_text)
-            });
-        let name_is_empty = name.is_empty();
+        let (name, marked) = self.project_draft.as_ref().map_or(("", ""), |draft| {
+            (draft.name.as_str(), draft.marked_text.as_str())
+        });
+        let range = self.name_edit.range(name);
+        let cursor = self.name_edit.cursor(name);
+        let name_is_empty = name.is_empty() && marked.is_empty();
+        let mut parts = vec![
+            div()
+                .flex_none()
+                .child(name[..range.start].to_string())
+                .into_any_element(),
+        ];
+        let selection = || {
+            div()
+                .flex_none()
+                .bg(rgb(palette.selected))
+                .child(name[range.clone()].to_string())
+                .into_any_element()
+        };
+        if marked.is_empty() && cursor == range.end && !range.is_empty() {
+            parts.push(selection());
+        }
+        if !marked.is_empty() {
+            parts.push(
+                div()
+                    .flex_none()
+                    .child(marked.to_string())
+                    .into_any_element(),
+            );
+        }
+        if name_input_focused {
+            parts.push(
+                div()
+                    .id("project-name-caret")
+                    .w(px(1.0))
+                    .h(px(18.0))
+                    .flex_none()
+                    .bg(rgb(palette.accent))
+                    .with_animation(
+                        "project-name-caret-blink",
+                        Animation::new(Duration::from_secs(1))
+                            .repeat_synced()
+                            .with_max_fps(4.0),
+                        |caret, delta| {
+                            let visible = delta < 0.5;
+                            caret
+                                .opacity(if visible { 1.0 } else { 0.0 })
+                                .when(visible, |caret| {
+                                    caret.debug_selector(|| "project-name-caret".into())
+                                })
+                        },
+                    )
+                    .into_any_element(),
+            );
+        }
+        if marked.is_empty() && cursor == range.start && !range.is_empty() {
+            parts.push(selection());
+        }
+        parts.push(
+            div()
+                .flex_none()
+                .child(name[range.end..].to_string())
+                .into_any_element(),
+        );
+        if name_is_empty {
+            parts.push(
+                div()
+                    .text_color(rgb(palette.muted))
+                    .child("项目名称（可为空）")
+                    .into_any_element(),
+            );
+        }
         let draft_entity = cx.entity();
         let focus = self.focus.clone();
         div()
             .mt(px(16.0))
             .h(px(42.0))
+            .text_size(px(14.0))
             .relative()
             .flex()
             .items_center()
@@ -1154,45 +1356,15 @@ impl LureApp {
             .border_1()
             .border_color(rgb(palette.accent))
             .bg(rgb(palette.titlebar))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .when(!name_is_empty, |content| content.child(name))
-                    .when(name_input_focused, |content| {
-                        content.child(
-                            div()
-                                .id("project-name-caret")
-                                .w(px(1.0))
-                                .h(px(18.0))
-                                .flex_none()
-                                .bg(rgb(palette.accent))
-                                .with_animation(
-                                    "project-name-caret-blink",
-                                    Animation::new(Duration::from_secs(1))
-                                        .repeat_synced()
-                                        .with_max_fps(4.0),
-                                    |caret, delta| {
-                                        let visible = delta < 0.5;
-                                        caret.opacity(if visible { 1.0 } else { 0.0 }).when(
-                                            visible,
-                                            |caret| {
-                                                caret.debug_selector(|| "project-name-caret".into())
-                                            },
-                                        )
-                                    },
-                                ),
-                        )
-                    })
-                    .when(name_is_empty, |content| {
-                        content.child(
-                            div()
-                                .text_color(rgb(palette.muted))
-                                .child("项目名称（可为空）"),
-                        )
-                    }),
+            .overflow_hidden()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    cx.stop_propagation();
+                }),
             )
+            .child(div().min_w_0().flex().items_center().children(parts))
             .child(
                 canvas(
                     move |_, _, _| (),
@@ -1226,6 +1398,9 @@ impl LureApp {
             .items_center()
             .justify_center()
             .bg(rgba(0x3c38_3650))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .w(px(460.0))
@@ -1252,7 +1427,15 @@ impl LureApp {
                             .child(
                                 div()
                                     .id("cancel-project")
+                                    .hover_style(|style| style.opacity(0.85))
+                                    .track_focus(&self.draft_cancel_focus)
                                     .role(Role::Button)
+                                    .focusable()
+                                    .tab_index(0)
+                                    .focus_style(move |style| {
+                                        control_focus_style(style, palette.accent)
+                                    })
+                                    .active_style(move |style| style.opacity(0.72))
                                     .px(px(12.0))
                                     .py(px(8.0))
                                     .rounded(px(8.0))
@@ -1263,8 +1446,9 @@ impl LureApp {
                                     .on_mouse_up(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation();
                                     })
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.project_draft = None;
+                                        this.focus.focus(window, cx);
                                         cx.notify();
                                     }))
                                     .child("取消"),
@@ -1272,8 +1456,16 @@ impl LureApp {
                             .child(
                                 div()
                                     .id("create-project-confirm")
+                                    .hover_style(|style| style.opacity(0.85))
+                                    .track_focus(&self.draft_confirm_focus)
                                     .debug_selector(|| "create-project-confirm".into())
                                     .role(Role::Button)
+                                    .focusable()
+                                    .tab_index(0)
+                                    .focus_style(move |style| {
+                                        control_focus_style(style, palette.accent)
+                                    })
+                                    .active_style(move |style| style.opacity(0.72))
                                     .px(px(12.0))
                                     .py(px(8.0))
                                     .rounded(px(8.0))
@@ -1312,21 +1504,17 @@ impl LureApp {
             .bg(rgb(palette.sidebar))
             .child(
                 div()
-                    .px(px(18.0))
-                    .pt(px(18.0))
-                    .pb(px(9.0))
-                    .text_size(px(11.0))
-                    .text_color(rgb(palette.hint))
-                    .child("工作台导航"),
-            )
-            .child(
-                div()
                     .id("sidebar-home")
                     .role(Role::Button)
+                    .focusable()
+                    .tab_index(0)
+                    .focus_style(move |style| control_focus_style(style, palette.accent))
+                    .active_style(move |style| style.opacity(0.72))
                     .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.reset_interaction();
                         this.route = Route::Home;
+                        this.focus.focus(window, cx);
                         cx.notify();
                     }))
                     .mx(px(12.0))
@@ -1338,13 +1526,18 @@ impl LureApp {
                     .rounded(px(8.0))
                     .border_1()
                     .border_color(rgb(palette.home_border))
-                    .bg(rgb(palette.selected))
+                    .bg(rgb(if self.route == Route::Home {
+                        palette.selected
+                    } else {
+                        palette.sidebar
+                    }))
+                    .hover_style(move |style| style.bg(rgb(palette.selected)))
                     .child(Self::home_icon(
                         include_bytes!("../../../../assets/home/grid.svg"),
                         16.0,
                         palette.accent,
                     ))
-                    .child(div().flex_1().text_size(px(13.0)).child("项目"))
+                    .child(div().flex_1().text_size(px(13.0)).child("工作台"))
                     .child(
                         div()
                             .px(px(6.0))
@@ -1380,6 +1573,10 @@ impl LureApp {
                         div()
                             .id(("sidebar-project", index))
                             .role(Role::Button)
+                            .focusable()
+                            .tab_index(0)
+                            .focus_style(move |style| control_focus_style(style, palette.accent))
+                            .active_style(move |style| style.opacity(0.72))
                             .mx(px(12.0))
                             .mt(px(3.0))
                             .px(px(9.0))
@@ -1492,7 +1689,7 @@ impl LureApp {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn home_page(&self, name_input_focused: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn home_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.theme.palette();
         let process_running_for = |path: &Path| self.project_session_snapshot(path).process_running;
         let total = self.projects.entries().len();
@@ -1623,15 +1820,20 @@ impl LureApp {
                     })
                     .child(
                         div()
-                            .p(px(24.0))
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(16.0))
-                            .children(cards),
-                    )
-                    .when(self.project_draft.is_some(), |page| {
-                        page.child(self.project_draft_panel(name_input_focused, cx))
-                    }),
+                            .id("project-card-scroll")
+                            .debug_selector(|| "project-card-scroll".into())
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .p(px(24.0))
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(16.0))
+                                    .children(cards),
+                            ),
+                    ),
             )
     }
 
@@ -1646,6 +1848,10 @@ impl LureApp {
         div()
             .id(label)
             .role(Role::Button)
+            .focusable()
+            .tab_index(0)
+            .focus_style(move |style| control_focus_style(style, palette.accent))
+            .active_style(move |style| style.opacity(0.72))
             .px(px(10.0))
             .py(px(6.0))
             .rounded(px(6.0))
@@ -1661,6 +1867,7 @@ impl LureApp {
                 palette.hint
             }))
             .text_size(px(11.0))
+            .hover_style(move |style| style.text_color(rgb(palette.foreground)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.home_filter = filter;
                 cx.notify();
@@ -1761,6 +1968,12 @@ impl LureApp {
                             div()
                                 .id("status-restart")
                                 .role(Role::Button)
+                                .focusable()
+                                .tab_index(0)
+                                .focus_style(move |style| {
+                                    control_focus_style(style, palette.accent)
+                                })
+                                .active_style(move |style| style.opacity(0.72))
                                 .aria_label(label)
                                 .mt(px(16.0))
                                 .px(px(12.0))
@@ -1770,7 +1983,11 @@ impl LureApp {
                                 .text_color(rgb(palette.background))
                                 .text_size(px(12.0))
                                 .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.restart(cx)))
+                                .hover_style(|style| style.opacity(0.9))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.focus.focus(window, cx);
+                                    this.restart(cx);
+                                }))
                                 .child(label),
                         )
                     }),
@@ -1781,12 +1998,17 @@ impl LureApp {
 impl EntityInputHandler for LureApp {
     fn text_for_range(
         &mut self,
-        _range: Range<usize>,
-        _adjusted_range: &mut Option<Range<usize>>,
+        range: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        None
+        let text = self.name_input_text()?;
+        let start = byte_offset(&text, range.start);
+        let end = byte_offset(&text, range.end);
+        *adjusted_range =
+            Some(text[..start].encode_utf16().count()..text[..end].encode_utf16().count());
+        Some(text.get(start..end)?.to_string())
     }
 
     fn selected_text_range(
@@ -1795,6 +2017,22 @@ impl EntityInputHandler for LureApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        if let Some(draft) = &self.project_draft {
+            let range = self.name_edit.range(&draft.name);
+            if !draft.marked_text.is_empty() {
+                let end = draft.name[..range.start].encode_utf16().count()
+                    + draft.marked_text.encode_utf16().count();
+                return Some(UTF16Selection {
+                    range: end..end,
+                    reversed: false,
+                });
+            }
+            return Some(UTF16Selection {
+                range: draft.name[..range.start].encode_utf16().count()
+                    ..draft.name[..range.end].encode_utf16().count(),
+                reversed: self.name_edit.cursor(&draft.name) == range.start && !range.is_empty(),
+            });
+        }
         Some(UTF16Selection {
             range: 0..0,
             reversed: false,
@@ -1807,8 +2045,12 @@ impl EntityInputHandler for LureApp {
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
         if let Some(draft) = self.project_draft.as_ref() {
-            return (!draft.marked_text.is_empty())
-                .then(|| 0..draft.marked_text.encode_utf16().count());
+            return (!draft.marked_text.is_empty()).then(|| {
+                let start = draft.name[..self.name_edit.range(&draft.name).start]
+                    .encode_utf16()
+                    .count();
+                start..start + draft.marked_text.encode_utf16().count()
+            });
         }
         (!self.marked_text.is_empty()).then(|| 0..self.marked_text.encode_utf16().count())
     }
@@ -1825,17 +2067,21 @@ impl EntityInputHandler for LureApp {
 
     fn replace_text_in_range(
         &mut self,
-        _range: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.project_picker.is_some() {
+        if self.project_picker.is_some() || !self.focus.is_focused(window) {
             return;
         }
         if let Some(draft) = self.project_draft.as_mut() {
+            let composing = !draft.marked_text.is_empty();
             draft.marked_text.clear();
-            draft.name.push_str(text);
+            let range = range.filter(|_| !composing).map(|range| {
+                byte_offset(&draft.name, range.start)..byte_offset(&draft.name, range.end)
+            });
+            self.name_edit.replace(&mut draft.name, range, text);
         } else {
             self.marked_text.clear();
             if self.route == Route::Terminal && !text.is_empty() {
@@ -1850,10 +2096,10 @@ impl EntityInputHandler for LureApp {
         _range: Option<Range<usize>>,
         new_text: &str,
         _new_selected_range: Option<Range<usize>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.project_picker.is_some() {
+        if self.project_picker.is_some() || !self.focus.is_focused(window) {
             return;
         }
         if let Some(draft) = self.project_draft.as_mut() {
@@ -1870,16 +2116,21 @@ impl EntityInputHandler for LureApp {
         &mut self,
         range_utf16: Range<usize>,
         element_bounds: Bounds<gpui::Pixels>,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<gpui::Pixels>> {
-        if self.project_draft.is_some() {
+        if let Some(text) = self.name_input_text() {
+            let end = byte_offset(&text, range_utf16.start);
+            let prefix = text[..end].to_string();
+            let run = window.text_style().to_run(prefix.len());
+            let line = window
+                .text_system()
+                .shape_line(prefix.into(), px(14.0), &[run]);
+            let x = (element_bounds.left() + px(12.0) + line.width())
+                .min(element_bounds.right() - px(12.0));
             return Some(Bounds::new(
-                point(
-                    element_bounds.left() + px(16.0),
-                    element_bounds.top() + px(16.0),
-                ),
-                size(px(CELL_WIDTH), px(CELL_HEIGHT)),
+                point(x, element_bounds.top() + px(12.0)),
+                size(px(1.0), px(18.0)),
             ));
         }
         let cursor = self
@@ -2063,6 +2314,7 @@ impl Render for LureApp {
             .role(Role::Application)
             .aria_label("Lure Pi 桌面终端")
             .track_focus(&self.focus)
+            .tab_group()
             // 快捷键上下文必须与焦点节点同层，弹框关闭后不拦截 Pi 快捷键。
             .when(self.project_picker.is_some(), |app| {
                 app.key_context("ProjectPicker")
@@ -2134,6 +2386,12 @@ impl Render for LureApp {
                                 div()
                                     .id("toggle-sidebar-btn")
                                     .role(Role::Button)
+                                    .focusable()
+                                    .tab_index(0)
+                                    .focus_style(move |style| {
+                                        control_focus_style(style, palette.accent)
+                                    })
+                                    .active_style(move |style| style.opacity(0.72))
                                     .aria_label(
                                         if self.sidebar_visibility == SidebarVisibility::Expanded {
                                             "隐藏项目侧栏"
@@ -2217,6 +2475,12 @@ impl Render for LureApp {
                                     div()
                                         .id("terminal-home")
                                         .role(Role::Button)
+                                        .focusable()
+                                        .tab_index(0)
+                                        .focus_style(move |style| {
+                                            control_focus_style(style, palette.accent)
+                                        })
+                                        .active_style(move |style| style.opacity(0.72))
                                         .px(px(10.0))
                                         .py(px(8.0))
                                         .rounded(px(7.0))
@@ -2260,6 +2524,12 @@ impl Render for LureApp {
                                         button
                                     })
                                     .role(Role::Button)
+                                    .focusable()
+                                    .tab_index(0)
+                                    .focus_style(move |style| {
+                                        control_focus_style(style, palette.accent)
+                                    })
+                                    .active_style(move |style| style.opacity(0.72))
                                     .aria_label(if self.theme == Theme::Dark {
                                         "切换至浅色主题"
                                     } else {
@@ -2303,6 +2573,12 @@ impl Render for LureApp {
                                 div()
                                     .id("new-project-home")
                                     .role(Role::Button)
+                                    .focusable()
+                                    .tab_index(0)
+                                    .focus_style(move |style| {
+                                        control_focus_style(style, palette.accent)
+                                    })
+                                    .active_style(move |style| style.opacity(0.72))
                                     .aria_label("新建项目")
                                     .px(px(12.0))
                                     .h(px(32.0))
@@ -2346,7 +2622,7 @@ impl Render for LureApp {
                             self.sidebar_visibility == SidebarVisibility::Expanded,
                             |body| body.child(self.project_sidebar(cx)),
                         )
-                        .child(self.home_page(name_input_focused, cx)),
+                        .child(self.home_page(cx)),
                 )
             })
             .when(route == Route::Terminal, |app| {
@@ -2746,6 +3022,12 @@ impl Render for LureApp {
                                         div()
                                             .id("back-to-bottom")
                                             .role(Role::Button)
+                                            .focusable()
+                                            .tab_index(0)
+                                            .focus_style(move |style| {
+                                                control_focus_style(style, palette.accent)
+                                            })
+                                            .active_style(move |style| style.opacity(0.72))
                                             .aria_label("Back to bottom")
                                             .absolute()
                                             .top(px(12.0))
@@ -2788,7 +3070,16 @@ impl Render for LureApp {
                                             button
                                         })
                                         .role(Role::Button)
-                                        .aria_label("关闭当前终端并返回首页")
+                                        .focusable()
+                                        .tab_index(0)
+                                        .focus_style(move |style| {
+                                            control_focus_style(style, palette.accent)
+                                        })
+                                        .active_style(move |style| style.opacity(0.72))
+                                        .aria_label("停止 Pi 并返回首页")
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| CloseTerminalTip(palette)).into()
+                                        })
                                         .absolute()
                                         .top(px(8.0))
                                         .right(px(8.0))
@@ -2826,10 +3117,9 @@ impl Render for LureApp {
             .when(self.project_picker.is_some(), |app| {
                 app.child(self.project_picker_panel(cx))
             })
-            .when(
-                route == Route::Terminal && self.project_draft.is_some(),
-                |app| app.child(self.project_draft_panel(name_input_focused, cx)),
-            )
+            .when(self.project_draft.is_some(), |app| {
+                app.child(self.project_draft_panel(name_input_focused, cx))
+            })
     }
 }
 
@@ -2879,6 +3169,10 @@ fn window_dot(
     div()
         .id(id)
         .role(Role::Button)
+        .focusable()
+        .tab_index(0)
+        .focus_style(move |style| control_focus_style(style, palette.accent))
+        .active_style(move |style| style.opacity(0.72))
         .aria_label(label)
         .w(px(24.0))
         .h(px(36.0))
@@ -3364,3 +3658,28 @@ mod sidebar_tests {
 #[cfg(test)]
 #[path = "app/interaction_tests.rs"]
 mod interaction_tests;
+
+struct CloseTerminalTip(Palette);
+impl Render for CloseTerminalTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .bg(rgb(self.0.titlebar))
+            .text_color(rgb(self.0.foreground))
+            .text_size(px(12.0))
+            .child("停止 Pi 并返回首页")
+    }
+}
+
+/// 焦点环不占布局空间，避免键盘导航引发按钮和终端尺寸抖动。
+fn control_focus_style(style: gpui::StyleRefinement, accent: u32) -> gpui::StyleRefinement {
+    style.shadow(vec![gpui::BoxShadow {
+        color: rgb(accent).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(2.0),
+        inset: false,
+    }])
+}

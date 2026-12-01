@@ -548,3 +548,159 @@ fn registered_input_handler_commits_text_once_and_shortcuts_preserve_terminal_by
         AppMessage::Cleaned { result: Ok(()), .. }
     ));
 }
+
+#[gpui::test]
+fn name_select_all_preserves_text_until_replacement(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(LureApp::new);
+    cx.update_entity(&app, |app, cx| {
+        app.project_draft = Some(ProjectDraft {
+            path: PathBuf::from("/tmp"),
+            name: "项目abc".into(),
+            marked_text: String::new(),
+            open_after_create: false,
+        });
+        cx.notify();
+    });
+    draw(cx);
+    cx.simulate_keystrokes("cmd-a");
+    cx.read_entity(&app, |app, _| {
+        assert_eq!(app.project_draft.as_ref().unwrap().name, "项目abc");
+    });
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.replace_text_in_range(None, "新名称", window, cx);
+            assert_eq!(app.project_draft.as_ref().unwrap().name, "新名称");
+        });
+    });
+}
+
+#[gpui::test]
+fn home_tab_reaches_a_desktop_control(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(LureApp::new);
+    draw(cx);
+    cx.simulate_keystrokes("tab");
+    assert!(!cx.update(|window, cx| app.read(cx).focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn home_cards_scroll_without_moving_navigation(cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (app, cx) = cx.add_window_view(LureApp::new);
+    cx.simulate_resize(size(px(720.0), px(480.0)));
+    cx.update_entity(&app, |app, cx| {
+        app.projects = ProjectList::default();
+        for index in 0..12 {
+            let path = root.path().join(index.to_string());
+            std::fs::create_dir(&path).unwrap();
+            app.projects = app
+                .projects
+                .prepare_registration(ProjectEntry {
+                    name: format!("项目 {index}"),
+                    directory: ProjectDirectory::new(&path).unwrap(),
+                })
+                .unwrap();
+        }
+        cx.notify();
+    });
+    draw(cx);
+    let viewport = cx.debug_bounds("project-card-scroll").unwrap();
+    assert!(viewport.bottom() <= px(480.0));
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-10_000.0))),
+        ..Default::default()
+    });
+    draw(cx);
+    let last = cx.debug_bounds("project-card-11").unwrap();
+    assert!(last.top() >= viewport.top() && last.bottom() <= viewport.bottom());
+    assert_eq!(cx.debug_bounds("project-card-scroll").unwrap(), viewport);
+}
+
+#[gpui::test]
+fn name_form_keyboard_selection_copy_undo_and_focus_cycle(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(LureApp::new);
+    cx.update_entity(&app, |app, cx| {
+        app.project_draft = Some(ProjectDraft {
+            path: PathBuf::from("/tmp"),
+            name: "甲乙😀".into(),
+            marked_text: String::new(),
+            open_after_create: false,
+        });
+        cx.notify();
+    });
+    draw(cx);
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("甲乙😀")
+    );
+    cx.simulate_keystrokes("right left");
+    cx.simulate_input("新");
+    cx.read_entity(&app, |app, _| {
+        assert_eq!(app.project_draft.as_ref().unwrap().name, "甲乙新😀");
+    });
+    cx.simulate_keystrokes("cmd-z");
+    cx.read_entity(&app, |app, _| {
+        assert_eq!(app.project_draft.as_ref().unwrap().name, "甲乙😀");
+    });
+    cx.simulate_keystrokes("tab");
+    assert!(cx.update(|window, cx| app.read(cx).draft_cancel_focus.is_focused(window)));
+    cx.simulate_keystrokes("tab");
+    assert!(cx.update(|window, cx| app.read(cx).draft_confirm_focus.is_focused(window)));
+    cx.simulate_keystrokes("tab");
+    assert!(cx.update(|window, cx| app.read(cx).focus.is_focused(window)));
+    cx.simulate_keystrokes("shift-tab");
+    assert!(cx.update(|window, cx| app.read(cx).draft_confirm_focus.is_focused(window)));
+    cx.simulate_keystrokes("escape");
+    cx.read_entity(&app, |app, _| assert!(app.project_draft.is_none()));
+}
+
+#[gpui::test]
+fn desktop_keyboard_activation_does_not_send_terminal_bytes(cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (app, cx) = cx.add_window_view(LureApp::new);
+    let (controls, messages, _) = install_processes(&app, cx, 1);
+    open(&app, cx, directory.path(), &messages);
+    cx.simulate_keystrokes("f6");
+    assert!(!cx.update(|window, cx| app.read(cx).focus.is_focused(window)));
+    let before = cx.read_entity(&app, |app, _| app.sidebar_visibility);
+    cx.simulate_keystrokes("space");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+    });
+    assert_ne!(
+        cx.read_entity(&app, |app, _| app.sidebar_visibility),
+        before
+    );
+    assert!(write_barrier(&app, cx, &controls[0]).is_empty());
+    cx.simulate_keystrokes("escape tab");
+    assert_eq!(write_barrier(&app, cx, &controls[0]), vec![b"\t".to_vec()]);
+}
+
+#[gpui::test]
+fn name_composition_replaces_selection_without_consuming_suffix(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(LureApp::new);
+    cx.update_entity(&app, |app, cx| {
+        app.project_draft = Some(ProjectDraft {
+            path: PathBuf::from("/tmp"),
+            name: "甲😀尾".into(),
+            marked_text: String::new(),
+            open_after_create: false,
+        });
+        cx.notify();
+    });
+    draw(cx);
+    cx.simulate_keystrokes("left shift-left");
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.replace_and_mark_text_in_range(None, "zhong", None, window, cx);
+            assert_eq!(app.marked_text_range(window, cx), Some(1..6));
+            assert_eq!(
+                app.text_for_range(0..7, &mut None, window, cx).as_deref(),
+                Some("甲zhong尾")
+            );
+            app.replace_text_in_range(Some(1..6), "中", window, cx);
+            assert_eq!(app.project_draft.as_ref().unwrap().name, "甲中尾");
+        });
+    });
+}
