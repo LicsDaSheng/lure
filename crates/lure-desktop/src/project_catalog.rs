@@ -18,9 +18,6 @@ impl ProjectDirectory {
         }
         Ok(Self(canonical))
     }
-    pub(crate) fn into_path(self) -> PathBuf {
-        self.0
-    }
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.0

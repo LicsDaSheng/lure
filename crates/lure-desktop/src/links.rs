@@ -12,7 +12,7 @@
 use std::ops::Range;
 
 /// 网格中的一个可见字符及其位置。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct GridChar {
     /// 逻辑行号：软换行延续的行沿用起始行号。
     pub row: u16,
@@ -24,7 +24,8 @@ pub struct GridChar {
 }
 
 /// 链接目标的类型，决定打开时的解析方式。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum LinkKind {
     /// 完整的 URI，可直接交给系统（OSC 8 的目标）。
     Uri,
@@ -35,7 +36,7 @@ pub enum LinkKind {
 }
 
 /// 一次识别结果。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct DetectedLink {
     /// 目标原文，未做百分号解码或 `~` 展开。
     pub target: String,
@@ -248,6 +249,7 @@ fn has_extension(name: &str) -> bool {
 ///
 /// 一段链接可能跨越软换行，因此按行拆成多个片段，`target` 相同。
 #[must_use]
+#[cfg(test)]
 pub fn map_to_cells(chars: &[GridChar], link: &DetectedLink) -> Vec<(u16, u16, u16)> {
     let mut spans: Vec<(u16, u16, u16)> = Vec::new();
     for character in &chars[link.range.clone()] {

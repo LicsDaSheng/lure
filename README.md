@@ -1,46 +1,38 @@
 # Lure
 
-Lure 是使用 [GPUI-CE](https://github.com/gpui-ce/gpui-ce)、[rio-vt](https://crates.io/crates/rio-vt) 与 Rust PTY 构建的 Pi 原生桌面终端。项目不包含 Tauri、React、TypeScript 或 WebView。
+基于 Tauri 2、React、xterm.js 与 Rust PTY 的 Pi 桌面终端。界面使用 shadcn 风格组件和 Tailwind CSS，项目可选择终端模式（Pi 原生 TUI）或对话模式（Pi RPC 结构化消息），不从终端画面解析聊天内容。
 
 ## 前置条件
 
-按 Pi 官方方式安装并完成模型认证，确认终端中可以执行：
+- 按 Pi 官方方式安装并完成认证，确保 `pi --version` 可执行。
+- 安装 Rust（版本由 `rust-toolchain.toml` 固定）、Node.js 22+ 和 pnpm 10。
+- 安装 [Tauri 平台开发依赖](https://v2.tauri.app/start/prerequisites/)，macOS 需要 Xcode 命令行工具。
 
-```bash
-pi --version
+## 开发与打包
+
+```sh
+pnpm install
+make dev             # Tauri 原生窗口 + Vite 开发服务
+make build           # 构建并打包应用
+pnpm build:web       # 仅检查并构建前端
 ```
 
-项目由 `rust-toolchain.toml` 固定 Rust 1.97。
+macOS 打包也可运行 `scripts/package-macos.sh`，产物位于 `target/release/bundle/`。Web 资源随应用打包，生产版不依赖开发服务器。`pnpm dev:web` 只用于前端开发，不提供原生 Pi 运行能力。
 
-## 开始开发
+## 使用
 
-```bash
-make dev                    # 首次自动安装项目专用的 cargo-watch；之后监听源码变化并重启
-make run                    # 编译并启动一次
-make build                  # 构建 release 可执行文件
-```
+应用从 `$HOME/.pi/projects.yaml` 加载项目；首页不自动启动 Pi。点击未打开项目后选择终端或对话模式，再启动对应 Pi 子进程；已打开项目直接进入。一个项目只运行一种模式，关闭并回收后才能更换模式。侧栏切换、返回首页和最小化不会停止后台 Pi；工作区的关闭按钮回收当前进程。可通过 `LURE_PI_PATH` 指定 Pi 可执行文件。
 
-`make dev` 首次运行时将固定版本的 `cargo-watch` 安装在被 Git 忽略的 `target/dev-tools` 中，不会安装到全局 Cargo bin 目录，也不参与应用构建或打包。它会在保存 Rust 源码后重新编译并重启窗口，不是无需重启的热更新；重启会结束当前 Pi PTY 会话。`make run` 等价于 `cargo run -p lure-desktop`。
-
-应用从 `$HOME/.pi/projects.yaml` 加载项目；首次进入首页时不启动 Pi。点击项目卡片或侧栏项目后，应用在对应目录通过 PTY 启动普通交互模式的 Pi。rio-vt 维护 ANSI/VT 状态，GPUI 绘制可见网格；侧栏用于切换多个项目会话，返回首页不会停止后台 Pi。也可通过 `LURE_PI_PATH` 指定 Pi 可执行文件。
-
-macOS 使用原生交通灯进行关闭、缩放与最小化到 Dock；拖动窗口、系统平铺及第三方窗口管理工具使用原生窗口机制。最小化不会停止 Pi，关闭窗口会停止 Pi。本应用不另设后台托盘。
-
-要在 Finder / Dock 中显示 Lure 图标，需生成应用包（依赖 Homebrew 的 `librsvg`，提供 `rsvg-convert`，以及 Xcode 命令行工具的 `iconutil`）：
-
-```bash
-scripts/package-macos.sh
-open target/release/Lure.app
-```
-
-直接执行 `cargo run` 不会加载 `.app` 的 Dock 图标。
+支持深浅主题、项目切换、模式选择、输入法及故障恢复。终端保留鼠标模式和尺寸同步；对话支持流式回复、Markdown、代码复制、工具详情、发送/停止与扩展确认。Pi 负责历史持久化，应用仅在配置目录保存聊天会话路径关联；两种模式不自动共享上下文。自定义 TUI 扩展请使用终端模式。xterm.js 不原生支持 Kitty Graphics，当前不显示 Kitty 内联图片；文件链接可交由系统默认应用打开。
 
 ## 验证
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+```sh
+pnpm test
+pnpm build:web
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-工程边界与模块职责见 [`docs/overview.md`](docs/overview.md)，界面规范见 [`docs/ui-design.md`](docs/ui-design.md)。
+工程边界见 [架构概览](docs/overview.md)，当前界面规则见 [UI 规约](docs/ui-design.md)。
