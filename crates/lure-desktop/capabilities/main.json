@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "本地桌面窗口的最小权限",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}

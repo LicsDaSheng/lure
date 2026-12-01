@@ -103,6 +103,8 @@ pub enum RunEventKind {
     Started,
     StartFailed(RuntimeError),
     Output(Vec<u8>),
+    /// Pi RPC 的完整 JSONL 记录，不包含终端字节。
+    Rpc(serde_json::Value),
     Exited(ExitStatus),
     IoFailed {
         operation: IoOperation,

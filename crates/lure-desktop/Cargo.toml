@@ -1,28 +1,25 @@
 [package]
 name = "lure-desktop"
-description = "使用 GPUI-CE 构建的 Lure 纯 Rust 桌面终端"
+description = "Tauri 与 xterm.js 构建的 Pi 桌面终端"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
 [dependencies]
-async-channel.workspace = true
-gpui.workspace = true
-gpui_platform.workspace = true
-image.workspace = true
-rio-graphics.workspace = true
-rio-vt.workspace = true
-smallvec.workspace = true
 lure-pi-runtime = { path = "../lure-pi-runtime" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-window-state = "2"
 serde.workspace = true
+serde_json.workspace = true
 serde_yaml.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
-tokio.workspace = true
-gpui = { workspace = true, features = ["test-support"] }
+open = "5"
 
 [lints]
 workspace = true

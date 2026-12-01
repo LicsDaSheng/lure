@@ -1,5 +1,7 @@
 # 终端性能测试
 
+> 此文记录 GPUI 版本的历史性能基线，不代表当前 Tauri + xterm.js 的性能。当前实现以 [工程结构概览](overview.md) 为准。
+
 测试基线：`cb838de`，Apple M4 / 32 GB、macOS 27.0.1，`cargo build --release --locked -p lure-desktop`，默认 960 × 640 窗口。使用独立临时 `HOME` 和 `LURE_PI_PATH` 指向本地测试子进程，经过实际窗口和 PTY，不使用真实 Pi、模型或网络。采样用 `ps` 的进程累计 CPU 时间和 RSS；CPU 100% 代表一个逻辑核，RSS 不是堆分配量。
 
 ## 输出和常驻
