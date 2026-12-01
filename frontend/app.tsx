@@ -19,10 +19,6 @@ import {
   DialogDescription,
   DialogTitle,
 } from "./components/ui/dialog";
-import { ModePicker, type WorkspaceMode } from "./components/mode-picker";
-import { ChatPane } from "./components/chat/pane";
-import { ChatSessions } from "./lib/chat";
-import { chatBridge } from "./lib/chat-bridge";
 import { TerminalPane } from "./components/terminal";
 import { addProject, bridge, listProjects, type Project } from "./lib/bridge";
 import { Sessions } from "./lib/sessions";
@@ -31,9 +27,6 @@ import { cn } from "./lib/utils";
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [opened, setOpened] = useState<string[]>([]);
-  const [modeProject, setModeProject] = useState<Project | null>(null);
-  const modeRef = useRef(new Map<string, WorkspaceMode>());
-  const [modes, setModes] = useState<Record<string, WorkspaceMode>>({});
   const [active, setActive] = useState<string | null>(null);
   const [dark, setDark] = useState(false);
   const [sidebar, setSidebar] = useState(false);
@@ -50,7 +43,6 @@ export function App() {
   const [pickingDirectory, setPickingDirectory] = useState(false);
   const [, refresh] = useReducer((n) => n + 1, 0);
   const sessions = useMemo(() => new Sessions(bridge, refresh), []);
-  const chats = useMemo(() => new ChatSessions(chatBridge, refresh), []);
   const sidebarButton = useRef<HTMLButtonElement>(null);
   const sidebarArea = useRef<HTMLDivElement>(null);
   const sidebarKeyboard = useRef(false);
@@ -76,31 +68,17 @@ export function App() {
   const focusWorkspace = () =>
     document
       .querySelector<HTMLElement>(
-        'section[aria-hidden="false"] .xterm-helper-textarea, section[aria-hidden="false"] [data-chat-input]',
+        'section[aria-hidden="false"] .xterm-helper-textarea',
       )
       ?.focus();
   const openProject = useCallback((project: Project) => {
-    if (modeRef.current.has(project.path)) {
-      setActive(project.path);
-      requestAnimationFrame(focusWorkspace);
-    } else setModeProject(project);
-  }, []);
-  const selectMode = (mode: WorkspaceMode) => {
-    if (!modeProject) return;
-    const path = modeProject.path;
-    if (!modeRef.current.has(path)) {
-      modeRef.current.set(path, mode);
-      setModes((old) => ({ ...old, [path]: mode }));
-      setOpened((paths) => [...paths, path]);
-    }
-    setModeProject(null);
-    setActive(path);
+    setOpened((paths) =>
+      paths.includes(project.path) ? paths : [...paths, project.path],
+    );
+    setActive(project.path);
     requestAnimationFrame(focusWorkspace);
-  };
-  const isRunning = (path: string) =>
-    modes[path] === "chat"
-      ? chats.get(path)?.alive === true
-      : sessions.get(path)?.alive === true;
+  }, []);
+  const isRunning = (path: string) => sessions.get(path)?.alive === true;
   const running = projects.filter((project) => isRunning(project.path)).length;
   const current = projects.find((project) => project.path === active);
   const changeWorking = useCallback(
@@ -112,7 +90,7 @@ export function App() {
   );
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.isComposing || draft || pickingDirectory || modeProject) return;
+      if (event.isComposing || draft || pickingDirectory) return;
       if (sidebar && event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -133,16 +111,14 @@ export function App() {
       if (event.key === "F6") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (document.activeElement?.closest(".xterm, [data-chat-input]"))
+        if (document.activeElement?.closest(".xterm"))
           sidebarButton.current?.focus();
         else focusWorkspace();
       }
       if (
         event.key === "Escape" &&
         active &&
-        !document.activeElement?.closest(
-          ".xterm, [data-chat-input], .project-sidebar",
-        )
+        !document.activeElement?.closest(".xterm, .project-sidebar")
       )
         focusWorkspace();
     };
@@ -184,14 +160,7 @@ export function App() {
   };
   const close = async (path: string) => {
     try {
-      if (modeRef.current.get(path) === "chat") await chats.close(path);
-      else await sessions.close(path);
-      modeRef.current.delete(path);
-      setModes((old) => {
-        const next = { ...old };
-        delete next[path];
-        return next;
-      });
+      await sessions.close(path);
       setOpened((paths) => paths.filter((value) => value !== path));
       setActive((current) => (current === path ? null : current));
       changeWorking(path, false);
@@ -202,10 +171,7 @@ export function App() {
   const status = (path: string) => {
     const running = isRunning(path);
     const busy =
-      running &&
-      (modes[path] === "chat"
-        ? chats.get(path)?.busy
-        : sessions.get(path)?.status === "running" && working[path]);
+      running && sessions.get(path)?.status === "running" && working[path];
     return (
       <span
         aria-label={busy ? "Pi 正在工作" : running ? "Pi 已打开" : "未打开"}
@@ -311,11 +277,6 @@ export function App() {
                     <span className="min-w-0 flex-1 truncate">
                       {project.name}
                     </span>
-                    {modes[project.path] && (
-                      <span className="text-[10px] text-muted-foreground">
-                        {modes[project.path] === "chat" ? "对话" : "终端"}
-                      </span>
-                    )}
                     {status(project.path)}
                   </button>
                 ))}
@@ -358,7 +319,7 @@ export function App() {
               {current.name}
             </span>
             <span className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {modes[current.path] === "chat" ? "对话" : "终端"}
+              终端
             </span>
           </>
         )}
@@ -387,7 +348,7 @@ export function App() {
               filter={filter}
               view={view}
               sort={sort}
-              modes={modes}
+              opened={opened}
               isRunning={isRunning}
               status={status}
               onFilter={setFilter}
@@ -398,29 +359,18 @@ export function App() {
               onCreate={() => void create()}
             />
           )}
-          {opened.map((path) =>
-            modes[path] === "chat" ? (
-              <ChatPane
-                key={path}
-                path={path}
-                active={active === path}
-                sessions={chats}
-                onClose={() => void close(path)}
-                onError={setError}
-              />
-            ) : (
-              <TerminalPane
-                key={path}
-                path={path}
-                active={active === path}
-                dark={dark}
-                sessions={sessions}
-                onClose={() => void close(path)}
-                onWorking={changeWorking}
-                onError={setError}
-              />
-            ),
-          )}
+          {opened.map((path) => (
+            <TerminalPane
+              key={path}
+              path={path}
+              active={active === path}
+              dark={dark}
+              sessions={sessions}
+              onClose={() => void close(path)}
+              onWorking={changeWorking}
+              onError={setError}
+            />
+          ))}
         </main>
       </div>
       {error && (
@@ -455,14 +405,6 @@ export function App() {
           </Button>
         </div>
       )}
-      <ModePicker
-        project={modeProject}
-        onCancel={() => {
-          setModeProject(null);
-          requestAnimationFrame(focusWorkspace);
-        }}
-        onSelect={selectMode}
-      />
       <Dialog
         open={!!draft}
         onOpenChange={(value) => {

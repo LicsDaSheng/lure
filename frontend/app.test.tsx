@@ -23,28 +23,6 @@ vi.mock("./lib/bridge", () => ({
   listProjects: fixtures.list,
   addProject: fixtures.add,
 }));
-vi.mock("./lib/chat-bridge", () => ({
-  chatBridge: {
-    start: vi.fn(async () => {}),
-    send: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}),
-  },
-}));
-vi.mock("./components/chat/pane", () => ({
-  ChatPane: ({
-    path,
-    active,
-    onClose,
-  }: {
-    path: string;
-    active: boolean;
-    onClose: () => void;
-  }) => (
-    <section hidden={!active} aria-label={`对话 ${path}`}>
-      <button onClick={onClose}>关闭对话</button>
-    </section>
-  ),
-}));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: fixtures.open }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => vi.fn()),
@@ -88,7 +66,6 @@ it("切换项目与返回首页不卸载已有终端", async () => {
       "Alpha",
     ),
   );
-  fireEvent.click(screen.getByRole("button", { name: /^终端模式/ }));
   const terminal = screen.getByRole("region", { name: "终端 /a" });
   if (!screen.queryByRole("navigation", { name: "项目列表导航" }))
     fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
@@ -97,7 +74,6 @@ it("切换项目与返回首页不卸载已有终端", async () => {
       "Beta",
     ),
   );
-  fireEvent.click(screen.getByRole("button", { name: /^终端模式/ }));
   expect(document.body.contains(terminal)).toBe(true);
   expect(terminal.hidden).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Lure" }));
@@ -112,7 +88,6 @@ it("桌面不拦截 Ctrl/Command E，也不打开项目切换弹框", async () =
     expect(screen.queryByRole("dialog")).toBeNull();
   }
   fireEvent.click(screen.getByRole("button", { name: "打开项目 Beta" }));
-  fireEvent.click(screen.getByRole("button", { name: /^终端模式/ }));
   const input = screen.getByRole("textbox", { name: "/b" });
   for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
     expect(fireEvent.keyDown(input, { key: "e", ...modifier })).toBe(true);
@@ -158,64 +133,20 @@ it("读取失败可重试，目录选择取消不创建", async () => {
   fireEvent.click(screen.getByRole("button", { name: "运行中" }));
   expect(screen.getByText("没有符合筛选条件的项目")).toBeDefined();
 });
-it("未打开项目先选模式，取消不挂载运行区；已打开项目直接进入", async () => {
+it("项目直接打开终端，重进复用，关闭后可重新打开", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Alpha" });
-  if (!screen.queryByRole("navigation", { name: "项目列表导航" }))
-    fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
-      "Alpha",
-    ),
-  );
-  expect(screen.queryByRole("region", { name: "终端 /a" })).toBeNull();
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  if (!screen.queryByRole("navigation", { name: "项目列表导航" }))
-    fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
-      "Alpha",
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^终端模式/ }));
-  expect(screen.getByRole("region", { name: "终端 /a" })).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Lure" }));
-  if (!screen.queryByRole("navigation", { name: "项目列表导航" }))
-    fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
-      "Alpha",
-    ),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
+  const terminal = screen.getByRole("region", { name: "终端 /a" });
   expect(screen.queryByRole("dialog")).toBeNull();
-});
-it("对话模式不挂载终端，关闭回收后才能更换模式", async () => {
-  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Lure" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
+  expect(screen.getByRole("region", { name: "终端 /a" })).toBe(terminal);
+  fireEvent.click(screen.getByRole("button", { name: "停止 /a" }));
   await screen.findByRole("heading", { name: "Alpha" });
-  if (!screen.queryByRole("navigation", { name: "项目列表导航" }))
-    fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
-      "Alpha",
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^对话模式/ }));
-  expect(screen.getByRole("region", { name: "对话 /a" })).toBeDefined();
-  expect(screen.queryByRole("region", { name: "终端 /a" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "关闭对话" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("region", { name: "对话 /a" })).toBeNull(),
-  );
-  if (!screen.queryByRole("navigation", { name: "项目列表导航" }))
-    fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
-      "Alpha",
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^终端模式/ }));
-  expect(screen.getByRole("region", { name: "终端 /a" })).toBeDefined();
+  expect(document.body.contains(terminal)).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
+  expect(screen.getByRole("region", { name: "终端 /a" })).not.toBe(terminal);
 });
 
 it("状态筛选不改变侧栏，重置后恢复全部项目", async () => {
@@ -231,7 +162,7 @@ it("状态筛选不改变侧栏，重置后恢复全部项目", async () => {
   expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2);
 });
 
-it("列表视图和名称排序保留打开项目的模式选择行为", async () => {
+it("列表视图和名称排序直接打开终端", async () => {
   fixtures.list.mockResolvedValueOnce([...fixtures.projects].reverse());
   render(<App />);
   await screen.findByRole("heading", { name: "Alpha" });
@@ -251,10 +182,8 @@ it("列表视图和名称排序保留打开项目的模式选择行为", async (
       .getAttribute("aria-pressed"),
   ).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
-  expect(
-    screen.getByRole("dialog", { name: "打开项目 · Alpha" }),
-  ).toBeDefined();
-  expect(screen.queryByRole("region", { name: "终端 /a" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("region", { name: "终端 /a" })).toBeDefined();
 });
 
 it("悬浮项目列表默认收起，Escape 收起并把焦点还给入口", async () => {
@@ -306,14 +235,28 @@ it("键盘打开列表后可移入条目，焦点离开浮层时收起", async (
   expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
 });
 
-it("从悬浮列表选项目后收起浮层并打开模式选择", async () => {
+it("从悬浮列表选项目后收起浮层并直接打开终端", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Alpha" });
   fireEvent.mouseEnter(screen.getByRole("button", { name: "切换侧栏" }));
   const panel = screen.getByRole("complementary", { name: "项目导航" });
   fireEvent.click(within(panel).getByRole("button", { name: /Alpha/ }));
   expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
-  expect(
-    screen.getByRole("dialog", { name: "打开项目 · Alpha" }),
-  ).toBeDefined();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("region", { name: "终端 /a" })).toBeDefined();
+});
+
+it("工作区创建项目后直接进入新终端，原终端继续保留", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  expect(screen.queryByText(/对话模式/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
+  const original = screen.getByRole("region", { name: "终端 /a" });
+  fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
+  await screen.findByRole("textbox", { name: "项目名称" });
+  fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
+  await screen.findByRole("region", { name: "终端 /c" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.body.contains(original)).toBe(true);
+  expect(original.hidden).toBe(true);
 });

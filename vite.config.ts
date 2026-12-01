@@ -13,7 +13,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          markdown: ["react-markdown", "remark-gfm"],
           terminal: [
             "@xterm/xterm",
             "@xterm/addon-fit",

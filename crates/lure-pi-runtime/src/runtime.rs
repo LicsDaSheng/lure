@@ -50,9 +50,6 @@ pub(crate) struct Events {
     stop: Arc<AtomicBool>,
 }
 impl Events {
-    pub(crate) fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire) || self.sink.is_closed()
-    }
     pub(crate) fn send(&self, kind: RunEventKind) {
         if !self.sink.send(RunEvent {
             run: self.run,
@@ -91,82 +88,6 @@ impl PiRuntime {
                 .launch()
                 .map(|(process, events)| (Box::new(process) as Box<dyn ProcessIo>, events))
                 .map_err(Into::into)
-        })
-    }
-    /// 在同一目录独占策略下启动 Pi JSONL RPC，不创建 PTY。
-    /// # Errors
-    /// 返回运行代次或 worker 创建失败；异步启动错误由事件报告。
-    pub fn start_rpc(
-        &self,
-        directory: PathBuf,
-        session: Option<PathBuf>,
-        sink: Arc<dyn RunEventSink>,
-    ) -> Result<PiRun, RuntimeError> {
-        let run = RunId::allocate()?;
-        let events = Events {
-            run,
-            sink,
-            stop: Arc::new(AtomicBool::new(false)),
-        };
-        let worker_events = events.clone();
-        let resolver = self.resolver.clone();
-        let (commands, receiver) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name(format!("lure-rpc-{run:?}"))
-            .spawn(move || {
-                let mut completion = WorkerCompletion {
-                    result: Ok(()),
-                    lease: None,
-                };
-                if worker_events.is_stopped() {
-                    return completion;
-                }
-                let lease = match DirectoryLease::acquire(&directory) {
-                    Ok(lease) => lease,
-                    Err(error) => {
-                        worker_events.send(RunEventKind::StartFailed(error));
-                        return completion;
-                    }
-                };
-                let directory = lease.path.clone();
-                completion.lease = Some(lease);
-                let plan =
-                    match PiLaunchPlan::prepare(&directory, TerminalSize::new(80, 24), &resolver) {
-                        Ok(plan) => plan,
-                        Err(error) => {
-                            worker_events.send(RunEventKind::StartFailed(error.into()));
-                            return completion;
-                        }
-                    };
-                if worker_events.is_stopped() {
-                    return completion;
-                }
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime,
-                    Err(error) => {
-                        worker_events.send(RunEventKind::StartFailed(RuntimeError::Environment(
-                            error.to_string(),
-                        )));
-                        return completion;
-                    }
-                };
-                completion.result = runtime.block_on(crate::rpc::run(
-                    plan.rpc_command(session.as_deref()),
-                    &receiver,
-                    &worker_events,
-                ));
-                completion
-            })
-            .map_err(|error| RuntimeError::WorkerUnavailable(error.to_string()))?;
-        Ok(PiRun {
-            events,
-            process_stop: Arc::default(),
-            commands,
-            worker: Some(worker),
-            cleanup: self.cleanup.clone(),
         })
     }
     fn start_with_launcher(
@@ -235,7 +156,6 @@ impl PiRuntime {
     }
 }
 pub(crate) enum Command {
-    Rpc(serde_json::Value),
     Write(Vec<u8>),
     Resize(TerminalSize),
 }
@@ -251,21 +171,6 @@ impl PiRun {
     #[must_use]
     pub fn id(&self) -> RunId {
         self.events.run
-    }
-    /// 向 RPC 通道提交 JSON 请求；仅入队，完成结果由 Rpc 事件报告。
-    /// # Errors
-    /// 拒绝过大的请求或已关闭的命令通道。
-    pub fn send_rpc(&mut self, record: serde_json::Value) -> Result<(), RuntimeError> {
-        if serde_json::to_vec(&record)
-            .map_err(|e| RuntimeError::Io(e.to_string()))?
-            .len()
-            > 16 * 1024 * 1024
-        {
-            return Err(RuntimeError::Io("RPC 请求超过 16 MiB".into()));
-        }
-        self.commands
-            .send(Command::Rpc(record))
-            .map_err(|_| RuntimeError::CommandChannelClosed)
     }
     /// Enqueue bytes; actual I/O errors arrive as events.
     /// # Errors
@@ -340,7 +245,6 @@ fn run_process(
                 let (result, operation) = match command {
                     Command::Write(bytes) => (process.write_all(&bytes), IoOperation::Write),
                     Command::Resize(size) => (process.resize(size), IoOperation::Resize),
-                    Command::Rpc(_) => (Err("终端模式不接受 RPC 请求".into()), IoOperation::Write),
                 };
                 if let Err(error) = result {
                     events.send(RunEventKind::IoFailed {

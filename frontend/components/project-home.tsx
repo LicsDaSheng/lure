@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import type { Project } from "../lib/bridge";
 import { cn } from "../lib/utils";
-import type { WorkspaceMode } from "./mode-picker";
 import { Button } from "./ui/button";
 
 export function ProjectHome({
@@ -26,7 +25,7 @@ export function ProjectHome({
   filter,
   view,
   sort,
-  modes,
+  opened,
   isRunning,
   status,
   onFilter,
@@ -44,7 +43,7 @@ export function ProjectHome({
   filter: string;
   view: "grid" | "list";
   sort: string;
-  modes: Record<string, WorkspaceMode>;
+  opened: string[];
   isRunning: (path: string) => boolean;
   status: (path: string) => ReactNode;
   onFilter: (filter: string) => void;
@@ -60,7 +59,7 @@ export function ProjectHome({
       <div className="workspace-hero">
         <div className="workspace-intro">
           <h1>项目工作区</h1>
-          <p>选择一个项目，以终端或对话模式继续工作。</p>
+          <p>选择一个项目，进入终端继续工作。</p>
           <div
             className="workspace-stats"
             aria-label="项目概览"
@@ -193,20 +192,13 @@ export function ProjectHome({
                         {status(project.path)}
                         {isRunning(project.path) ? "运行中" : "未打开"}
                       </span>
-                      {modes[project.path] && (
-                        <span className="project-mode">
-                          {modes[project.path] === "chat"
-                            ? "对话模式"
-                            : "终端模式"}
-                        </span>
-                      )}
                     </div>
                   </div>
                 </div>
                 <div className="project-card-footer">
                   <span>
                     <ChevronRight size={17} />
-                    {modes[project.path] ? "继续工作" : "打开工作区"}
+                    {opened.includes(project.path) ? "继续工作" : "打开工作区"}
                   </span>
                   <ArrowUpRight size={21} />
                 </div>
