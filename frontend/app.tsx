@@ -8,7 +8,7 @@ import {
 } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { Folder, House, Moon, Plus, Sun, X } from "lucide-react";
+import { Folder, House, Moon, Plus, Sun, X, Network } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { SessionHistory } from "./components/session-history";
 import { WindowControls } from "./components/window-controls";
@@ -25,7 +25,13 @@ import { ChatPane } from "./components/chat/pane";
 import { ChatSessions } from "./lib/chat";
 import { chatBridge } from "./lib/chat-bridge";
 import { TerminalPane } from "./components/terminal";
-import { addProject, bridge, listProjects, type Project } from "./lib/bridge";
+import {
+  addProject,
+  bridge,
+  listProjects,
+  setProxyEnabled,
+  type Project,
+} from "./lib/bridge";
 import { Sessions } from "./lib/sessions";
 import { useTheme } from "./lib/use-theme";
 import { cn } from "./lib/utils";
@@ -35,6 +41,11 @@ export function App() {
   const [opened, setOpened] = useState<string[]>([]);
   const [modes, setModes] = useState<Record<string, "terminal" | "chat">>({});
   const transitions = useRef(new Set<string>());
+  const proxyTransition = useRef(false);
+  const [proxyEnabled, setProxy] = useState(false);
+  const [proxySwitching, setProxySwitching] = useState(false);
+  const [connectionGeneration, reconnect] = useReducer((n) => n + 1, 0);
+  const chatDrafts = useRef(new Map<string, string>());
   const [switching, setSwitching] = useState<Record<string, boolean>>({});
   const [active, setActive] = useState<string | null>(null);
   const { theme, chooseTheme } = useTheme();
@@ -80,6 +91,7 @@ export function App() {
       )
       ?.focus();
   const openProject = useCallback((project: Project) => {
+    if (proxyTransition.current) return;
     setOpened((paths) =>
       paths.includes(project.path) ? paths : [...paths, project.path],
     );
@@ -137,6 +149,7 @@ export function App() {
     return () => window.removeEventListener("keydown", keydown, true);
   });
   const create = async () => {
+    if (proxyTransition.current) return;
     setPickingDirectory(true);
     try {
       const selected = await open({
@@ -156,7 +169,7 @@ export function App() {
     }
   };
   const save = async () => {
-    if (!draft || saving) return;
+    if (!draft || saving || proxyTransition.current) return;
     setSaving(true);
     try {
       const next = await addProject(draft.path, draft.name);
@@ -170,7 +183,11 @@ export function App() {
     }
   };
   const switchMode = async (path: string, mode: "terminal" | "chat") => {
-    if (transitions.current.has(path) || (modes[path] ?? "terminal") === mode)
+    if (
+      proxyTransition.current ||
+      transitions.current.has(path) ||
+      (modes[path] ?? "terminal") === mode
+    )
       return;
     transitions.current.add(path);
     setSwitching((old) => ({ ...old, [path]: true }));
@@ -186,11 +203,34 @@ export function App() {
       setSwitching((old) => ({ ...old, [path]: false }));
     }
   };
+  const toggleProxy = async () => {
+    if (proxyTransition.current || transitions.current.size) return;
+    proxyTransition.current = true;
+    setProxySwitching(true);
+    try {
+      for (const path of opened) {
+        if (modes[path] === "chat")
+          chatDrafts.current.set(path, chats.get(path)?.draft ?? "");
+        await (modes[path] === "chat" ? chats : sessions).close(path);
+        changeWorking(path, false);
+      }
+      await setProxyEnabled(!proxyEnabled);
+      setProxy(!proxyEnabled);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      // 即使中途关闭失败，也恢复已成功回收的工作区；未回收的进程保持原状。
+      reconnect();
+      proxyTransition.current = false;
+      setProxySwitching(false);
+    }
+  };
   const close = async (path: string) => {
-    if (transitions.current.has(path)) return;
+    if (proxyTransition.current || transitions.current.has(path)) return;
     transitions.current.add(path);
     try {
       await (modes[path] === "chat" ? chats : sessions).close(path);
+      chatDrafts.current.delete(path);
       setOpened((paths) => paths.filter((value) => value !== path));
       setActive((current) => (current === path ? null : current));
       changeWorking(path, false);
@@ -327,6 +367,21 @@ export function App() {
         </div>
         <Button
           variant="ghost"
+          className="rail-button proxy-toggle"
+          aria-label={proxyEnabled ? "关闭代理" : "开启代理"}
+          title={
+            proxySwitching
+              ? "正在重建连接…"
+              : `代理 ${proxyEnabled ? "已开启" : "已关闭"} · 127.0.0.1:7890`
+          }
+          aria-pressed={proxyEnabled}
+          disabled={proxySwitching || transitions.current.size > 0}
+          onClick={() => void toggleProxy()}
+        >
+          <Network aria-hidden="true" />
+        </Button>
+        <Button
+          variant="ghost"
           className="rail-button theme-toggle"
           aria-label={theme === "light" ? "切换为深色" : "切换为浅色"}
           title={theme === "light" ? "切换为深色" : "切换为浅色"}
@@ -363,7 +418,7 @@ export function App() {
                   size="sm"
                   variant="ghost"
                   aria-pressed={(modes[current.path] ?? "terminal") === mode}
-                  disabled={switching[current.path]}
+                  disabled={proxySwitching || switching[current.path]}
                   onClick={() => void switchMode(current.path, mode)}
                 >
                   {mode === "terminal" ? "终端模式" : "对话模式"}
@@ -430,7 +485,7 @@ export function App() {
           {opened.map((path) =>
             modes[path] === "chat" ? (
               <ChatPane
-                key={`${path}:chat`}
+                key={`${path}:chat:${connectionGeneration}`}
                 path={path}
                 projectName={
                   projects.find((project) => project.path === path)?.name ||
@@ -439,12 +494,13 @@ export function App() {
                 }
                 active={active === path}
                 sessions={chats}
+                initialDraft={chatDrafts.current.get(path)}
                 onClose={() => void close(path)}
                 onError={setError}
               />
             ) : (
               <TerminalPane
-                key={path}
+                key={`${path}:${connectionGeneration}`}
                 path={path}
                 active={active === path}
                 theme={theme}

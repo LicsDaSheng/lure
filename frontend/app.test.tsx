@@ -9,6 +9,9 @@ import {
   within,
 } from "@testing-library/react";
 import { App } from "./app";
+import { useEffect } from "react";
+import { bridge } from "./lib/bridge";
+import type { Sessions } from "./lib/sessions";
 const fixtures = vi.hoisted(() => ({
   projects: [
     { name: "Alpha", path: "/a" },
@@ -18,6 +21,8 @@ const fixtures = vi.hoisted(() => ({
   history: vi.fn(),
   chatStart: vi.fn(),
   chatStop: vi.fn(),
+  proxy: vi.fn(),
+  connectTerminals: false,
   add: vi.fn(),
   open: vi.fn(),
 }));
@@ -36,6 +41,7 @@ function selectTheme(value: "light" | "dark") {
 }
 vi.mock("./lib/bridge", () => ({
   bridge: { start: vi.fn(), stop: vi.fn(), write: vi.fn(), resize: vi.fn() },
+  setProxyEnabled: fixtures.proxy,
   listProjects: fixtures.list,
   listChatSessions: fixtures.history,
   addProject: fixtures.add,
@@ -57,17 +63,29 @@ vi.mock("./components/terminal", () => ({
     active,
     theme,
     onClose,
+    sessions,
   }: {
     path: string;
     active: boolean;
     theme: "dark" | "light";
     onClose: () => void;
-  }) => (
-    <section aria-label={`终端 ${path}`} hidden={!active} data-theme={theme}>
-      <textarea aria-label={path} />
-      <button onClick={onClose}>停止 {path}</button>
-    </section>
-  ),
+    sessions: Sessions;
+  }) => {
+    useEffect(() => {
+      if (fixtures.connectTerminals)
+        void sessions.open(
+          path,
+          { columns: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 },
+          () => {},
+        );
+    }, [path, sessions]);
+    return (
+      <section aria-label={`终端 ${path}`} hidden={!active} data-theme={theme}>
+        <textarea aria-label={path} />
+        <button onClick={onClose}>停止 {path}</button>
+      </section>
+    );
+  },
 }));
 beforeEach(() => {
   systemDark = false;
@@ -80,8 +98,12 @@ beforeEach(() => {
     removeEventListener:
       systemThemeEvents.removeEventListener.bind(systemThemeEvents),
   }));
+  vi.mocked(bridge.start).mockReset();
+  vi.mocked(bridge.stop).mockReset();
   fixtures.chatStart.mockResolvedValue(undefined);
   fixtures.chatStop.mockResolvedValue(undefined);
+  fixtures.proxy.mockResolvedValue(undefined);
+  fixtures.connectTerminals = false;
   fixtures.list.mockResolvedValue(fixtures.projects);
   fixtures.history.mockResolvedValue({ sessions: [], skipped: 0 });
   fixtures.add.mockResolvedValue([
@@ -98,6 +120,83 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
+it("代理默认关闭，切换时回收全部工作区后设置代理并重建", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  expect(
+    screen
+      .getByRole("button", { name: "开启代理" })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "开启代理" }));
+  await waitFor(() => expect(fixtures.proxy).toHaveBeenCalledWith(true));
+  expect(
+    screen
+      .getByRole("button", { name: "关闭代理" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "关闭代理" }));
+  await waitFor(() => expect(fixtures.proxy).toHaveBeenCalledWith(false));
+});
+
+it("回收失败时保持代理关闭且不覆盖原连接", async () => {
+  fixtures.connectTerminals = true;
+  vi.mocked(bridge.start).mockResolvedValue(undefined);
+  vi.mocked(bridge.stop).mockRejectedValue(new Error("回收失败"));
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
+      "Alpha",
+    ),
+  );
+  await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "开启代理" }));
+  await screen.findByRole("alert");
+  expect(fixtures.proxy).not.toHaveBeenCalled();
+  expect(
+    screen
+      .getByRole("button", { name: "开启代理" })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+});
+
+it("切换代理时先回收两个后台终端，再设置代理并重新连接", async () => {
+  fixtures.connectTerminals = true;
+  const events: string[] = [];
+  vi.mocked(bridge.start).mockImplementation(async (_id, path) => {
+    events.push(`start:${path}`);
+  });
+  vi.mocked(bridge.stop).mockImplementation(async () => {
+    events.push("stop");
+  });
+  fixtures.proxy.mockImplementation(async () => {
+    events.push("proxy");
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
+  const navigation = screen.getByRole("navigation", { name: "项目列表导航" });
+  fireEvent.click(within(navigation).getByText("Alpha"));
+  await waitFor(() => expect(events).toContain("start:/a"));
+  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
+      "Beta",
+    ),
+  );
+  await waitFor(() => expect(events).toContain("start:/b"));
+  fireEvent.click(screen.getByRole("button", { name: "开启代理" }));
+  await waitFor(() =>
+    expect(events.filter((event) => event === "start:/a")).toHaveLength(2),
+  );
+  await waitFor(() =>
+    expect(events.filter((event) => event === "start:/b")).toHaveLength(2),
+  );
+  expect(events.slice(2, 5)).toEqual(["stop", "stop", "proxy"]);
+});
+
 it("切换项目与返回首页不卸载已有终端", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Alpha" });

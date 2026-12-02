@@ -18,6 +18,7 @@ export function ChatPane({
   projectName,
   active,
   sessions,
+  initialDraft,
   onClose,
   onError,
 }: {
@@ -25,6 +26,7 @@ export function ChatPane({
   projectName: string;
   active: boolean;
   sessions: ChatSessions;
+  initialDraft?: string;
   onClose: () => void;
   onError: (message: string) => void;
 }) {
@@ -40,8 +42,9 @@ export function ChatPane({
   useEffect(() => {
     const unsubscribe = sessions.subscribe(path, refresh);
     void sessions.open(path);
+    if (initialDraft) sessions.setDraft(path, initialDraft);
     return unsubscribe;
-  }, [path, sessions]);
+  }, [path, sessions, initialDraft]);
   const session = sessions.get(path);
   const reading = session?.reading;
   const currentReading = useRef(reading);
