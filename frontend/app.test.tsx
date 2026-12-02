@@ -223,19 +223,119 @@ it("切换项目与返回首页不卸载已有终端", async () => {
   expect(screen.queryByLabelText("项目概览")).toBeNull();
   expect(screen.getByRole("group", { name: "项目视图" })).toBeDefined();
 });
-it("桌面不拦截 Ctrl/Command E，也不打开项目切换弹框", async () => {
+it.each([{ metaKey: true }, { ctrlKey: true }])(
+  "M-e 仅对运行中项目编号，返回时复用当前终端 %j",
+  async (modifier) => {
+    fixtures.connectTerminals = true;
+    vi.mocked(bridge.start).mockImplementation(
+      async (_id, _path, _size, receive) => {
+        receive({ kind: "started" });
+      },
+    );
+    render(<App />);
+    await screen.findByRole("heading", { name: "Alpha" });
+    expect(fireEvent.keyDown(window, { key: "e", ...modifier })).toBe(false);
+    const panel = screen.getByRole("dialog", { name: "切换项目" });
+    expect(panel.querySelectorAll("kbd")).toHaveLength(0);
+    expect(fireEvent.keyDown(document.activeElement!, { key: "1" })).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    const terminal = screen.getByRole("region", { name: "终端 /a" });
+    await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "/a" }), {
+      key: "e",
+      ...modifier,
+    });
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "切换项目" })).getByRole(
+        "button",
+        { name: /Beta/ },
+      ),
+    );
+    await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(2));
+    fireEvent.keyDown(window, { key: "e", ...modifier });
+    fireEvent.keyDown(document.activeElement!, { key: "1" });
+    expect(screen.getByRole("region", { name: "终端 /a" })).toBe(terminal);
+    expect(bridge.start).toHaveBeenCalledTimes(2);
+    expect(bridge.stop).not.toHaveBeenCalled();
+  },
+);
+
+it("分组内按登记顺序，不受首页名称排序影响", async () => {
+  fixtures.list.mockResolvedValueOnce([...fixtures.projects].reverse());
   render(<App />);
-  await screen.findByRole("heading", { name: "Beta" });
-  for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
-    expect(fireEvent.keyDown(window, { key: "e", ...modifier })).toBe(true);
-    expect(screen.queryByRole("dialog")).toBeNull();
-  }
-  fireEvent.click(screen.getByRole("button", { name: "打开项目 Beta" }));
-  const input = screen.getByRole("textbox", { name: "/b" });
-  for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
-    expect(fireEvent.keyDown(input, { key: "e", ...modifier })).toBe(true);
-    expect(screen.queryByRole("dialog")).toBeNull();
-  }
+  await screen.findByRole("heading", { name: "Alpha" });
+  fireEvent.change(screen.getByRole("combobox", { name: "项目排序" }), {
+    target: { value: "name" },
+  });
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+  expect(screen.getByRole("region", { name: "终端 /b" })).toBeDefined();
+});
+
+it("M-e 编号选择回到项目当前对话，不重建 RPC", async () => {
+  fixtures.chatStart.mockImplementationOnce(async (_id, _path, receive) => {
+    receive({ kind: "started" });
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "对话模式" }));
+  const chat = await screen.findByRole("region", { name: "Pi 对话" });
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "切换项目" })).getByRole(
+      "button",
+      { name: /Beta/ },
+    ),
+  );
+  expect(screen.getByRole("region", { name: "终端 /b" })).toBeDefined();
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  fireEvent.keyDown(document.activeElement!, { key: "1" });
+  expect(screen.getByRole("region", { name: "Pi 对话" })).toBe(chat);
+  expect(
+    screen
+      .getByRole("button", { name: "对话模式" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
+  expect(fixtures.chatStop).not.toHaveBeenCalled();
+});
+
+it("编号仅在列表展开时生效，组合输入与修饰数字不切换项目", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  expect(fireEvent.keyDown(window, { key: "1" })).toBe(true);
+  expect(
+    fireEvent.keyDown(window, { key: "e", metaKey: true, isComposing: true }),
+  ).toBe(true);
+  expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  for (const event of [
+    { key: "1", isComposing: true },
+    { key: "1", metaKey: true },
+    { key: "1", ctrlKey: true },
+    { key: "1", altKey: true },
+    { key: "1", shiftKey: true },
+    { key: "0" },
+    { key: "9" },
+  ])
+    expect(fireEvent.keyDown(document.activeElement!, event)).toBe(true);
+  expect(screen.getByRole("dialog", { name: "切换项目" })).toBeDefined();
+  expect(screen.queryByRole("region", { name: "终端 /a" })).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(fireEvent.keyDown(window, { key: "1" })).toBe(true);
+});
+
+it("项目名称表单打开时不拦截 M-e 或数字输入", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
+  const input = await screen.findByRole("textbox", { name: "项目名称" });
+  expect(fireEvent.keyDown(input, { key: "e", metaKey: true })).toBe(true);
+  expect(fireEvent.keyDown(input, { key: "1" })).toBe(true);
+  expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
 });
 it("原生目录选择后保存名称，首页创建不自动启动", async () => {
   render(<App />);
@@ -614,4 +714,48 @@ it("终端跟随全局深浅主题且主题切换不重建工作区", async () =
   setSystemDark(true);
   expect(terminal.getAttribute("data-theme")).toBe("light");
   expect(screen.getByRole("region", { name: "终端 /a" })).toBe(terminal);
+});
+
+it("M-e 弹框独立于侧栏，鼠标移出不关闭，悬停选中后 Enter 打开", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  const dialog = screen.getByRole("dialog", { name: "切换项目" });
+  expect(document.querySelector(".app-main")?.contains(dialog)).toBe(false);
+  expect(
+    screen
+      .getByRole("button", { name: "切换侧栏", hidden: true })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+  const beta = within(dialog).getByRole("button", { name: /Beta/ });
+  fireEvent.mouseMove(beta);
+  expect(beta.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(beta);
+  fireEvent.mouseLeave(dialog);
+  expect(screen.getByRole("dialog", { name: "切换项目" })).toBe(dialog);
+  expect(fireEvent.keyDown(beta, { key: "Enter" })).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("region", { name: "终端 /b" })).toBeDefined();
+});
+
+it("项目弹框上下键移动选中项，Enter 打开，重新唤出选中当前项目", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  const dialog = screen.getByRole("dialog", { name: "切换项目" });
+  const alpha = within(dialog).getByRole("button", { name: /Alpha/ });
+  const beta = within(dialog).getByRole("button", { name: /Beta/ });
+  expect(document.activeElement).toBe(alpha);
+  fireEvent.keyDown(alpha, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(beta);
+  fireEvent.keyDown(beta, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(alpha);
+  fireEvent.keyDown(alpha, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(beta);
+  fireEvent.keyDown(beta, { key: "Enter" });
+  expect(screen.getByRole("region", { name: "终端 /b" })).toBeDefined();
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  expect(document.activeElement?.textContent).toContain("Beta");
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

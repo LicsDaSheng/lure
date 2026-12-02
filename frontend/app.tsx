@@ -13,6 +13,7 @@ import { Button } from "./components/ui/button";
 import { SessionHistory } from "./components/session-history";
 import { WindowControls } from "./components/window-controls";
 import { ProjectHome } from "./components/project-home";
+import { ProjectSwitcher } from "./components/project-switcher";
 
 const logoUrl = new URL("../assets/logo.svg", import.meta.url).href;
 import {
@@ -51,6 +52,7 @@ export function App() {
   const { theme, chooseTheme } = useTheme();
   const ThemeIcon = { light: Sun, dark: Moon }[theme];
   const [sidebar, setSidebar] = useState(false);
+  const [projectSwitcher, setProjectSwitcher] = useState(false);
   const [filter, setFilter] = useState("all");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [sort, setSort] = useState("default");
@@ -98,6 +100,12 @@ export function App() {
     setActive(project.path);
     requestAnimationFrame(focusWorkspace);
   }, []);
+  const selectProject = (project: Project) => {
+    setSidebar(false);
+    sidebarKeyboard.current = false;
+    sidebarButton.current?.focus();
+    openProject(project);
+  };
   const isRunning = (path: string) =>
     (modes[path] === "chat" ? chats : sessions).get(path)?.alive === true;
   const running = projects.filter((project) => isRunning(project.path)).length;
@@ -112,6 +120,23 @@ export function App() {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.isComposing || draft || pickingDirectory) return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (
+        mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "e"
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          setProjectSwitcher((open) => !open);
+          setSidebar(false);
+          sidebarKeyboard.current = false;
+        }
+        return;
+      }
+      if (projectSwitcher) return;
       if (sidebar && event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -121,13 +146,18 @@ export function App() {
           sidebarButton.current?.focus();
         return;
       }
-      const mod = event.metaKey || event.ctrlKey;
-      if (mod && event.key.toLowerCase() === "b") {
+      if (
+        mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "b"
+      ) {
         event.preventDefault();
         event.stopImmediatePropagation();
         sidebarKeyboard.current = !sidebar;
         setSidebar(!sidebar);
         sidebarButton.current?.focus();
+        return;
       }
       if (event.key === "F6") {
         event.preventDefault();
@@ -333,12 +363,7 @@ export function App() {
                 {projects.map((project) => (
                   <button
                     key={project.path}
-                    onClick={() => {
-                      setSidebar(false);
-                      sidebarKeyboard.current = false;
-                      sidebarButton.current?.focus();
-                      openProject(project);
-                    }}
+                    onClick={() => selectProject(project)}
                     title={project.path}
                     aria-current={active === project.path ? "page" : undefined}
                     className={cn(
@@ -544,6 +569,21 @@ export function App() {
             <X />
           </Button>
         </div>
+      )}
+      {projectSwitcher && (
+        <ProjectSwitcher
+          projects={projects}
+          active={active}
+          loading={loading}
+          status={status}
+          isRunning={isRunning}
+          onSelect={(project) => {
+            setProjectSwitcher(false);
+            openProject(project);
+          }}
+          onClose={() => setProjectSwitcher(false)}
+          onRestoreFocus={focusWorkspace}
+        />
       )}
       <Dialog
         open={!!draft}
