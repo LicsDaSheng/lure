@@ -219,7 +219,9 @@ it("切换项目与返回首页不卸载已有终端", async () => {
   expect(terminal.hidden).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Lure" }));
   expect(document.body.contains(terminal)).toBe(true);
-  expect(screen.getByRole("heading", { name: "项目工作区" })).toBeDefined();
+  expect(screen.queryByRole("heading", { name: "项目工作区" })).toBeNull();
+  expect(screen.queryByLabelText("项目概览")).toBeNull();
+  expect(screen.getByRole("group", { name: "项目视图" })).toBeDefined();
 });
 it("桌面不拦截 Ctrl/Command E，也不打开项目切换弹框", async () => {
   render(<App />);
