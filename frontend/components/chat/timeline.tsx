@@ -1,0 +1,108 @@
+import { memo, useMemo } from "react";
+import type { ChatItem } from "../../lib/chat";
+import { projectTurns, type TimelineEntry } from "../../lib/chat-timeline";
+import { Markdown } from "./markdown";
+import { WorkLog } from "./work-log";
+import { CopyButton, CopyReadyContext } from "./copy-button";
+const Answer = memo(
+  function Answer({
+    entry,
+    path,
+    onError,
+  }: {
+    entry: Extract<TimelineEntry, { kind: "message" }>;
+    path: string;
+    onError: (error: string) => void;
+  }) {
+    return (
+      <article className="chat-answer" aria-label="Pi 回复">
+        <h3 className="sr-only">Pi</h3>
+        <Markdown text={entry.text} path={path} onError={onError} />
+        {!entry.streaming && (
+          <div className="chat-answer-actions">
+            <CopyButton text={entry.text} label="复制回答" />
+            {entry.completion === "interrupted" && (
+              <span className="text-xs text-muted-foreground">已停止</span>
+            )}
+            {entry.completion === "error" && (
+              <span className="text-xs text-red-500">回复未完成</span>
+            )}
+          </div>
+        )}
+      </article>
+    );
+  },
+  (a, b) =>
+    a.path === b.path &&
+    a.onError === b.onError &&
+    a.entry.text === b.entry.text &&
+    a.entry.streaming === b.entry.streaming &&
+    a.entry.completion === b.entry.completion,
+);
+const UserMessage = memo(function UserMessage({
+  item,
+  onRetry,
+}: {
+  item: ChatItem;
+  onRetry: (text: string) => void;
+}) {
+  return (
+    <article aria-label="你的消息" className="chat-user-message group">
+      <h3 className="sr-only">你</h3>
+      <div className="chat-user-bubble">
+        <p className="whitespace-pre-wrap break-words">{item.text}</p>
+      </div>
+      <div className="chat-user-actions">
+        {item.delivery === "sending" ? (
+          <span className="text-[11px] text-muted-foreground">正在提交…</span>
+        ) : item.delivery === "failed" ? (
+          <button
+            type="button"
+            className="text-xs text-primary underline"
+            onClick={() => onRetry(item.text)}
+          >
+            未发送成功，放回输入框
+          </button>
+        ) : (
+          <CopyButton text={item.text} label="复制消息" />
+        )}
+      </div>
+    </article>
+  );
+});
+export function ChatTimeline({
+  items,
+  path,
+  onError,
+  onRetry,
+}: {
+  items: ChatItem[];
+  path: string;
+  onError: (error: string) => void;
+  onRetry: (text: string) => void;
+}) {
+  const turns = useMemo(() => projectTurns(items), [items]);
+  return (
+    <div className="chat-timeline">
+      {turns.map((turn, index) => (
+        <CopyReadyContext.Provider key={turn.id} value={turn.copyReady}>
+          <section className="chat-turn" aria-label={`第 ${index + 1} 轮对话`}>
+            {turn.user && <UserMessage item={turn.user} onRetry={onRetry} />}
+            {turn.entries.map((entry) =>
+              entry.kind === "work" ? (
+                <WorkLog key={entry.id} activities={entry.activities} />
+              ) : (
+                <Answer
+                  key={entry.id}
+                  entry={entry}
+                  path={path}
+                  onError={onError}
+                />
+              ),
+            )}
+          </section>
+        </CopyReadyContext.Provider>
+      ))}
+    </div>
+  );
+}

@@ -802,3 +802,49 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod session_path_tests {
+    use super::*;
+
+    #[test]
+    fn session_storage_uses_agent_override_and_project_encoding() {
+        let vars = vec![("HOME".into(), "/home/test".into())];
+        assert_eq!(
+            session_storage(&vars, Path::new("/work/a:b")).unwrap(),
+            Path::new("/home/test/.pi/agent/sessions/--work-a-b--")
+        );
+        let vars = vec![("PI_CODING_AGENT_DIR".into(), "/custom".into())];
+        assert_eq!(
+            session_storage(&vars, Path::new("/work/demo")).unwrap(),
+            Path::new("/custom/sessions/--work-demo--")
+        );
+        assert!(session_storage(&vec![], Path::new("/work/demo")).is_err());
+    }
+}
+
+/// 按 Pi 默认存储约定解析项目会话目录，不创建目录。
+pub(crate) fn session_storage(
+    vars: &EnvVars,
+    project: &Path,
+) -> Result<std::path::PathBuf, String> {
+    let home = lookup(vars, "HOME").map(std::path::PathBuf::from);
+    let agent = match lookup(vars, "PI_CODING_AGENT_DIR").filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let path = std::path::PathBuf::from(value);
+            if let Ok(relative) = path.strip_prefix("~") {
+                home.ok_or("无法解析 HOME")?.join(relative)
+            } else if path.is_absolute() {
+                path
+            } else {
+                project.join(path)
+            }
+        }
+        None => home.ok_or("无法解析 HOME")?.join(".pi/agent"),
+    };
+    let encoded = project
+        .to_string_lossy()
+        .trim_start_matches(['/', '\\'])
+        .replace(['/', '\\', ':'], "-");
+    Ok(agent.join("sessions").join(format!("--{encoded}--")))
+}

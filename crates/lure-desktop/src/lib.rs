@@ -1,5 +1,8 @@
 //! Lure 的 Tauri 桌面适配层。Pi 执行由 lure-pi-runtime 管理，VT 状态由 xterm.js 管理。
 mod bridge;
+mod chat_commands;
+mod chat_protocol;
+mod chat_sessions;
 mod links;
 mod opener;
 mod project_catalog;
@@ -193,6 +196,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .manage(desktop)
         .on_window_event(handle_window_event)
         .setup(|app| {
+            app.remove_menu()?;
             let home = app.path().home_dir()?;
             app.manage(Catalog {
                 repository: YamlProjectRepository::new(project_store::projects_file_from_home(
@@ -203,7 +207,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            session_queries::list_chat_sessions,
+            session_queries::query_project_sessions,
+            chat_commands::start_chat,
+            chat_commands::send_chat,
+            chat_commands::list_chat_sessions,
+            chat_commands::change_chat_session,
             initialize_desktop,
             list_projects,
             add_project,

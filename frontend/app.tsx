@@ -10,6 +10,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { Folder, House, Moon, Plus, Sun, X } from "lucide-react";
 import { Button } from "./components/ui/button";
+import { SessionHistory } from "./components/session-history";
+import { WindowControls } from "./components/window-controls";
 import { ProjectHome } from "./components/project-home";
 
 const logoUrl = new URL("../assets/logo.svg", import.meta.url).href;
@@ -19,6 +21,9 @@ import {
   DialogDescription,
   DialogTitle,
 } from "./components/ui/dialog";
+import { ChatPane } from "./components/chat/pane";
+import { ChatSessions } from "./lib/chat";
+import { chatBridge } from "./lib/chat-bridge";
 import { TerminalPane } from "./components/terminal";
 import { addProject, bridge, listProjects, type Project } from "./lib/bridge";
 import { Sessions } from "./lib/sessions";
@@ -27,6 +32,9 @@ import { cn } from "./lib/utils";
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [opened, setOpened] = useState<string[]>([]);
+  const [modes, setModes] = useState<Record<string, "terminal" | "chat">>({});
+  const transitions = useRef(new Set<string>());
+  const [switching, setSwitching] = useState<Record<string, boolean>>({});
   const [active, setActive] = useState<string | null>(null);
   const [dark, setDark] = useState(false);
   const [sidebar, setSidebar] = useState(false);
@@ -43,6 +51,7 @@ export function App() {
   const [pickingDirectory, setPickingDirectory] = useState(false);
   const [, refresh] = useReducer((n) => n + 1, 0);
   const sessions = useMemo(() => new Sessions(bridge, refresh), []);
+  const chats = useMemo(() => new ChatSessions(chatBridge, refresh), []);
   const sidebarButton = useRef<HTMLButtonElement>(null);
   const sidebarArea = useRef<HTMLDivElement>(null);
   const sidebarKeyboard = useRef(false);
@@ -68,7 +77,7 @@ export function App() {
   const focusWorkspace = () =>
     document
       .querySelector<HTMLElement>(
-        'section[aria-hidden="false"] .xterm-helper-textarea',
+        'section[aria-hidden="false"] .xterm-helper-textarea, section[aria-hidden="false"] [data-chat-input]',
       )
       ?.focus();
   const openProject = useCallback((project: Project) => {
@@ -78,7 +87,8 @@ export function App() {
     setActive(project.path);
     requestAnimationFrame(focusWorkspace);
   }, []);
-  const isRunning = (path: string) => sessions.get(path)?.alive === true;
+  const isRunning = (path: string) =>
+    (modes[path] === "chat" ? chats : sessions).get(path)?.alive === true;
   const running = projects.filter((project) => isRunning(project.path)).length;
   const current = projects.find((project) => project.path === active);
   const changeWorking = useCallback(
@@ -111,14 +121,16 @@ export function App() {
       if (event.key === "F6") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (document.activeElement?.closest(".xterm"))
+        if (document.activeElement?.closest(".xterm, [data-chat-input]"))
           sidebarButton.current?.focus();
         else focusWorkspace();
       }
       if (
         event.key === "Escape" &&
         active &&
-        !document.activeElement?.closest(".xterm, .project-sidebar")
+        !document.activeElement?.closest(
+          ".xterm, [data-chat-input], .project-sidebar",
+        )
       )
         focusWorkspace();
     };
@@ -158,20 +170,49 @@ export function App() {
       setSaving(false);
     }
   };
-  const close = async (path: string) => {
+  const switchMode = async (path: string, mode: "terminal" | "chat") => {
+    if (transitions.current.has(path) || (modes[path] ?? "terminal") === mode)
+      return;
+    transitions.current.add(path);
+    setSwitching((old) => ({ ...old, [path]: true }));
     try {
-      await sessions.close(path);
+      await (modes[path] === "chat" ? chats : sessions).close(path);
+      changeWorking(path, false);
+      setModes((old) => ({ ...old, [path]: mode }));
+      requestAnimationFrame(focusWorkspace);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      transitions.current.delete(path);
+      setSwitching((old) => ({ ...old, [path]: false }));
+    }
+  };
+  const close = async (path: string) => {
+    if (transitions.current.has(path)) return;
+    transitions.current.add(path);
+    try {
+      await (modes[path] === "chat" ? chats : sessions).close(path);
       setOpened((paths) => paths.filter((value) => value !== path));
       setActive((current) => (current === path ? null : current));
       changeWorking(path, false);
+      setModes((old) => {
+        const next = { ...old };
+        delete next[path];
+        return next;
+      });
     } catch (reason) {
       setError(String(reason));
+    } finally {
+      transitions.current.delete(path);
     }
   };
   const status = (path: string) => {
     const running = isRunning(path);
     const busy =
-      running && sessions.get(path)?.status === "running" && working[path];
+      running &&
+      (modes[path] === "chat"
+        ? chats.get(path)?.busy
+        : sessions.get(path)?.status === "running" && working[path]);
     return (
       <span
         aria-label={busy ? "Pi 正在工作" : running ? "Pi 已打开" : "未打开"}
@@ -302,7 +343,8 @@ export function App() {
           </Button>
         </div>
       </nav>
-      <header className="app-toolbar">
+      <header className="app-toolbar" data-tauri-drag-region>
+        <WindowControls onError={setError} />
         <Button
           variant="ghost"
           className="app-brand"
@@ -318,9 +360,29 @@ export function App() {
             <span className="toolbar-project-name min-w-0 truncate">
               {current.name}
             </span>
-            <span className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              终端
-            </span>
+            <div
+              className="workspace-modes"
+              role="group"
+              aria-label="工作区模式"
+            >
+              {(["terminal", "chat"] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={(modes[current.path] ?? "terminal") === mode}
+                  disabled={switching[current.path]}
+                  onClick={() => void switchMode(current.path, mode)}
+                >
+                  {mode === "terminal" ? "终端模式" : "对话模式"}
+                </Button>
+              ))}
+            </div>
+            {switching[current.path] && (
+              <span role="status" className="text-xs">
+                正在回收旧进程…
+              </span>
+            )}
           </>
         )}
         {active && (
@@ -336,7 +398,21 @@ export function App() {
           </div>
         )}
       </header>
-      <div className="app-body">
+      <div
+        className={cn(
+          "app-body",
+          active && "has-workspace",
+          active && (modes[active] === "chat" ? "has-chat" : "has-terminal"),
+        )}
+      >
+        {current && modes[current.path] === "chat" && (
+          <SessionHistory
+            key={current.path}
+            project={current}
+            session={chats.get(current.path)}
+            sessions={chats}
+          />
+        )}
         <main className="app-main">
           {!active && (
             <ProjectHome
@@ -359,18 +435,34 @@ export function App() {
               onCreate={() => void create()}
             />
           )}
-          {opened.map((path) => (
-            <TerminalPane
-              key={path}
-              path={path}
-              active={active === path}
-              dark={dark}
-              sessions={sessions}
-              onClose={() => void close(path)}
-              onWorking={changeWorking}
-              onError={setError}
-            />
-          ))}
+          {opened.map((path) =>
+            modes[path] === "chat" ? (
+              <ChatPane
+                key={`${path}:chat`}
+                path={path}
+                projectName={
+                  projects.find((project) => project.path === path)?.name ||
+                  path.split(/[/\\]/).filter(Boolean).at(-1) ||
+                  path
+                }
+                active={active === path}
+                sessions={chats}
+                onClose={() => void close(path)}
+                onError={setError}
+              />
+            ) : (
+              <TerminalPane
+                key={path}
+                path={path}
+                active={active === path}
+                dark={dark}
+                sessions={sessions}
+                onClose={() => void close(path)}
+                onWorking={changeWorking}
+                onError={setError}
+              />
+            ),
+          )}
         </main>
       </div>
       {error && (

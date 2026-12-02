@@ -15,13 +15,24 @@ const fixtures = vi.hoisted(() => ({
     { name: "Beta", path: "/b" },
   ],
   list: vi.fn(),
+  history: vi.fn(),
+  chatStart: vi.fn(),
+  chatStop: vi.fn(),
   add: vi.fn(),
   open: vi.fn(),
 }));
 vi.mock("./lib/bridge", () => ({
   bridge: { start: vi.fn(), stop: vi.fn(), write: vi.fn(), resize: vi.fn() },
   listProjects: fixtures.list,
+  listChatSessions: fixtures.history,
   addProject: fixtures.add,
+}));
+vi.mock("./lib/chat-bridge", () => ({
+  chatBridge: {
+    start: fixtures.chatStart,
+    send: vi.fn(async () => {}),
+    stop: fixtures.chatStop,
+  },
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: fixtures.open }));
 vi.mock("@tauri-apps/api/event", () => ({
@@ -31,20 +42,29 @@ vi.mock("./components/terminal", () => ({
   TerminalPane: ({
     path,
     active,
+    dark,
     onClose,
   }: {
     path: string;
     active: boolean;
+    dark: boolean;
     onClose: () => void;
   }) => (
-    <section aria-label={`终端 ${path}`} hidden={!active}>
+    <section
+      aria-label={`终端 ${path}`}
+      hidden={!active}
+      data-theme={dark ? "dark" : "light"}
+    >
       <textarea aria-label={path} />
       <button onClick={onClose}>停止 {path}</button>
     </section>
   ),
 }));
 beforeEach(() => {
+  fixtures.chatStart.mockResolvedValue(undefined);
+  fixtures.chatStop.mockResolvedValue(undefined);
   fixtures.list.mockResolvedValue(fixtures.projects);
+  fixtures.history.mockResolvedValue({ sessions: [], skipped: 0 });
   fixtures.add.mockResolvedValue([
     ...fixtures.projects,
     { name: "Gamma", path: "/c" },
@@ -259,4 +279,177 @@ it("工作区创建项目后直接进入新终端，原终端继续保留", asyn
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.body.contains(original)).toBe(true);
   expect(original.hidden).toBe(true);
+});
+
+it("终端模式只展示终端，不查询或显示历史侧栏", async () => {
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  expect(screen.getByRole("region", { name: "终端 /a" })).toBeDefined();
+  expect(
+    screen.queryByRole("complementary", { name: "当前项目历史对话" }),
+  ).toBeNull();
+  expect(fixtures.history).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "对话模式" })).toBeDefined();
+});
+
+it("模式切换等待旧终端回收，期间禁止重复提交，再切回终端时回收 RPC", async () => {
+  const { Sessions } = await import("./lib/sessions");
+  let cleaned!: () => void;
+  const close = vi.spyOn(Sessions.prototype, "close").mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        cleaned = resolve;
+      }),
+  );
+  try {
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开项目 Alpha" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "对话模式" }));
+    expect(close).toHaveBeenCalledWith("/a");
+    expect(fixtures.chatStart).not.toHaveBeenCalled();
+    for (let index = 0; index < 5; index++) {
+      fireEvent.click(screen.getByRole("button", { name: "对话模式" }));
+      fireEvent.click(screen.getByRole("button", { name: "终端模式" }));
+    }
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(fixtures.chatStart).not.toHaveBeenCalled();
+    expect(
+      (screen.getByRole("button", { name: "对话模式" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.getByRole("region", { name: "终端 /a" })).toBeDefined();
+    await act(async () => cleaned());
+    expect(
+      await screen.findByRole("region", { name: "Pi 对话" }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("complementary", { name: "当前项目历史对话" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("region", { name: "终端 /a" })).toBeNull();
+    expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
+    let rpcCleaned!: () => void;
+    fixtures.chatStop.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          rpcCleaned = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "终端模式" }));
+    expect(screen.queryByRole("region", { name: "终端 /a" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Pi 对话" })).toBeDefined();
+    for (let index = 0; index < 5; index++) {
+      fireEvent.click(screen.getByRole("button", { name: "终端模式" }));
+      fireEvent.click(screen.getByRole("button", { name: "对话模式" }));
+    }
+    expect(fixtures.chatStop).toHaveBeenCalledTimes(1);
+    await act(async () => rpcCleaned());
+    await screen.findByRole("region", { name: "终端 /a" });
+    expect(fixtures.chatStop).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("complementary", { name: "当前项目历史对话" }),
+    ).toBeNull();
+  } finally {
+    close.mockRestore();
+  }
+});
+it("回收失败不切换模式也不启动 RPC", async () => {
+  const { Sessions } = await import("./lib/sessions");
+  const close = vi
+    .spyOn(Sessions.prototype, "close")
+    .mockRejectedValue(new Error("回收超时"));
+  try {
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开项目 Alpha" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "对话模式" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "回收超时",
+    );
+    expect(fixtures.chatStart).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "终端 /a" })).toBeDefined();
+    expect(
+      screen
+        .getByRole("button", { name: "终端模式" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  } finally {
+    close.mockRestore();
+  }
+});
+it("后台项目切换模式完成后不抢占当前项目，重新打开复用对话", async () => {
+  const { Sessions } = await import("./lib/sessions");
+  let cleaned!: () => void;
+  const close = vi.spyOn(Sessions.prototype, "close").mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        cleaned = resolve;
+      }),
+  );
+  try {
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开项目 Alpha" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "对话模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "项目首页" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开项目 Beta" }),
+    );
+    await act(async () => cleaned());
+    expect(screen.getByRole("region", { name: "终端 /b" })).toBeDefined();
+    expect(
+      screen.queryByRole("complementary", { name: "当前项目历史对话" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "项目首页" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开项目 Alpha" }),
+    );
+    expect(screen.getByRole("region", { name: "Pi 对话" })).toBeDefined();
+    expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
+  } finally {
+    close.mockRestore();
+  }
+});
+
+it("RPC 回收失败时保留对话模式，不创建终端", async () => {
+  fixtures.chatStop.mockRejectedValueOnce(new Error("RPC 回收未确认"));
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "对话模式" }));
+  await screen.findByRole("region", { name: "Pi 对话" });
+  fireEvent.click(screen.getByRole("button", { name: "终端模式" }));
+  expect(
+    (await screen.findAllByRole("alert")).some((alert) =>
+      alert.textContent?.includes("RPC 回收未确认"),
+    ),
+  ).toBe(true);
+  expect(screen.queryByRole("region", { name: "终端 /a" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Pi 对话" })).toBeDefined();
+  expect(
+    screen
+      .getByRole("button", { name: "对话模式" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
+});
+
+it("终端跟随全局深浅主题且主题切换不重建工作区", async () => {
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  const terminal = screen.getByRole("region", { name: "终端 /a" });
+  expect(terminal.getAttribute("data-theme")).toBe("light");
+  fireEvent.click(screen.getByRole("button", { name: "使用深色外观" }));
+  expect(terminal.getAttribute("data-theme")).toBe("dark");
+  expect(screen.getByRole("region", { name: "终端 /a" })).toBe(terminal);
+  fireEvent.click(screen.getByRole("button", { name: "使用浅色外观" }));
+  expect(terminal.getAttribute("data-theme")).toBe("light");
 });
