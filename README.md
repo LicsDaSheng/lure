@@ -19,6 +19,26 @@ pnpm build:web       # 仅检查并构建前端
 
 macOS 打包也可运行 `scripts/package-macos.sh`，产物位于 `target/release/bundle/`。Web 资源随应用打包，生产版不依赖开发服务器。`pnpm dev:web` 只用于前端开发，不提供原生 Pi 运行能力。
 
+### Windows 打包
+
+在 Windows x64 上安装 Visual Studio 2022 Build Tools（勾选“使用 C++ 的桌面开发”和 Windows SDK）、Rust MSVC 工具链、Node.js 22+ 与 pnpm 10。构建 MSI 还需启用 Windows 的“.NET Framework 3.5”可选功能（WiX 工具所需）（见 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/)）。
+
+在项目根目录的 PowerShell 中执行，无需安装 make：
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build:windows
+```
+
+Windows 上直接运行 `pnpm build` 也会自动加载平台配置，生成两种安装包：
+
+- `target/release/bundle/nsis/*.exe`
+- `target/release/bundle/msi/*.msi`
+
+安装包不包含 Pi；使用者仍需自行安装并认证 Pi。缺少 WebView2 时，安装程序会联网下载运行时。当前安装包未配置代码签名，Windows 可能显示安全提示。
+
+GitHub Actions 的 **Windows 打包** 工作流支持手动触发、`v*` 标签触发及相关文件的 PR 验证；完成后可在该次运行的 Artifacts 中下载 x64 安装包，不会自动发布 Release。安装、启动及 Pi 的 PTY/RPC 功能仍需在 Windows 实机验证。
+
 ## 使用
 
 应用从 `$HOME/.pi/projects.yaml` 加载项目；首页不自动启动 Pi。点击项目直接进入终端，未打开时启动 Pi 子进程，已打开时复用现有工作区。一个项目目录最多运行一个 Pi 子进程。侧栏切换、返回首页和最小化不会停止后台 Pi；工作区的关闭按钮回收当前进程。可通过 `LURE_PI_PATH` 指定 Pi 可执行文件。

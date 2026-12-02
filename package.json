@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "build:windows": "tauri build --bundles nsis,msi -- --locked",
+    "test:packaging": "node --test scripts/packaging.test.mjs",
     "dev:web": "vite --host 127.0.0.1",
     "build:web": "tsc --noEmit && vite build",
     "test": "vitest run",
