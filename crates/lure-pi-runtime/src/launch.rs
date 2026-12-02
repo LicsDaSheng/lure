@@ -88,6 +88,19 @@ impl PiLaunchPlan {
         command.environment = Some(environment);
         Ok(Self { command, size })
     }
+    pub(crate) fn rpc_command(self, session: Option<&Path>) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new(self.command.executable);
+        command
+            .current_dir(self.command.working_directory)
+            .args(["--mode", "rpc"]);
+        if let Some(environment) = self.command.environment {
+            command.env_clear().envs(environment);
+        }
+        if let Some(session) = session {
+            command.arg("--session").arg(session);
+        }
+        command
+    }
     /// Execute the prepared ordinary interactive command; no RPC arguments are added.
     /// # Errors
     /// Returns the PTY launch diagnostic.

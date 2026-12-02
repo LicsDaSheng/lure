@@ -7,7 +7,7 @@
 //! is diagnostic, not permission to reuse the directory. Unconfirmed cleanup
 //! quarantines the canonical directory across runtime instances until process exit.
 //! Natural exit retains ownership until stop/Drop. This does not promise complete
-//! descendant process-tree termination. 仅运行 PTY；SessionIndex 独立只读查询列表元数据。
+//! descendant process-tree termination. PTY 与 RPC 互斥运行；会话正文只通过 Pi RPC 获取，SessionIndex 仅只读查询列表元数据。
 //!
 //! Each start needs its own fast, nonblocking, non-panicking [`RunEventSink`].
 //! Sinks must not call UI code or reenter runtime operations. Consumers may wait
@@ -36,6 +36,7 @@ mod env;
 mod launch;
 mod pty;
 mod reaper;
+mod rpc;
 mod runtime;
 mod types;
 pub use runtime::{PiRun, PiRuntime};

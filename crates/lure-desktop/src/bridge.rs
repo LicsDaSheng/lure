@@ -1,4 +1,8 @@
-//! 桌面 PTY 进程注册表与 IPC。
+//! 桌面进程注册表与 IPC；正文由 Pi RPC 提供。
+use crate::{
+    chat_protocol::{ChatCommand, ChatEvent},
+    chat_sessions::ChatControl,
+};
 use lure_pi_runtime::{
     LaunchRequest, PiRun, PiRuntime, RunEvent, RunEventKind, RunEventSink, TerminalSize,
 };
@@ -80,10 +84,17 @@ impl RunEventSink for Sink {
         self.closed.load(Ordering::Acquire)
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunMode {
+    Terminal,
+    Chat,
+}
 struct Session {
+    mode: RunMode,
     run: PiRun,
     directory: PathBuf,
     completion: Completion,
+    control: Arc<ChatControl>,
 }
 pub struct Desktop {
     runtime: PiRuntime,
@@ -91,6 +102,13 @@ pub struct Desktop {
     closing: AtomicBool,
 }
 impl Desktop {
+    pub(crate) async fn session_storage(
+        &self,
+        project: &std::path::Path,
+    ) -> Result<PathBuf, String> {
+        self.runtime.session_storage(project).await
+    }
+
     pub fn new() -> Result<Self, BridgeError> {
         Ok(Self {
             runtime: PiRuntime::new()?,
@@ -108,7 +126,28 @@ impl Desktop {
         size: GridSize,
         channel: Channel<TerminalEvent>,
     ) -> Result<(), BridgeError> {
-        let size = size.validate()?;
+        self.start_run(
+            id,
+            directory,
+            Some(size.validate()?),
+            Output::Terminal(channel),
+        )
+    }
+    pub(crate) fn start_chat(
+        &self,
+        id: String,
+        directory: &std::path::Path,
+        channel: Channel<ChatEvent>,
+    ) -> Result<(), BridgeError> {
+        self.start_run(id, directory, None, Output::Chat(channel))
+    }
+    fn start_run(
+        &self,
+        id: String,
+        directory: &std::path::Path,
+        size: Option<TerminalSize>,
+        output: Output,
+    ) -> Result<(), BridgeError> {
         if id.is_empty() || id.len() > 128 {
             return Err(BridgeError::Invalid("会话标识无效".into()));
         }
@@ -127,18 +166,27 @@ impl Desktop {
                 .values()
                 .any(|session| session.directory == directory)
         {
-            return Err(BridgeError::Invalid("该项目已有终端工作区".into()));
+            return Err(BridgeError::Invalid(
+                "该项目已有工作区，请关闭后再更换模式".into(),
+            ));
         }
         let (sender, receiver) = mpsc::channel::<RunEvent>();
         let completion = Arc::new((Mutex::new(false), Condvar::new()));
         let closed = Arc::new(AtomicBool::new(false));
         let forwarding_closed = closed.clone();
+        let mode = if size.is_some() {
+            RunMode::Terminal
+        } else {
+            RunMode::Chat
+        };
+        let control = Arc::new(ChatControl::default());
+        let event_control = control.clone();
         std::thread::Builder::new()
             .name("lure-ipc".into())
             .spawn(move || {
                 while let Ok(event) = receiver.recv() {
                     let cleaned = matches!(event.kind, RunEventKind::Cleaned);
-                    if !send_output(&channel, event.kind) || cleaned {
+                    if !output.send(event.kind, &event_control) || cleaned {
                         break;
                     }
                 }
@@ -150,19 +198,25 @@ impl Desktop {
             closed,
             completion: completion.clone(),
         });
-        let run = self.runtime.start(
-            LaunchRequest {
-                directory: directory.clone(),
-                size,
-            },
-            sink,
-        )?;
+        let run = if let Some(size) = size {
+            self.runtime.start(
+                LaunchRequest {
+                    directory: directory.clone(),
+                    size,
+                },
+                sink,
+            )?
+        } else {
+            self.runtime.start_rpc(directory.clone(), None, sink)?
+        };
         sessions.insert(
             id,
             Session {
+                mode,
                 run,
                 directory,
                 completion,
+                control,
             },
         );
         Ok(())
@@ -175,6 +229,9 @@ impl Desktop {
         let session = sessions
             .get_mut(id)
             .ok_or_else(|| BridgeError::Invalid("会话已关闭".into()))?;
+        if session.mode != RunMode::Terminal {
+            return Err(BridgeError::Invalid("对话模式不接受终端输入".into()));
+        }
         session.run.write_all(bytes)?;
         Ok(())
     }
@@ -183,7 +240,60 @@ impl Desktop {
         let session = sessions
             .get_mut(id)
             .ok_or_else(|| BridgeError::Invalid("会话已关闭".into()))?;
+        if session.mode != RunMode::Terminal {
+            return Err(BridgeError::Invalid("对话模式不接受终端尺寸".into()));
+        }
         session.run.resize(size.validate()?)?;
+        Ok(())
+    }
+    pub(crate) fn send_chat(&self, id: &str, command: ChatCommand) -> Result<(), BridgeError> {
+        let mut sessions = self.lock()?;
+        let session = sessions
+            .get_mut(id)
+            .ok_or_else(|| BridgeError::Invalid("会话已关闭".into()))?;
+        if session.mode != RunMode::Chat {
+            return Err(BridgeError::Invalid("终端模式不接受对话请求".into()));
+        }
+        if !matches!(command, ChatCommand::ExtensionUiResponse { .. })
+            && (session.control.changing.load(Ordering::Acquire)
+                || session.control.blocked.load(Ordering::Acquire))
+        {
+            return Err(BridgeError::Invalid(
+                "会话正在切换或尚未恢复，暂时不能发送请求".into(),
+            ));
+        }
+        let record = command.into_record()?;
+        if record["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("lure-session:"))
+        {
+            return Err(BridgeError::Invalid("保留的请求标识".into()));
+        }
+        session.run.send_rpc(record)?;
+        Ok(())
+    }
+    pub(crate) fn chat_control(
+        &self,
+        id: &str,
+    ) -> Result<(Arc<ChatControl>, PathBuf), BridgeError> {
+        let sessions = self.lock()?;
+        let session = sessions
+            .get(id)
+            .filter(|s| s.mode == RunMode::Chat)
+            .ok_or_else(|| BridgeError::Invalid("对话进程已关闭".into()))?;
+        Ok((session.control.clone(), session.directory.clone()))
+    }
+    pub(crate) fn send_session_rpc(
+        &self,
+        id: &str,
+        record: serde_json::Value,
+    ) -> Result<(), BridgeError> {
+        let mut sessions = self.lock()?;
+        let session = sessions
+            .get_mut(id)
+            .filter(|s| s.mode == RunMode::Chat)
+            .ok_or_else(|| BridgeError::Invalid("对话进程已关闭".into()))?;
+        session.run.send_rpc(record)?;
         Ok(())
     }
     pub fn stop(&self, id: &str) -> Result<(), BridgeError> {
@@ -192,6 +302,7 @@ impl Desktop {
             let Some(session) = sessions.get_mut(id) else {
                 return Ok(());
             };
+            session.control.cancelled.store(true, Ordering::Release);
             session.run.request_stop();
             session.completion.clone()
         };
@@ -210,6 +321,7 @@ impl Desktop {
         let ids = {
             let mut sessions = self.lock()?;
             for session in sessions.values_mut() {
+                session.control.cancelled.store(true, Ordering::Release);
                 session.run.request_stop();
             }
             sessions.keys().cloned().collect::<Vec<_>>()
@@ -220,24 +332,68 @@ impl Desktop {
         Ok(())
     }
 }
-fn send_output(channel: &Channel<TerminalEvent>, event: RunEventKind) -> bool {
-    let event = match event {
-        RunEventKind::Started => TerminalEvent::Started,
-        RunEventKind::Output(bytes) => TerminalEvent::Output { bytes },
-        RunEventKind::Exited(status) => TerminalEvent::Exited {
-            code: status.exit_code,
-        },
-        RunEventKind::StartFailed(error) | RunEventKind::IoFailed { error, .. } => {
-            TerminalEvent::Error {
-                message: error.to_string(),
+enum Output {
+    Terminal(Channel<TerminalEvent>),
+    Chat(Channel<ChatEvent>),
+}
+impl Output {
+    fn send(&self, event: RunEventKind, control: &ChatControl) -> bool {
+        match self {
+            Self::Terminal(channel) => {
+                let event = match event {
+                    RunEventKind::Started => TerminalEvent::Started,
+                    RunEventKind::Output(bytes) => TerminalEvent::Output { bytes },
+                    RunEventKind::Exited(status) => TerminalEvent::Exited {
+                        code: status.exit_code,
+                    },
+                    RunEventKind::StartFailed(error) | RunEventKind::IoFailed { error, .. } => {
+                        TerminalEvent::Error {
+                            message: error.to_string(),
+                        }
+                    }
+                    RunEventKind::StopFailed(error) => TerminalEvent::Error {
+                        message: format!("资源回收未确认：{error:?}"),
+                    },
+                    RunEventKind::Cleaned => TerminalEvent::Cleaned,
+                    RunEventKind::Rpc(_) => return false,
+                };
+                channel.send(event).is_ok()
+            }
+            Self::Chat(channel) => {
+                let event = match event {
+                    RunEventKind::Started => ChatEvent::Started,
+                    RunEventKind::Rpc(record) => {
+                        if control.observe(&record) {
+                            return true;
+                        }
+                        if control.changing.load(Ordering::Acquire)
+                            && record["type"] != "extension_ui_request"
+                        {
+                            return true;
+                        }
+                        ChatEvent::Rpc {
+                            record,
+                            epoch: control.epoch.load(Ordering::Acquire),
+                        }
+                    }
+                    RunEventKind::Exited(status) => ChatEvent::Exited {
+                        code: status.exit_code,
+                    },
+                    RunEventKind::StartFailed(error) | RunEventKind::IoFailed { error, .. } => {
+                        ChatEvent::Error {
+                            message: error.to_string(),
+                        }
+                    }
+                    RunEventKind::StopFailed(error) => ChatEvent::Error {
+                        message: format!("资源回收未确认：{error:?}"),
+                    },
+                    RunEventKind::Cleaned => ChatEvent::Cleaned,
+                    RunEventKind::Output(_) => return false,
+                };
+                channel.send(event).is_ok()
             }
         }
-        RunEventKind::StopFailed(error) => TerminalEvent::Error {
-            message: format!("资源回收未确认：{error:?}"),
-        },
-        RunEventKind::Cleaned => TerminalEvent::Cleaned,
-    };
-    channel.send(event).is_ok()
+    }
 }
 fn wait_for_cleanup(completion: &Completion) -> Result<(), BridgeError> {
     let done = completion.0.lock().map_err(|_| BridgeError::Poisoned)?;
@@ -389,4 +545,93 @@ mod tests {
         desktop.resume();
         assert!(!desktop.closing.load(Ordering::Acquire));
     }
+    #[cfg(unix)]
+    #[test]
+    fn chat_ipc_and_terminal_share_one_directory_reservation() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command, time::Instant};
+        if std::env::var_os("LURE_CHAT_TEST_CHILD").is_none() {
+            let root = tempfile::tempdir().unwrap();
+            let executable = root.path().join("rpc-fixture");
+            fs::write(&executable, "#!/bin/sh\n[ \"$1\" = --mode ] && [ \"$2\" = rpc ] || exit 9\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done\n").unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "bridge::tests::chat_ipc_and_terminal_share_one_directory_reservation",
+                    "--nocapture",
+                ])
+                .env("LURE_CHAT_TEST_CHILD", "1")
+                .env("LURE_PI_PATH", executable)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let desktop = Desktop::new().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let channel = Channel::new(move |body| {
+            sender
+                .send(body.deserialize::<serde_json::Value>().unwrap())
+                .unwrap();
+            Ok(())
+        });
+        desktop
+            .start_chat("chat".into(), root.path(), channel)
+            .unwrap();
+        let size = GridSize {
+            columns: 80,
+            rows: 24,
+            pixel_width: 640,
+            pixel_height: 384,
+        };
+        assert!(
+            desktop
+                .start(
+                    "terminal".into(),
+                    root.path(),
+                    size,
+                    Channel::new(|_| Ok(()))
+                )
+                .is_err()
+        );
+        assert!(
+            desktop
+                .start_chat("another".into(), root.path(), Channel::new(|_| Ok(())))
+                .is_err()
+        );
+        assert!(desktop.write("chat", b"wrong transport").is_err());
+        assert!(desktop.resize("chat", size).is_err());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()["kind"]
+            != "started"
+        {}
+        desktop
+            .send_chat("chat", ChatCommand::GetState { id: "state".into() })
+            .unwrap();
+        let output = receiver.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(output["kind"], "rpc");
+        assert_eq!(output["record"]["id"], "state");
+        desktop.stop("chat").unwrap();
+        assert!(
+            desktop
+                .send_chat("chat", ChatCommand::GetState { id: "late".into() })
+                .is_err()
+        );
+        desktop
+            .start_chat("reopened".into(), root.path(), Channel::new(|_| Ok(())))
+            .unwrap();
+        desktop.shutdown().unwrap();
+    }
 }
+
+#[cfg(all(test, unix))]
+#[path = "mode_exclusion_tests.rs"]
+mod mode_exclusion_tests;

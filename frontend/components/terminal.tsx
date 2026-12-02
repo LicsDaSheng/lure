@@ -12,7 +12,7 @@ import type { GridSize, Sessions } from "../lib/sessions";
 export function terminalTheme(dark: boolean) {
   return dark
     ? {
-        background: "#000000",
+        background: "#211d35",
         foreground: "#f5f5f5",
         cursor: "#b4cbff",
         selectionBackground: "#b4cbff40",

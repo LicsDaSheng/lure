@@ -150,12 +150,19 @@ it("原始输出、二进制输入和协议回复通过同一会话转发", asyn
 });
 it("主题和可见性改变不销毁实例，卸载才释放", () => {
   const s = setup();
+  expect(s.term.options.theme.background).toBe("#fcfcfc");
+  expect(
+    screen.getByRole("region", { name: "Pi 终端" }).className,
+  ).toContain("p-2");
   s.rerender(<TerminalPane {...s.props} dark active={false} />);
   expect(fake.terminals).toHaveLength(1);
-  expect(s.term.options.theme.background).toBe("#000000");
+  expect(s.term.options.theme.background).toBe("#211d35");
   expect(s.term.dispose).not.toHaveBeenCalled();
   s.rerender(<TerminalPane {...s.props} />);
   expect(s.term.focus).toHaveBeenCalled();
+  expect(s.term.options.theme.background).toBe("#fcfcfc");
+  expect(s.bridge.start).toHaveBeenCalledTimes(1);
+  expect(s.bridge.stop).not.toHaveBeenCalled();
   s.unmount();
   expect(s.term.dispose).toHaveBeenCalledOnce();
 });
