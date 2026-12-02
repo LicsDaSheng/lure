@@ -162,6 +162,47 @@ it("恢复历史合并工具调用与结果，不重复创建工具卡片", asyn
   expect(s.sessions.get("/a")?.items[1].thinking).toBe("推理摘要");
   await s.sessions.close("/a");
 });
+it("prompt 响应早于用户消息事件时只展示一条用户输入", async () => {
+  const s = setup();
+  await s.sessions.open("/a");
+  s.receivers[0]({ kind: "started" });
+  for (const command of ["get_state", "get_messages"])
+    s.receivers[0]({
+      kind: "rpc",
+      record: {
+        type: "response",
+        command,
+        success: true,
+        data: { messages: [], isStreaming: false },
+      },
+    });
+  await s.sessions.prompt("/a", "只显示一次");
+  s.receivers[0]({
+    kind: "rpc",
+    record: { type: "response", command: "prompt", success: true },
+  });
+  s.receivers[0]({
+    kind: "rpc",
+    record: {
+      type: "message_start",
+      message: {
+        role: "user",
+        content: "只显示一次",
+        timestamp: 123,
+      },
+    },
+  });
+  const users = s.sessions
+    .get("/a")
+    ?.items.filter((item) => item.role === "user");
+  expect(users).toHaveLength(1);
+  expect(users?.[0]).toMatchObject({
+    id: "user:123",
+    text: "只显示一次",
+    delivery: "sent",
+  });
+  await s.sessions.close("/a");
+});
 it("发送拒绝保留失败消息，过期回应及未知 UI 不会被自动批准", async () => {
   const s = setup();
   await s.sessions.open("/a");
