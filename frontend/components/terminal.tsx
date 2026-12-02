@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Terminal } from "@xterm/xterm";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { ArrowDown, RotateCcw, X } from "lucide-react";
@@ -8,58 +8,38 @@ import { openLink, saveClipboardImage } from "../lib/bridge";
 import { pathLinkProvider } from "../lib/terminal-links";
 import { Activity } from "../lib/activity";
 import type { GridSize, Sessions } from "../lib/sessions";
+import type { Theme } from "../lib/use-theme";
 
-export function terminalTheme(dark: boolean) {
-  return dark
-    ? {
-        background: "#211d35",
-        foreground: "#f5f5f5",
-        cursor: "#b4cbff",
-        selectionBackground: "#b4cbff40",
-        black: "#262626",
-        red: "#f87171",
-        green: "#4ade80",
-        yellow: "#facc15",
-        blue: "#60a5fa",
-        magenta: "#c084fc",
-        cyan: "#22d3ee",
-        white: "#e5e5e5",
-        brightBlack: "#737373",
-        brightRed: "#fca5a5",
-        brightGreen: "#86efac",
-        brightYellow: "#fde047",
-        brightBlue: "#93c5fd",
-        brightMagenta: "#d8b4fe",
-        brightCyan: "#67e8f9",
-        brightWhite: "#ffffff",
-      }
-    : {
-        background: "#fcfcfc",
-        foreground: "#18181b",
-        cursor: "#26384e",
-        selectionBackground: "#253f6333",
-        black: "#18181b",
-        red: "#b91c1c",
-        green: "#15803d",
-        yellow: "#a16207",
-        blue: "#1d4ed8",
-        magenta: "#7e22ce",
-        cyan: "#0e7490",
-        white: "#d4d4d8",
-        brightBlack: "#71717a",
-        brightRed: "#dc2626",
-        brightGreen: "#16a34a",
-        brightYellow: "#ca8a04",
-        brightBlue: "#2563eb",
-        brightMagenta: "#9333ea",
-        brightCyan: "#0891b2",
-        brightWhite: "#f4f4f5",
-      };
+function terminalTheme(): ITheme {
+  const styles = getComputedStyle(document.documentElement);
+  const color = (name: string) => styles.getPropertyValue(name).trim();
+  return {
+    background: color("--content"),
+    foreground: color("--foreground"),
+    cursor: color("--primary"),
+    selectionBackground: color("--terminal-selection"),
+    black: color("--ansi-black"),
+    red: color("--ansi-red"),
+    green: color("--ansi-green"),
+    yellow: color("--ansi-yellow"),
+    blue: color("--ansi-blue"),
+    magenta: color("--ansi-magenta"),
+    cyan: color("--ansi-cyan"),
+    white: color("--ansi-white"),
+    brightBlack: color("--ansi-bright-black"),
+    brightRed: color("--ansi-bright-red"),
+    brightGreen: color("--ansi-bright-green"),
+    brightYellow: color("--ansi-bright-yellow"),
+    brightBlue: color("--ansi-bright-blue"),
+    brightMagenta: color("--ansi-bright-magenta"),
+    brightCyan: color("--ansi-bright-cyan"),
+    brightWhite: color("--ansi-bright-white"),
+  };
 }
 interface Props {
   path: string;
   active: boolean;
-  dark: boolean;
+  theme: Theme;
   sessions: Sessions;
   onClose: () => void;
   onWorking: (path: string, working: boolean) => void;
@@ -68,7 +48,7 @@ interface Props {
 export function TerminalPane({
   path,
   active,
-  dark,
+  theme,
   sessions,
   onClose,
   onWorking,
@@ -101,7 +81,9 @@ export function TerminalPane({
       lineHeight: 1.25,
       scrollback: 10000,
       cursorBlink: !matchMedia("(prefers-reduced-motion: reduce)").matches,
-      theme: terminalTheme(dark),
+      theme: terminalTheme(),
+      // 程序的显式背景不随主题切换；由 xterm 保证文字可读，不改写 PTY 输出。
+      minimumContrastRatio: 4.5,
       allowProposedApi: false,
       linkHandler: {
         allowNonHttpProtocols: true,
@@ -240,9 +222,9 @@ export function TerminalPane({
     // 终端实例跨首页、主题和项目切换保留；仅关闭项目时卸载。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, sessions]);
-  useEffect(() => {
-    if (terminal.current) terminal.current.options.theme = terminalTheme(dark);
-  }, [dark]);
+  useLayoutEffect(() => {
+    if (terminal.current) terminal.current.options.theme = terminalTheme();
+  }, [theme]);
   useEffect(() => {
     if (active) {
       fit.current?.fit();
@@ -288,7 +270,7 @@ export function TerminalPane({
       {session && session.status !== "running" && (
         <div
           role="status"
-          className="absolute bottom-5 left-1/2 z-10 w-[min(460px,90%)] -translate-x-1/2 rounded-xl border bg-card/95 p-4 shadow-lg"
+          className="absolute bottom-5 left-1/2 z-10 w-[min(460px,90%)] -translate-x-1/2 rounded-xl border bg-popover p-4"
         >
           <p className="font-medium">
             {session.status === "starting"

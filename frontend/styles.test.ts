@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 const css = readFileSync("frontend/styles.css", "utf8");
+const themeCss = readFileSync("frontend/theme.css", "utf8");
 
-function block(selector: string) {
+function block(selector: string, source = css) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return css.match(new RegExp(`(?:^|\\n)${escaped} \\{([^}]+)\\}`))?.[1] ?? "";
+  return (
+    source.match(new RegExp(`(?:^|\\n)${escaped} \\{([^}]+)\\}`))?.[1] ?? ""
+  );
 }
 
 function luminance(hex: string) {
@@ -18,34 +21,86 @@ function luminance(hex: string) {
   return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
 }
 
-describe("导航区域配色", () => {
-  it.each([":root", ".dark"])("%s 导航与画布保持明确的明度差", (theme) => {
-    const values = block(theme);
-    const sidebar = values.match(/--sidebar: #(\w{6});/)![1];
-    const background = values.match(/--background: #(\w{6});/)![1];
-    const levels = [luminance(sidebar), luminance(background)].sort(
-      (a, b) => a - b,
-    );
-    // 区域层次的设计下限，不是文字无障碍对比标准。
-    expect((levels[1] + 0.05) / (levels[0] + 0.05)).toBeGreaterThanOrEqual(
-      1.15,
-    );
-  });
+describe("主题色板", () => {
+  it.each([":root", ':root[data-theme="dark"]'])(
+    "%s 常用文字和状态色满足 WCAG AA",
+    (theme) => {
+      const tokens = Object.fromEntries(
+        Array.from(
+          block(theme, themeCss).matchAll(/--([\w-]+): #(\w{6});/g),
+          ([, name, color]) => [name, color],
+        ),
+      );
+      const textPairs = {
+        foreground: [
+          "background",
+          "content",
+          "card",
+          "popover",
+          "selected",
+          "code",
+        ],
+        "muted-foreground": [
+          "background",
+          "titlebar",
+          "activity-bar",
+          "sidebar",
+          "selected",
+          "input",
+          "popover",
+          "code",
+          "hover",
+          "accent",
+        ],
+        "subtle-foreground": ["sidebar", "selected", "hover", "content"],
+        placeholder: ["input"],
+        "primary-foreground": ["primary", "primary-hover"],
+        primary: ["selected", "accent"],
+        link: ["content", "hover"],
+        "chat-user-text": ["chat-user-bg"],
+        error: ["content", "popover", "hover"],
+        success: ["content", "success-muted", "hover"],
+        info: ["content", "hover"],
+        warning: ["content", "hover", "popover"],
+        thinking: ["content", "hover"],
+        "tool-call": ["content", "hover"],
+        cancelled: ["content", "hover"],
+        "disabled-foreground": ["disabled"],
+      };
+      for (const [foreground, backgrounds] of [
+        ...Object.entries(textPairs),
+        ...Object.keys(tokens)
+          .filter((name) => name.startsWith("syntax-"))
+          .map((name) => [name, ["code"]] as const),
+      ]) {
+        for (const background of backgrounds) {
+          expect(tokens[foreground], foreground).toBeDefined();
+          expect(tokens[background], background).toBeDefined();
+          const colors = [
+            luminance(tokens[foreground]),
+            luminance(tokens[background]),
+          ].sort((a, b) => a - b);
+          expect(
+            (colors[1] + 0.05) / (colors[0] + 0.05),
+            `${foreground} on ${background}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    },
+  );
 
-  it("顶部和左侧导航使用连续底色，分隔线属于内容面板", () => {
-    expect(block(".app-rail")).toContain("background: var(--sidebar);");
-    expect(block(".app-toolbar")).toContain("background: var(--sidebar);");
-    expect(block(".app-shell")).toContain("background: var(--sidebar);");
+  it("顶栏和导航使用各自的纯色表面，主面板以细线分隔", () => {
+    expect(block(".app-rail")).toContain("background: var(--activity-bar);");
+    expect(block(".app-toolbar")).toContain("background: var(--titlebar);");
+    expect(block(".app-shell")).toContain("background: var(--background);");
     expect(block(".app-rail")).not.toContain("border-right:");
     expect(block(".app-body")).toContain(
-      "border-top: 1px solid var(--sidebar-border);",
+      "border-top: 1px solid var(--divider);",
     );
     expect(block(".app-body")).toContain(
-      "border-left: 1px solid var(--sidebar-border);",
+      "border-left: 1px solid var(--divider);",
     );
-    for (const theme of [":root", ".dark"]) {
-      expect(block(theme)).toMatch(/--sidebar-border: #\w{6};/);
-    }
+    expect(css).not.toMatch(/gradient\(|backdrop-filter:|workspace-waves\.svg/);
   });
 });
 
@@ -79,8 +134,6 @@ it("主内容区以左上圆角嵌入导航框架，深浅主题不覆盖框架�
   expect(block(".app-body")).toContain("border-radius: 24px 0 0 0;");
   expect(block(".app-body")).toContain("overflow: hidden;");
   expect(block(".app-body")).toContain("var(--background)");
-  expect(block(".dark .app-body")).toContain("var(--background)");
-  expect(block(".dark .app-shell")).toBe("");
   expect(block(".app-body.has-workspace")).toContain(
     "padding: 12px 14px 16px 12px;",
   );
@@ -111,9 +164,7 @@ it("终端不显示外框描边，保留留白、圆角和主题底色", () => {
   );
   expect(block(".has-workspace .app-main")).toContain("border-radius: 16px;");
   const terminal = block(".has-terminal .app-main");
-  expect(terminal).toContain("background: var(--terminal-background);");
+  expect(terminal).toContain("background: var(--content);");
   expect(terminal).toContain("border: 0;");
   expect(terminal).not.toContain("border-radius:");
-  expect(block(":root")).toContain("--terminal-background: #fcfcfc;");
-  expect(block(".dark")).toContain("--terminal-background: #211d35;");
 });

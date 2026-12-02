@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import {
   cleanup,
   fireEvent,
@@ -87,7 +88,12 @@ vi.mock("@xterm/xterm", () => ({
     }
   },
 }));
+const stylesheet = document.createElement("style");
+stylesheet.textContent = readFileSync("frontend/theme.css", "utf8");
+
 beforeEach(() => {
+  document.head.append(stylesheet);
+  document.documentElement.dataset.theme = "light";
   fake.terminals.length = 0;
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.stubGlobal(
@@ -100,6 +106,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  stylesheet.remove();
+  document.documentElement.removeAttribute("data-theme");
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -118,7 +126,7 @@ function setup() {
   const props = {
     path: "/a",
     active: true,
-    dark: false,
+    theme: "light" as const,
     sessions,
     onClose: vi.fn(),
     onWorking: vi.fn(),
@@ -150,21 +158,49 @@ it("原始输出、二进制输入和协议回复通过同一会话转发", asyn
 });
 it("主题和可见性改变不销毁实例，卸载才释放", () => {
   const s = setup();
-  expect(s.term.options.theme.background).toBe("#fcfcfc");
-  expect(
-    screen.getByRole("region", { name: "Pi 终端" }).className,
-  ).toContain("p-2");
-  s.rerender(<TerminalPane {...s.props} dark active={false} />);
+  expect(s.term.options.theme.background).toBe("#ffffff");
+  expect(screen.getByRole("region", { name: "Pi 终端" }).className).toContain(
+    "p-2",
+  );
+  document.documentElement.dataset.theme = "dark";
+  s.rerender(<TerminalPane {...s.props} theme="dark" active={false} />);
   expect(fake.terminals).toHaveLength(1);
-  expect(s.term.options.theme.background).toBe("#211d35");
+  expect(s.term.options.theme.background).toBe("#1c1e2c");
+  expect(s.term.options.theme.green).toBe("#50fa7b");
+  document.documentElement.dataset.theme = "light";
   expect(s.term.dispose).not.toHaveBeenCalled();
   s.rerender(<TerminalPane {...s.props} />);
   expect(s.term.focus).toHaveBeenCalled();
-  expect(s.term.options.theme.background).toBe("#fcfcfc");
+  expect(s.term.options.theme.background).toBe("#ffffff");
   expect(s.bridge.start).toHaveBeenCalledTimes(1);
   expect(s.bridge.stop).not.toHaveBeenCalled();
   s.unmount();
   expect(s.term.dispose).toHaveBeenCalledOnce();
+});
+it("主题切换持续启用对比度保护且不改写程序指定的颜色", () => {
+  const s = setup();
+  // 模拟浅色消息背景与默认前景混用，以及程序显式输出的低对比度颜色。
+  const bytes = new TextEncoder().encode(
+    "\x1b[48;2;227;231;240m用户消息 hello\x1b[0m\r\n" +
+      "\x1b[38;2;245;245;245;48;2;227;231;240m显式颜色\x1b[0m",
+  );
+  s.receive({ kind: "output", bytes: Array.from(bytes) });
+  expect(Array.from(s.term.write.mock.calls.at(-1)![0])).toEqual(
+    Array.from(bytes),
+  );
+  expect(s.term.options.minimumContrastRatio).toBe(4.5);
+  for (const theme of ["dark", "light", "dark"] as const) {
+    document.documentElement.dataset.theme = theme;
+    s.rerender(<TerminalPane {...s.props} theme={theme} />);
+    expect(s.term.options.minimumContrastRatio).toBe(4.5);
+    expect(s.term.options.theme.foreground).toBe(
+      theme === "dark" ? "#f8f8f2" : "#20212c",
+    );
+  }
+  expect(s.term.write).toHaveBeenCalledTimes(1);
+  expect(fake.terminals).toHaveLength(1);
+  expect(s.bridge.start).toHaveBeenCalledTimes(1);
+  expect(s.bridge.stop).not.toHaveBeenCalled();
 });
 it("普通键与组合输入不截获，桌面命令和 Shift+Enter 正确编码", () => {
   const s = setup();

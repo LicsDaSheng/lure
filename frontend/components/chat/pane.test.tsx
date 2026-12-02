@@ -317,6 +317,38 @@ it("执行记录聚合思考与工具，展开状态不随增量更新重置", a
   ).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: /思考过程/ }));
   expect(screen.getByText("先查看项目配置")).toBeDefined();
+  expect(screen.queryByText("Pi 返回的思考内容")).toBeNull();
+  expect(screen.getByText("输出")).toBeDefined();
+  await s.sessions.close("/a");
+});
+it("整轮完成后只在最终回答下显示复制回答，保留中间正文", async () => {
+  const s = setup();
+  for (const content of [
+    "我会先检查配置",
+    "检查完成，继续修改",
+    "最终完成说明",
+  ]) {
+    s.receive({
+      kind: "rpc",
+      record: { type: "message_start", message: { role: "assistant" } },
+    });
+    s.receive({
+      kind: "rpc",
+      record: {
+        type: "message_end",
+        message: { role: "assistant", content, stopReason: "stop" },
+      },
+    });
+  }
+  expect(screen.queryByRole("button", { name: "复制回答" })).toBeNull();
+  s.receive({ kind: "rpc", record: { type: "agent_settled" } });
+  expect(screen.getByText("我会先检查配置")).toBeDefined();
+  expect(screen.getByText("检查完成，继续修改")).toBeDefined();
+  expect(screen.getAllByRole("button", { name: "复制回答" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "复制回答" }));
+  await waitFor(() =>
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("最终完成说明"),
+  );
   await s.sessions.close("/a");
 });
 it("最终回答可复制，代码有语言标题和安全的语法高亮", async () => {

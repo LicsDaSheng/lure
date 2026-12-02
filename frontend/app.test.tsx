@@ -21,6 +21,19 @@ const fixtures = vi.hoisted(() => ({
   add: vi.fn(),
   open: vi.fn(),
 }));
+let systemDark: boolean;
+const systemThemeEvents = new EventTarget();
+
+function setSystemDark(dark: boolean) {
+  systemDark = dark;
+  act(() => systemThemeEvents.dispatchEvent(new Event("change")));
+}
+
+function selectTheme(value: "light" | "dark") {
+  if (document.documentElement.dataset.theme !== value) {
+    fireEvent.click(screen.getByRole("button", { name: /切换为[深浅]色/ }));
+  }
+}
 vi.mock("./lib/bridge", () => ({
   bridge: { start: vi.fn(), stop: vi.fn(), write: vi.fn(), resize: vi.fn() },
   listProjects: fixtures.list,
@@ -42,25 +55,31 @@ vi.mock("./components/terminal", () => ({
   TerminalPane: ({
     path,
     active,
-    dark,
+    theme,
     onClose,
   }: {
     path: string;
     active: boolean;
-    dark: boolean;
+    theme: "dark" | "light";
     onClose: () => void;
   }) => (
-    <section
-      aria-label={`终端 ${path}`}
-      hidden={!active}
-      data-theme={dark ? "dark" : "light"}
-    >
+    <section aria-label={`终端 ${path}`} hidden={!active} data-theme={theme}>
       <textarea aria-label={path} />
       <button onClick={onClose}>停止 {path}</button>
     </section>
   ),
 }));
 beforeEach(() => {
+  systemDark = false;
+  vi.stubGlobal("matchMedia", () => ({
+    get matches() {
+      return systemDark;
+    },
+    addEventListener:
+      systemThemeEvents.addEventListener.bind(systemThemeEvents),
+    removeEventListener:
+      systemThemeEvents.removeEventListener.bind(systemThemeEvents),
+  }));
   fixtures.chatStart.mockResolvedValue(undefined);
   fixtures.chatStop.mockResolvedValue(undefined);
   fixtures.list.mockResolvedValue(fixtures.projects);
@@ -74,7 +93,10 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  document.documentElement.removeAttribute("data-theme");
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 it("切换项目与返回首页不卸载已有终端", async () => {
   render(<App />);
@@ -124,17 +146,53 @@ it("原生目录选择后保存名称，首页创建不自动启动", async () =
   await waitFor(() => expect(fixtures.add).toHaveBeenCalledWith("/c", "Gamma"));
   expect(screen.queryByRole("region", { name: "终端 /c" })).toBeNull();
 });
-it("键盘切换侧栏，按钮可切换深浅主题", async () => {
+it("键盘可展开和收起项目列表", async () => {
   render(<App />);
   expect(screen.queryByRole("complementary")).toBeNull();
   fireEvent.keyDown(window, { key: "b", ctrlKey: true });
   expect(screen.getByRole("complementary", { name: "项目导航" })).toBeDefined();
   fireEvent.keyDown(window, { key: "b", ctrlKey: true });
   expect(screen.queryByRole("complementary")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "使用深色外观" }));
-  expect(document.documentElement.classList.contains("dark")).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "使用浅色外观" }));
-  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  await screen.findByRole("heading", { name: "Alpha" });
+});
+
+it("主题仅提供深浅色，默认浅色且不响应系统变化，手动选择会持久化", async () => {
+  systemDark = true;
+  const first = render(<App />);
+  const root = document.documentElement;
+  expect(root.dataset.theme).toBe("light");
+  expect(screen.queryByRole("option", { name: "跟随系统" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "主题外观" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "切换为深色" }));
+  expect(root.dataset.theme).toBe("dark");
+  fireEvent.click(screen.getByRole("button", { name: "切换为浅色" }));
+  expect(root.dataset.theme).toBe("light");
+  setSystemDark(false);
+  expect(root.dataset.theme).toBe("light");
+
+  selectTheme("dark");
+  setSystemDark(true);
+  setSystemDark(false);
+  expect(root.dataset.theme).toBe("dark");
+  first.unmount();
+
+  render(<App />);
+  expect(root.dataset.theme).toBe("dark");
+  expect(screen.getByRole("button", { name: "切换为浅色" })).toBeDefined();
+  selectTheme("light");
+  setSystemDark(true);
+  expect(root.dataset.theme).toBe("light");
+  setSystemDark(false);
+  expect(root.dataset.theme).toBe("light");
+  await screen.findByRole("heading", { name: "Alpha" });
+});
+it.each(["system", "invalid"])("旧主题设置 %s 回退为浅色", async (value) => {
+  localStorage.setItem("lure.theme", value);
+  systemDark = true;
+  render(<App />);
+  expect(document.documentElement.dataset.theme).toBe("light");
+  expect(screen.getByRole("button", { name: "切换为深色" })).toBeDefined();
+  await screen.findByRole("heading", { name: "Alpha" });
 });
 it("读取失败可重试，目录选择取消不创建", async () => {
   fixtures.list.mockRejectedValueOnce(new Error("列表读取失败"));
@@ -447,9 +505,12 @@ it("终端跟随全局深浅主题且主题切换不重建工作区", async () =
   );
   const terminal = screen.getByRole("region", { name: "终端 /a" });
   expect(terminal.getAttribute("data-theme")).toBe("light");
-  fireEvent.click(screen.getByRole("button", { name: "使用深色外观" }));
+  selectTheme("dark");
   expect(terminal.getAttribute("data-theme")).toBe("dark");
   expect(screen.getByRole("region", { name: "终端 /a" })).toBe(terminal);
-  fireEvent.click(screen.getByRole("button", { name: "使用浅色外观" }));
+  selectTheme("light");
   expect(terminal.getAttribute("data-theme")).toBe("light");
+  setSystemDark(true);
+  expect(terminal.getAttribute("data-theme")).toBe("light");
+  expect(screen.getByRole("region", { name: "终端 /a" })).toBe(terminal);
 });

@@ -212,9 +212,9 @@ export function ChatPane({
               {busy && !loading && (
                 <div
                   role="status"
-                  className="my-4 flex items-center gap-2 text-xs text-muted-foreground"
+                  className="my-4 flex items-center gap-2 text-xs text-info"
                 >
-                  <span className="size-1.5 rounded-full bg-primary" />
+                  <span className="size-1.5 rounded-full bg-current" />
                   Pi 正在处理…
                 </div>
               )}
@@ -255,7 +255,7 @@ export function ChatPane({
                   role="alert"
                   className="mb-3 rounded-lg border bg-card p-3 text-xs leading-5"
                 >
-                  <p className="break-words">
+                  <p className="break-words text-error">
                     {session.error || `Pi 已退出，退出码 ${session.code}`}
                   </p>
                   <Button

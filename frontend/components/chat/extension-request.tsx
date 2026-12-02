@@ -31,9 +31,9 @@ export function ExtensionRequest({
     <div
       role="group"
       aria-label={request.title}
-      className="mx-auto my-3 w-full max-w-[760px] rounded-xl border border-primary/30 bg-card p-4"
+      className="mx-auto my-3 w-full max-w-[760px] rounded-xl border border-warning/30 bg-popover p-4"
     >
-      <h3 className="text-sm font-medium">{request.title}</h3>
+      <h3 className="text-sm font-medium text-warning">{request.title}</h3>
       {request.message && (
         <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">
           {request.message}
@@ -84,14 +84,14 @@ export function ExtensionRequest({
           {request.method === "editor" ? (
             <textarea
               aria-label="扩展输入"
-              className="min-h-24 w-full rounded-lg border bg-background p-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+              className="min-h-24 w-full rounded-lg border bg-input p-3 text-sm outline-none focus:ring-2 focus:ring-ring"
               value={value}
               onChange={(event) => setValue(event.target.value)}
             />
           ) : (
             <input
               aria-label="扩展输入"
-              className="h-9 w-full rounded-lg border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+              className="h-9 w-full rounded-lg border bg-input px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
               placeholder={request.placeholder}
               value={value}
               onChange={(event) => setValue(event.target.value)}
