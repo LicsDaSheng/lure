@@ -7,10 +7,12 @@ import { CopyButton, CopyReadyContext } from "./copy-button";
 const Answer = memo(
   function Answer({
     entry,
+    isFinalAnswer,
     path,
     onError,
   }: {
     entry: Extract<TimelineEntry, { kind: "message" }>;
+    isFinalAnswer: boolean;
     path: string;
     onError: (error: string) => void;
   }) {
@@ -18,14 +20,16 @@ const Answer = memo(
       <article className="chat-answer" aria-label="Pi 回复">
         <h3 className="sr-only">Pi</h3>
         <Markdown text={entry.text} path={path} onError={onError} />
-        {!entry.streaming && (
+        {(isFinalAnswer ||
+          entry.completion === "interrupted" ||
+          entry.completion === "error") && (
           <div className="chat-answer-actions">
-            <CopyButton text={entry.text} label="复制回答" />
+            {isFinalAnswer && <CopyButton text={entry.text} label="复制回答" />}
             {entry.completion === "interrupted" && (
-              <span className="text-xs text-muted-foreground">已停止</span>
+              <span className="text-xs text-cancelled">已停止</span>
             )}
             {entry.completion === "error" && (
-              <span className="text-xs text-red-500">回复未完成</span>
+              <span className="text-xs text-error">回复未完成</span>
             )}
           </div>
         )}
@@ -36,7 +40,7 @@ const Answer = memo(
     a.path === b.path &&
     a.onError === b.onError &&
     a.entry.text === b.entry.text &&
-    a.entry.streaming === b.entry.streaming &&
+    a.isFinalAnswer === b.isFinalAnswer &&
     a.entry.completion === b.entry.completion,
 );
 const UserMessage = memo(function UserMessage({
@@ -58,7 +62,7 @@ const UserMessage = memo(function UserMessage({
         ) : item.delivery === "failed" ? (
           <button
             type="button"
-            className="text-xs text-primary underline"
+            className="text-xs text-error underline"
             onClick={() => onRetry(item.text)}
           >
             未发送成功，放回输入框
@@ -95,6 +99,7 @@ export function ChatTimeline({
                 <Answer
                   key={entry.id}
                   entry={entry}
+                  isFinalAnswer={entry.id === turn.finalAnswerId}
                   path={path}
                   onError={onError}
                 />

@@ -45,7 +45,7 @@ export function Markdown({
           a: ({ href, children }) => (
             <a
               href={href}
-              className="cursor-pointer text-primary underline underline-offset-4"
+              className="cursor-pointer text-link underline underline-offset-4"
               onClick={(event) => {
                 event.preventDefault();
                 if (href)

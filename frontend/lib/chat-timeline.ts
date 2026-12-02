@@ -14,12 +14,14 @@ export type TimelineEntry =
 export interface ChatTurn {
   id: string;
   copyReady: boolean;
+  finalAnswerId?: string;
   user?: ChatItem;
   entries: TimelineEntry[];
 }
 export function projectTurns(items: readonly ChatItem[]): ChatTurn[] {
   const turns: ChatTurn[] = [];
   const finalAnswers = new Map<ChatTurn, ChatItem>();
+  const finalTextIds = new Map<ChatItem, string>();
   const tools = new Map(
     items.filter((i) => i.role === "tool").map((i) => [i.id, i]),
   );
@@ -88,7 +90,8 @@ export function projectTurns(items: readonly ChatItem[]): ChatTurn[] {
       } else if (block.text.trim()) {
         if (block.type === "thinking")
           activity({ id, kind: "thinking", text: block.text });
-        else if (block.type === "text")
+        else if (block.type === "text") {
+          finalTextIds.set(item, id);
           current().entries.push({
             id,
             kind: "message",
@@ -97,6 +100,7 @@ export function projectTurns(items: readonly ChatItem[]): ChatTurn[] {
             completion:
               index === texts.at(-1)?.[0] ? item.completion : undefined,
           });
+        }
       }
     }
   }
@@ -104,6 +108,7 @@ export function projectTurns(items: readonly ChatItem[]): ChatTurn[] {
     const answer = finalAnswers.get(turn);
     return {
       ...turn,
+      finalAnswerId: answer ? finalTextIds.get(answer) : undefined,
       copyReady:
         turn.copyReady &&
         answer?.copyReady === true &&

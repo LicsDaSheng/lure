@@ -66,12 +66,12 @@ export function ProjectHome({
             aria-busy={loading}
           >
             {[
-              { label: "项目总数", Icon: Folder, tone: "purple" },
-              { label: "运行中", Icon: Play, tone: "green" },
-              { label: "未打开", Icon: CirclePause, tone: "blue" },
-            ].map(({ label, Icon, tone }, index) => (
+              { label: "项目总数", Icon: Folder },
+              { label: "运行中", Icon: Play, running: true },
+              { label: "未打开", Icon: CirclePause },
+            ].map(({ label, Icon, running }, index) => (
               <div className="workspace-stat" key={label}>
-                <span className={cn("stat-icon", tone)}>
+                <span className={cn("stat-icon", running && "is-running")}>
                   <Icon size={24} />
                 </span>
                 <span>
@@ -177,7 +177,7 @@ export function ProjectHome({
               >
                 <div className="project-card-content">
                   <span className="project-folder" aria-hidden="true">
-                    <span />
+                    <Folder size={26} />
                   </span>
                   <div className="project-card-details">
                     <h2 title={project.name}>{project.name}</h2>

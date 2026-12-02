@@ -41,22 +41,29 @@ function WorkEntry({ activity }: { activity: Activity }) {
         aria-controls={detailsId}
         onClick={() => setOpen(!open)}
       >
-        <Icon size={14} className="shrink-0" />
+        <Icon
+          size={14}
+          className={
+            tool ? "shrink-0 text-tool-call" : "shrink-0 text-thinking"
+          }
+        />
         <span className="shrink-0">{label}</span>
         <span className="min-w-0 truncate font-mono text-xs" title={target}>
           {target}
         </span>
         {tool?.toolStatus === "error" && (
-          <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-red-500">
+          <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-error">
             <CircleAlert size={13} />
             失败
           </span>
         )}
         {tool?.toolStatus === "running" && (
-          <span className="ml-auto shrink-0 text-[11px]">执行中</span>
+          <span className="ml-auto shrink-0 text-[11px] text-info">执行中</span>
         )}
         {tool?.toolStatus === "pending" && (
-          <span className="ml-auto shrink-0 text-[11px]">未确认</span>
+          <span className="ml-auto shrink-0 text-[11px] text-warning">
+            未确认
+          </span>
         )}
         <ChevronRight
           size={12}
@@ -75,9 +82,9 @@ function WorkEntry({ activity }: { activity: Activity }) {
           )}
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-muted-foreground">
-                {tool ? "输出" : "Pi 返回的思考内容"}
-              </span>
+              {tool && (
+                <span className="text-[11px] text-muted-foreground">输出</span>
+              )}
               {detail && (
                 <CopyButton
                   text={detail}
@@ -110,6 +117,15 @@ export const WorkLog = memo(
     const last = activities.at(-1);
     const preview =
       last?.kind === "tool" ? toolPresentation(last.item) : undefined;
+    const [status, statusColor] = failed
+      ? [`${failed} 项失败`, "text-error"]
+      : running
+        ? ["执行中", "text-info"]
+        : pending
+          ? ["结果未确认", "text-warning"]
+          : tools.length
+            ? ["已完成", "text-success"]
+            : ["思考", "text-thinking"];
     return (
       <section aria-label="执行记录" className="work-log">
         <button
@@ -127,19 +143,7 @@ export const WorkLog = memo(
           />
           <span>执行记录</span>
           <span className="tabular-nums">{activities.length}</span>
-          <span
-            className={`ml-auto text-[11px] ${failed ? "text-red-500" : ""}`}
-          >
-            {failed
-              ? `${failed} 项失败`
-              : running
-                ? "执行中"
-                : pending
-                  ? "结果未确认"
-                  : tools.length
-                    ? "已完成"
-                    : "思考"}
-          </span>
+          <span className={`ml-auto text-[11px] ${statusColor}`}>{status}</span>
         </button>
         {!open && (
           <div className="work-log-preview" title={preview?.target}>

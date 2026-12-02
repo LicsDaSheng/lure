@@ -27,6 +27,7 @@ import { chatBridge } from "./lib/chat-bridge";
 import { TerminalPane } from "./components/terminal";
 import { addProject, bridge, listProjects, type Project } from "./lib/bridge";
 import { Sessions } from "./lib/sessions";
+import { useTheme } from "./lib/use-theme";
 import { cn } from "./lib/utils";
 
 export function App() {
@@ -36,7 +37,8 @@ export function App() {
   const transitions = useRef(new Set<string>());
   const [switching, setSwitching] = useState<Record<string, boolean>>({});
   const [active, setActive] = useState<string | null>(null);
-  const [dark, setDark] = useState(false);
+  const { theme, chooseTheme } = useTheme();
+  const ThemeIcon = { light: Sun, dark: Moon }[theme];
   const [sidebar, setSidebar] = useState(false);
   const [filter, setFilter] = useState("all");
   const [view, setView] = useState<"grid" | "list">("grid");
@@ -71,9 +73,6 @@ export function App() {
       void listener.then((unlisten) => unlisten?.()).catch(() => {});
     };
   }, []);
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-  }, [dark]);
   const focusWorkspace = () =>
     document
       .querySelector<HTMLElement>(
@@ -218,11 +217,7 @@ export function App() {
         aria-label={busy ? "Pi 正在工作" : running ? "Pi 已打开" : "未打开"}
         className={cn(
           "inline-block size-1.5 shrink-0 rounded-full",
-          busy
-            ? "working bg-red-500 text-red-500"
-            : running
-              ? "bg-emerald-500"
-              : "bg-zinc-400 dark:bg-zinc-600",
+          busy ? "working bg-info" : running ? "bg-success" : "bg-idle",
         )}
       />
     );
@@ -330,18 +325,15 @@ export function App() {
             </aside>
           )}
         </div>
-        <div className="rail-bottom">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="rail-button"
-            aria-label={dark ? "使用浅色外观" : "使用深色外观"}
-            title={dark ? "使用浅色外观" : "使用深色外观"}
-            onClick={() => setDark((value) => !value)}
-          >
-            {dark ? <Moon /> : <Sun />}
-          </Button>
-        </div>
+        <Button
+          variant="ghost"
+          className="rail-button theme-toggle"
+          aria-label={theme === "light" ? "切换为深色" : "切换为浅色"}
+          title={theme === "light" ? "切换为深色" : "切换为浅色"}
+          onClick={() => chooseTheme(theme === "light" ? "dark" : "light")}
+        >
+          <ThemeIcon aria-hidden="true" />
+        </Button>
       </nav>
       <header className="app-toolbar" data-tauri-drag-region>
         <WindowControls onError={setError} />
@@ -455,7 +447,7 @@ export function App() {
                 key={path}
                 path={path}
                 active={active === path}
-                dark={dark}
+                theme={theme}
                 sessions={sessions}
                 onClose={() => void close(path)}
                 onWorking={changeWorking}
@@ -468,10 +460,10 @@ export function App() {
       {error && (
         <div
           role="alert"
-          className="fixed bottom-4 right-4 z-[80] flex max-w-md items-start gap-3 rounded-xl border bg-card p-4 shadow-xl"
+          className="fixed bottom-4 right-4 z-[80] flex max-w-md items-start gap-3 rounded-xl border bg-popover p-4"
         >
           <div>
-            <p className="font-medium">操作未完成</p>
+            <p className="font-medium text-error">操作未完成</p>
             <p className="mt-1 break-words text-xs text-muted-foreground">
               {error}
             </p>
@@ -530,7 +522,7 @@ export function App() {
             <input
               id="project-name"
               autoComplete="off"
-              className="h-9 w-full rounded-lg border bg-background px-3 outline-none focus:ring-2 focus:ring-ring"
+              className="h-9 w-full rounded-lg border bg-input px-3 outline-none focus:ring-2 focus:ring-ring"
               value={draft?.name ?? ""}
               onChange={(event) =>
                 setDraft(

@@ -84,7 +84,7 @@ export function SessionHistory({
           </Button>
         </div>
         <Button
-          variant="outline"
+          variant="secondary"
           className="mb-3"
           disabled={disabled}
           onClick={() => select(null)}
@@ -105,7 +105,7 @@ export function SessionHistory({
           {loading && <HistoryLoading />}
           {!loading && error && (
             <div className="history-notice" role="alert">
-              <p>无法读取历史对话</p>
+              <p className="text-error">无法读取历史对话</p>
               <p>{error}</p>
               <Button
                 variant="ghost"
