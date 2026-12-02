@@ -28,6 +28,27 @@ struct Catalog {
     repository: YamlProjectRepository,
     lock: Mutex<()>,
 }
+
+fn should_remove_native_menu(target_os: &str) -> bool {
+    target_os != "macos"
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::should_remove_native_menu;
+
+    #[test]
+    fn macos保留原生编辑菜单以支持标准快捷键() {
+        assert!(!should_remove_native_menu("macos"));
+    }
+
+    #[test]
+    fn 其他平台继续使用无菜单的自定义窗口() {
+        assert!(should_remove_native_menu("windows"));
+        assert!(should_remove_native_menu("linux"));
+    }
+}
+
 fn projects(catalog: &Catalog) -> Result<Vec<Project>, String> {
     Ok(catalog
         .repository
@@ -204,7 +225,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .manage(desktop)
         .on_window_event(handle_window_event)
         .setup(|app| {
-            app.remove_menu()?;
+            // macOS 的剪切、复制、粘贴、撤销等标准快捷键由原生 Edit 菜单
+            // 路由到当前 WebView 焦点；移除菜单会让对话输入框等控件失去这些能力。
+            if should_remove_native_menu(std::env::consts::OS) {
+                app.remove_menu()?;
+            }
             let home = app.path().home_dir()?;
             app.manage(Catalog {
                 repository: YamlProjectRepository::new(project_store::projects_file_from_home(
