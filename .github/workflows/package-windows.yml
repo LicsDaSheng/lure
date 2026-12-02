@@ -1,0 +1,61 @@
+name: Windows 打包
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - ".github/workflows/package-windows.yml"
+      - "crates/**"
+      - "frontend/**"
+      - "scripts/packaging.test.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "vite.config.ts"
+      - "tsconfig.json"
+      - "index.html"
+      - "THIRD_PARTY_NOTICES.md"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      # rustup 自动使用仓库 rust-toolchain.toml 中固定的版本。
+      - name: 安装 Rust 工具链
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: 安装前端依赖
+        run: pnpm install --frozen-lockfile
+      - name: 验证打包配置
+        run: pnpm test:packaging
+      - name: 构建 Windows x64 安装包
+        run: pnpm build:windows
+      - name: 上传 NSIS 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lure-windows-x64-nsis
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+      - name: 上传 MSI 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lure-windows-x64-msi
+          path: target/release/bundle/msi/*.msi
+          if-no-files-found: error
