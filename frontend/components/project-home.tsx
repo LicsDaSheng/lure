@@ -2,13 +2,11 @@ import type { ReactNode } from "react";
 import {
   ArrowUpRight,
   ChevronDown,
-  CirclePause,
   ChevronRight,
   Folder,
   FolderPlus,
   LayoutGrid,
   List,
-  Play,
   Plus,
   ListFilter,
 } from "lucide-react";
@@ -56,33 +54,6 @@ export function ProjectHome({
   const counts = [projects.length, running, projects.length - running];
   return (
     <div className="project-home">
-      <div className="workspace-hero">
-        <div className="workspace-intro">
-          <h1>项目工作区</h1>
-          <p>选择一个项目，进入终端继续工作。</p>
-          <div
-            className="workspace-stats"
-            aria-label="项目概览"
-            aria-busy={loading}
-          >
-            {[
-              { label: "项目总数", Icon: Folder },
-              { label: "运行中", Icon: Play, running: true },
-              { label: "未打开", Icon: CirclePause },
-            ].map(({ label, Icon, running }, index) => (
-              <div className="workspace-stat" key={label}>
-                <span className={cn("stat-icon", running && "is-running")}>
-                  <Icon size={24} />
-                </span>
-                <span>
-                  <strong>{loading ? "—" : counts[index]}</strong>
-                  <span className="stat-label">{label}</span>
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
       <div className="project-controls">
         <Button
           className="project-create"
