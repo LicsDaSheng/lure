@@ -130,8 +130,12 @@ body {
 .rail-button[aria-current="page"] svg path:first-child {
   stroke: var(--selected);
 }
-.theme-toggle {
+.proxy-toggle {
   margin-top: auto;
+}
+.proxy-toggle[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--primary);
 }
 .app-toolbar {
   background: var(--titlebar);

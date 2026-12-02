@@ -22,6 +22,9 @@ export const listProjects = () => {
   });
   return initialization.then(() => invoke<Project[]>("list_projects"));
 };
+export const setProxyEnabled = (enabled: boolean) =>
+  invoke<void>("set_proxy_enabled", { enabled });
+
 export const addProject = (path: string, name: string) =>
   invoke<Project[]>("add_project", { path, name });
 export const openLink = (target: string, path: string, kind = "uri") =>

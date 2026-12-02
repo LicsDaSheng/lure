@@ -89,6 +89,14 @@ async fn initialize_desktop(desktop: State<'_, Arc<Desktop>>) -> Result<(), Brid
     .map_err(|error| BridgeError::Invalid(error.to_string()))?
 }
 #[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri 命令需要状态参数所有权"
+)]
+fn set_proxy_enabled(enabled: bool, desktop: State<'_, Arc<Desktop>>) -> Result<(), BridgeError> {
+    desktop.set_proxy_enabled(enabled)
+}
+#[tauri::command]
 async fn start_terminal(
     id: String,
     path: PathBuf,
@@ -216,6 +224,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             list_projects,
             add_project,
             start_terminal,
+            set_proxy_enabled,
             write_terminal,
             resize_terminal,
             stop_terminal,

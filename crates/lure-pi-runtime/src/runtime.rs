@@ -77,6 +77,11 @@ impl PiRuntime {
             cleanup: reaper::start()?,
         })
     }
+    /// 设置后续 Pi 子进程使用的本地 HTTP 代理；调用方应先确认所有旧进程已回收。
+    pub fn set_proxy_enabled(&self, enabled: bool) {
+        self.resolver.set_proxy_enabled(enabled);
+    }
+
     /// 使用与启动 Pi 相同的登录 shell 环境解析默认项目会话目录。
     /// # Errors
     /// 项目目录不存在或无法解析用户主目录时返回错误。

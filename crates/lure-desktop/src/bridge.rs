@@ -119,6 +119,15 @@ impl Desktop {
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, Session>>, BridgeError> {
         self.sessions.lock().map_err(|_| BridgeError::Poisoned)
     }
+    /// 仅在全部旧进程回收后修改代理，避免新旧连接使用不同设置。
+    pub fn set_proxy_enabled(&self, enabled: bool) -> Result<(), BridgeError> {
+        let sessions = self.lock()?;
+        if !sessions.is_empty() || self.closing.load(Ordering::Acquire) {
+            return Err(BridgeError::Invalid("请先等待所有 Pi 进程回收".into()));
+        }
+        self.runtime.set_proxy_enabled(enabled);
+        Ok(())
+    }
     pub fn start(
         &self,
         id: String,
@@ -444,6 +453,7 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::too_many_lines, reason = "端到端覆盖启动、代理切换和资源回收")]
     fn pty_ipc_roundtrip_and_confirmed_restart() {
         use std::{fs, os::unix::fs::PermissionsExt, process::Command, time::Instant};
         // 环境覆盖仅传入隔离子进程，不修改并发测试进程的环境。
@@ -488,6 +498,7 @@ mod tests {
         desktop
             .start("first".into(), directory.path(), size, channel)
             .unwrap();
+        assert!(desktop.set_proxy_enabled(true).is_err());
         assert!(
             desktop
                 .start(
@@ -529,6 +540,8 @@ mod tests {
         assert!(bytes.contains(&0x1b));
         assert!(String::from_utf8_lossy(&bytes).contains("received:hello"));
         desktop.stop("first").unwrap();
+        desktop.set_proxy_enabled(true).unwrap();
+        desktop.set_proxy_enabled(false).unwrap();
         assert!(desktop.write("first", b"late").is_err());
         desktop
             .start(

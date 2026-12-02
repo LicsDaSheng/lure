@@ -1,13 +1,12 @@
 //! Pi 子进程环境合成。
 //!
-//! GUI 方式启动的 Lure 不加载用户 shell 启动文件，导致 `~/.zshrc.local`
-//! 中的 API key 与代理导出对 Pi 子进程不可见。本模块在 spawn 前合成完整
-//! 环境：登录 shell 环境捕获（含代理导出）+ macOS 系统代理（scutil）兜底，
-//! 再覆盖运行时 PATH。
+//! GUI 方式启动的 Lure 不加载用户 shell 启动文件。本模块捕获登录 shell 环境
+//! 以保留 API key，按显式开关注入或移除代理变量，并覆盖运行时 PATH。
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
@@ -22,16 +21,21 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 环境变量条目。
 pub(crate) type EnvVars = Vec<(OsString, OsString)>;
 
-/// 环境合成器：登录 shell 环境捕获一次并缓存，系统代理每次解析时重读。
+/// 环境合成器：登录 shell 环境捕获一次并缓存，代理由应用开关控制。
 #[derive(Debug, Default)]
 pub(crate) struct SpawnEnvResolver {
     shell_env: OnceCell<Option<EnvVars>>,
+    proxy_enabled: AtomicBool,
 }
 
 impl SpawnEnvResolver {
     #[must_use]
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn set_proxy_enabled(&self, enabled: bool) {
+        self.proxy_enabled.store(enabled, Ordering::Release);
     }
 
     /// 合成一份完整的 Pi 子进程环境。
@@ -43,21 +47,19 @@ impl SpawnEnvResolver {
             .get_or_init(|| async { capture_login_shell_env(CAPTURE_TIMEOUT).await })
             .await
             .clone();
-        let proxy = system_proxy_env().await;
-        resolve_environment(captured, || std::env::vars_os().collect(), &proxy)
+        apply_proxy_mode(
+            resolve_environment(captured, || std::env::vars_os().collect()),
+            self.proxy_enabled.load(Ordering::Acquire),
+        )
     }
 }
 
-fn resolve_environment(
-    captured: Option<EnvVars>,
-    inherited: impl FnOnce() -> EnvVars,
-    proxy: &[(String, String)],
-) -> EnvVars {
+fn resolve_environment(captured: Option<EnvVars>, inherited: impl FnOnce() -> EnvVars) -> EnvVars {
     let base = captured.unwrap_or_else(inherited);
     let home = lookup(&base, "HOME");
     let path = lookup(&base, "PATH");
     let runtime_path = pi_runtime_path(home.as_deref(), path.as_deref());
-    build_spawn_env(base, proxy, runtime_path)
+    build_spawn_env(base, runtime_path)
 }
 
 fn lookup(vars: &EnvVars, key: &str) -> Option<OsString> {
@@ -163,153 +165,6 @@ fn os_string(bytes: &[u8]) -> OsString {
     OsString::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// macOS 系统代理配置。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SystemProxy {
-    pub(crate) http: Option<(String, u16)>,
-    pub(crate) https: Option<(String, u16)>,
-    pub(crate) socks: Option<(String, u16)>,
-    pub(crate) exceptions: Vec<String>,
-}
-
-impl SystemProxy {
-    /// 映射为代理环境变量（大小写双写，兼容 Node 生态的大小写差异）。
-    #[must_use]
-    pub(crate) fn to_env_pairs(&self) -> Vec<(String, String)> {
-        let mut pairs = Vec::new();
-        if let Some((host, port)) = &self.http {
-            let url = format!("http://{host}:{port}");
-            pairs.push(("HTTP_PROXY".to_string(), url.clone()));
-            pairs.push(("http_proxy".to_string(), url));
-        }
-        if let Some((host, port)) = &self.https {
-            let url = format!("http://{host}:{port}");
-            pairs.push(("HTTPS_PROXY".to_string(), url.clone()));
-            pairs.push(("https_proxy".to_string(), url));
-        }
-        if let Some((host, port)) = &self.socks {
-            let url = format!("socks5://{host}:{port}");
-            pairs.push(("ALL_PROXY".to_string(), url.clone()));
-            pairs.push(("all_proxy".to_string(), url));
-        }
-        let exceptions: Vec<String> = self
-            .exceptions
-            .iter()
-            .filter_map(|entry| {
-                if entry == "<local>" {
-                    return None;
-                }
-                Some(
-                    entry
-                        .strip_prefix("*.")
-                        .map_or_else(|| entry.clone(), |rest| format!(".{rest}")),
-                )
-            })
-            .collect();
-        if !exceptions.is_empty() && !pairs.is_empty() {
-            let joined = exceptions.join(",");
-            pairs.push(("NO_PROXY".to_string(), joined.clone()));
-            pairs.push(("no_proxy".to_string(), joined));
-        }
-        pairs
-    }
-}
-
-/// 解析 `scutil --proxy` 的输出。
-///
-/// 需要认证的代理（`*ProxyAuthenticated : 1`）无法取得凭据，按未启用处理。
-#[must_use]
-pub(crate) fn parse_scutil_proxy(output: &str) -> SystemProxy {
-    let mut proxy = SystemProxy::default();
-    let mut exceptions_started = false;
-    for line in output.lines() {
-        let line = line.trim();
-        if line.starts_with("ExceptionsList") {
-            exceptions_started = true;
-            continue;
-        }
-        if line.starts_with('}') {
-            exceptions_started = false;
-            continue;
-        }
-        if exceptions_started {
-            if let Some((_, value)) = line.split_once(" : ") {
-                proxy.exceptions.push(value.trim().to_string());
-            }
-            continue;
-        }
-        let Some((key, value)) = line.split_once(" : ") else {
-            continue;
-        };
-        let value = value.trim();
-        match key {
-            "HTTPEnable" if value == "1" => proxy.http = Some((String::new(), 0)),
-            "HTTPProxy" => set_host(&mut proxy.http, value),
-            "HTTPPort" => set_port(&mut proxy.http, value),
-            "HTTPProxyAuthenticated" if value == "1" => proxy.http = None,
-            "HTTPSEnable" if value == "1" => proxy.https = Some((String::new(), 0)),
-            "HTTPSProxy" => set_host(&mut proxy.https, value),
-            "HTTPSPort" => set_port(&mut proxy.https, value),
-            "HTTPSProxyAuthenticated" if value == "1" => proxy.https = None,
-            "SOCKSEnable" if value == "1" => proxy.socks = Some((String::new(), 0)),
-            "SOCKSProxy" => set_host(&mut proxy.socks, value),
-            "SOCKSPort" => set_port(&mut proxy.socks, value),
-            _ => {}
-        }
-    }
-    // scutil 输出中 Enable 可能先于 Proxy/Port 出现；清理缺主机或端口的半成品。
-    prune(&mut proxy.http);
-    prune(&mut proxy.https);
-    prune(&mut proxy.socks);
-    proxy
-}
-
-fn set_host(slot: &mut Option<(String, u16)>, host: &str) {
-    if let Some(entry) = slot {
-        entry.0 = host.to_string();
-    }
-}
-
-fn set_port(slot: &mut Option<(String, u16)>, port: &str) {
-    if let (Some(entry), Ok(port)) = (slot, port.parse::<u16>()) {
-        entry.1 = port;
-    }
-}
-
-fn prune(slot: &mut Option<(String, u16)>) {
-    if matches!(slot, Some((host, port)) if host.is_empty() || *port == 0) {
-        *slot = None;
-    }
-}
-
-/// 查询当前系统代理并映射为环境变量；非 macOS 或查询失败时为空。
-pub(crate) async fn system_proxy_env() -> Vec<(String, String)> {
-    #[cfg(target_os = "macos")]
-    {
-        let mut command = tokio::process::Command::new("scutil");
-        command
-            .arg("--proxy")
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        query_system_proxy(command, CAPTURE_TIMEOUT).await
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Vec::new()
-    }
-}
-
-#[cfg(any(target_os = "macos", test))]
-async fn query_system_proxy(
-    command: tokio::process::Command,
-    timeout: Duration,
-) -> Vec<(String, String)> {
-    match capture_output(command, timeout).await {
-        Some(output) => parse_scutil_proxy(&String::from_utf8_lossy(&output)).to_env_pairs(),
-        None => Vec::new(),
-    }
-}
-
 /// 代理环境变量同族键（大小写）。
 const PROXY_KEYS: [&str; 8] = [
     "HTTP_PROXY",
@@ -321,6 +176,31 @@ const PROXY_KEYS: [&str; 8] = [
     "NO_PROXY",
     "no_proxy",
 ];
+
+/// 关闭时清除 shell / 宿主代理；开启时强制使用应用代理，不继承旧代理和绕过规则。
+fn apply_proxy_mode(environment: EnvVars, enabled: bool) -> EnvVars {
+    let mut environment: EnvVars = environment
+        .into_iter()
+        .filter(|(key, _)| {
+            !PROXY_KEYS
+                .iter()
+                .any(|candidate| key == OsStr::new(candidate))
+        })
+        .collect();
+    if enabled {
+        for key in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
+            environment.push((key.into(), "http://127.0.0.1:7890".into()));
+        }
+    }
+    environment
+}
 
 /// 宿主终端泄露给 Pi 的能力探测标记与协议覆盖项。
 ///
@@ -349,23 +229,10 @@ pub(crate) fn prune_host_terminal_marks(environment: EnvVars) -> EnvVars {
         .collect()
 }
 
-/// 合并合成环境：base 优先，系统代理仅补缺，PATH 强制覆盖。
+/// 合并合成环境：保留登录 shell 环境并覆盖运行时 PATH。
 #[must_use]
-pub(crate) fn build_spawn_env(
-    base: EnvVars,
-    proxy_pairs: &[(String, String)],
-    runtime_path: OsString,
-) -> EnvVars {
+pub(crate) fn build_spawn_env(base: EnvVars, runtime_path: OsString) -> EnvVars {
     let mut merged: BTreeMap<OsString, OsString> = base.into_iter().collect();
-    for (key, value) in proxy_pairs {
-        let family_present = PROXY_KEYS
-            .iter()
-            .filter(|candidate| candidate.eq_ignore_ascii_case(key))
-            .any(|candidate| merged.contains_key(OsStr::new(candidate)));
-        if !family_present {
-            merged.insert(OsString::from(key), OsString::from(value));
-        }
-    }
     merged.insert(OsString::from("PATH"), runtime_path);
     merged.into_iter().collect()
 }
@@ -529,95 +396,34 @@ mod tests {
         assert!(vars.is_none());
     }
 
-    // ---- parse_scutil_proxy ----
-
     #[test]
-    fn scutil_all_disabled_yields_no_proxy() {
-        let output = "<dictionary> {
-  ExceptionsList : <array> {
-    0 : 127.0.0.1
-    1 : *.local
-  }
-  HTTPEnable : 0
-  HTTPSEnable : 0
-  SOCKSEnable : 0
-}
-";
-        let proxy = parse_scutil_proxy(output);
-        assert!(proxy.http.is_none() && proxy.https.is_none() && proxy.socks.is_none());
-        // 例外列表仅在代理启用时才会映射为 NO_PROXY。
-        assert!(proxy.to_env_pairs().is_empty());
-    }
-
-    #[test]
-    fn scutil_enabled_proxies_map_to_env_pairs() {
-        let output = "<dictionary> {
-  ExceptionsList : <array> {
-    0 : 127.0.0.1
-    1 : 192.168.0.0/16
-    2 : *.local
-    3 : <local>
-    4 : *.example.com
-  }
-  HTTPEnable : 1
-  HTTPPort : 7890
-  HTTPProxy : 127.0.0.1
-  HTTPSEnable : 1
-  HTTPSPort : 7890
-  HTTPSProxy : 127.0.0.1
-  SOCKSEnable : 1
-  SOCKSPort : 7891
-  SOCKSProxy : 127.0.0.1
-}
-";
-        let pairs = parse_scutil_proxy(output).to_env_pairs();
-        assert!(pairs.contains(&(
-            "HTTP_PROXY".to_string(),
-            "http://127.0.0.1:7890".to_string()
-        )));
-        assert!(pairs.contains(&(
-            "http_proxy".to_string(),
-            "http://127.0.0.1:7890".to_string()
-        )));
-        assert!(pairs.contains(&(
-            "HTTPS_PROXY".to_string(),
-            "http://127.0.0.1:7890".to_string()
-        )));
-        assert!(pairs.contains(&(
-            "ALL_PROXY".to_string(),
-            "socks5://127.0.0.1:7891".to_string()
-        )));
-        let no_proxy = pairs
-            .iter()
-            .find(|(key, _)| key == "NO_PROXY")
-            .map(|(_, value)| value.clone())
-            .expect("应有 NO_PROXY");
-        assert_eq!(no_proxy, "127.0.0.1,192.168.0.0/16,.local,.example.com");
-    }
-
-    #[test]
-    fn scutil_authenticated_proxy_is_skipped() {
-        let output = "<dictionary> {
-  HTTPEnable : 1
-  HTTPPort : 8080
-  HTTPProxy : 10.0.0.1
-  HTTPProxyAuthenticated : 1
-  HTTPSEnable : 0
-  SOCKSEnable : 0
-}
-";
-        assert_eq!(parse_scutil_proxy(output), SystemProxy::default());
-    }
-
-    #[test]
-    fn scutil_enable_without_host_or_port_is_pruned() {
-        let output = "<dictionary> {
-  HTTPEnable : 1
-  HTTPSEnable : 0
-  SOCKSEnable : 0
-}
-";
-        assert_eq!(parse_scutil_proxy(output), SystemProxy::default());
+    fn proxy_switch_defaults_off_and_overrides_shell_values() {
+        let base = vars(&[
+            ("HTTP_PROXY", "http://old:1"),
+            ("https_proxy", "http://old:2"),
+            ("NO_PROXY", "localhost"),
+        ]);
+        let off = apply_proxy_mode(base.clone(), false);
+        assert!(off.iter().all(|(key, _)| {
+            !PROXY_KEYS
+                .iter()
+                .any(|candidate| key == OsStr::new(candidate))
+        }));
+        let on = apply_proxy_mode(base, true);
+        for key in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
+            assert_eq!(
+                lookup(&on, key),
+                Some(OsString::from("http://127.0.0.1:7890"))
+            );
+        }
+        assert!(lookup(&on, "NO_PROXY").is_none());
     }
 
     // ---- build_spawn_env ----
@@ -627,33 +433,6 @@ mod tests {
             .iter()
             .map(|(key, value)| (OsString::from(key), OsString::from(value)))
             .collect()
-    }
-
-    #[test]
-    fn build_spawn_env_fills_proxy_only_when_absent() {
-        let base = vars(&[
-            ("HOME", "/Users/demo"),
-            ("https_proxy", "http://rc-proxy:1"),
-        ]);
-        let proxy = vec![
-            ("HTTP_PROXY".to_string(), "http://sys:2".to_string()),
-            ("HTTPS_PROXY".to_string(), "http://sys:2".to_string()),
-            ("https_proxy".to_string(), "http://sys:2".to_string()),
-            ("NO_PROXY".to_string(), ".local".to_string()),
-        ];
-        let merged = build_spawn_env(base, &proxy, OsString::from("/usr/bin"));
-        assert!(merged.contains(&(
-            OsString::from("https_proxy"),
-            OsString::from("http://rc-proxy:1")
-        )));
-        // shell 环境已有 https_proxy（小写）→ 整个 https 族不补
-        assert!(!merged.contains(&(
-            OsString::from("HTTPS_PROXY"),
-            OsString::from("http://sys:2")
-        )));
-        // 没有的键正常补
-        assert!(merged.contains(&(OsString::from("HTTP_PROXY"), OsString::from("http://sys:2"))));
-        assert!(merged.contains(&(OsString::from("NO_PROXY"), OsString::from(".local"))));
     }
 
     #[test]
@@ -693,7 +472,7 @@ mod tests {
     #[test]
     fn build_spawn_env_forces_runtime_path() {
         let base = vars(&[("PATH", "/original/bin")]);
-        let merged = build_spawn_env(base, &[], OsString::from("/runtime/bin"));
+        let merged = build_spawn_env(base, OsString::from("/runtime/bin"));
         assert!(merged.contains(&(OsString::from("PATH"), OsString::from("/runtime/bin"))));
         assert!(!merged.contains(&(OsString::from("PATH"), OsString::from("/original/bin"))));
     }
@@ -753,11 +532,7 @@ mod tests {
             ("LURE_TEST_MARKER", "fallback"),
             ("https_proxy", "http://inherited:9"),
         ]);
-        let resolved = resolve_environment(
-            captured,
-            || inherited,
-            &[("https_proxy".into(), "http://system:8".into())],
-        );
+        let resolved = resolve_environment(captured, || inherited);
         assert_eq!(
             lookup(&resolved, "LURE_TEST_MARKER"),
             Some("fallback".into())
@@ -769,36 +544,6 @@ mod tests {
         assert!(
             std::env::split_paths(&lookup(&resolved, "PATH").unwrap())
                 .any(|path| path == Path::new("/inherited/bin"))
-        );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn proxy_timeout_reaps_query_and_does_not_override_environment() {
-        let directory = tempfile::tempdir().unwrap();
-        let pid_file = directory.path().join("proxy.pid");
-        let mut command = tokio::process::Command::new("/bin/sh");
-        command
-            .args([
-                "-c",
-                "printf '%s' $$ > \"$1\"; while true; do :; done",
-                "proxy-query",
-            ])
-            .arg(&pid_file);
-        let proxies = query_system_proxy(command, Duration::from_millis(500)).await;
-        assert!(proxies.is_empty());
-        assert_query_reaped(&pid_file);
-        let resolved = resolve_environment(
-            Some(vars(&[
-                ("PATH", "/usr/bin"),
-                ("http_proxy", "http://explicit:9"),
-            ])),
-            Vec::new,
-            &proxies,
-        );
-        assert_eq!(
-            lookup(&resolved, "http_proxy"),
-            Some("http://explicit:9".into())
         );
     }
 }
