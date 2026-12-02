@@ -401,7 +401,8 @@ export class ChatSessions {
       }
       if (pending.item) this.patch(s, pending.item, { delivery: "sent" });
       if (pending.type === "prompt") {
-        s.pendingUser = undefined;
+        // prompt 响应可能早于对应的 user message_start；保留关联，
+        // 由消息事件把乐观消息更新为 Pi 返回的正式消息，避免重复展示。
         void this.request(path, s, { type: "get_state" });
       }
       if (s.stateLoaded && s.historyLoaded && s.status === "loading")
