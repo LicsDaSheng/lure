@@ -267,6 +267,176 @@ body {
   padding: 12px;
   color: var(--muted-foreground);
 }
+/* 项目切换弹框沿用导航浮层的表面与圆角，不影响其他表单弹框。 */
+.project-switcher {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--popover);
+  color: var(--foreground);
+}
+.project-switcher-header {
+  flex-shrink: 0;
+  padding: 22px 64px 18px 24px;
+}
+.project-switcher-title {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 24px;
+  letter-spacing: -0.2px;
+}
+.project-switcher > [aria-label="关闭弹框"] {
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 12px;
+  color: var(--muted-foreground);
+}
+.project-switcher > [aria-label="关闭弹框"]:hover {
+  background: var(--hover);
+}
+.project-switcher-list {
+  min-height: 0;
+  max-height: 480px;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 8px;
+}
+.project-switcher-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.project-switcher-group-label {
+  padding: 4px 12px 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 18px;
+}
+.project-switcher-separator {
+  margin: 12px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.project-switcher-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: var(--foreground);
+  text-align: left;
+  outline: none;
+}
+.project-switcher-item:hover {
+  background: var(--hover);
+}
+.project-switcher-item[aria-pressed="true"] {
+  background: var(--selected);
+}
+.project-switcher-item[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 18px auto 18px 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+.project-switcher-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.project-switcher-folder {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+.project-switcher-item[aria-pressed="true"] .project-switcher-folder {
+  background: var(--accent);
+  color: var(--primary);
+}
+.project-switcher-name {
+  display: block;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-switcher-path {
+  display: block;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-switcher-shortcut {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input);
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1;
+}
+.project-switcher-footer {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 20px;
+}
+.project-switcher-footer > span {
+  white-space: nowrap;
+}
+.project-switcher-key {
+  margin-right: 3px;
+  font-weight: 550;
+}
+.project-switcher-empty {
+  padding: 32px 12px;
+  color: var(--muted-foreground);
+  text-align: center;
+  font-size: 13px;
+}
 .project-home {
   --content-left: clamp(28px, 8.8vw, 132px);
   --content-right: clamp(28px, 5.6vw, 84px);

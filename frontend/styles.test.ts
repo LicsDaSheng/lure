@@ -168,3 +168,37 @@ it("终端不显示外框描边，保留留白、圆角和主题底色", () => {
   expect(terminal).toContain("border: 0;");
   expect(terminal).not.toContain("border-radius:");
 });
+
+it("项目切换弹框沿用纯色浮层、22px 圆角与细线边框，并约束窗口内滚动", () => {
+  const dialog = block(".project-switcher");
+  expect(dialog).toContain("width: min(520px, calc(100vw - 32px));");
+  expect(dialog).toContain("max-height: calc(100dvh - 48px);");
+  expect(dialog).toContain("border-radius: 22px;");
+  expect(dialog).toContain("border: 1px solid var(--border);");
+  expect(dialog).toContain("background: var(--popover);");
+  expect(dialog).toContain("padding: 0;");
+  expect(block(".project-switcher-list")).toContain("overflow-y: auto;");
+  expect(block(".project-switcher-list")).toContain("min-height: 0;");
+});
+
+it("项目切换条目用紫色表达选中，键盘焦点和数字提示使用统一令牌", () => {
+  expect(block(".project-switcher-item")).toContain("border-radius: 14px;");
+  expect(block('.project-switcher-item[aria-pressed="true"]')).toContain(
+    "background: var(--selected);",
+  );
+  expect(
+    block('.project-switcher-item[aria-pressed="true"]::before'),
+  ).toContain("background: var(--primary);");
+  expect(block(".project-switcher-item:focus-visible")).toContain(
+    "outline: 2px solid var(--ring);",
+  );
+  expect(block(".project-switcher-shortcut")).toContain(
+    "background: var(--input);",
+  );
+  expect(block(".project-switcher-separator")).toContain(
+    "border-top: 1px solid var(--border);",
+  );
+  expect(block('.project-switcher > [aria-label="关闭弹框"]')).toContain(
+    "width: 40px;",
+  );
+});
