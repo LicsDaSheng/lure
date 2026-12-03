@@ -122,7 +122,8 @@ export function App() {
       if (event.isComposing || draft || pickingDirectory) return;
       const mod = event.metaKey || event.ctrlKey;
       if (
-        mod &&
+        event.metaKey &&
+        !event.ctrlKey &&
         !event.altKey &&
         !event.shiftKey &&
         event.key.toLowerCase() === "e"
