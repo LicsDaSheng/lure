@@ -223,7 +223,7 @@ it("切换项目与返回首页不卸载已有终端", async () => {
   expect(screen.queryByLabelText("项目概览")).toBeNull();
   expect(screen.getByRole("group", { name: "项目视图" })).toBeDefined();
 });
-it.each([{ metaKey: true }, { ctrlKey: true }])(
+it.each([{ metaKey: true }])(
   "M-e 仅对运行中项目编号，返回时复用当前终端 %j",
   async (modifier) => {
     fixtures.connectTerminals = true;
@@ -758,4 +758,21 @@ it("项目弹框上下键移动选中项，Enter 打开，重新唤出选中当�
   expect(document.activeElement?.textContent).toContain("Beta");
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([
+  { ctrlKey: true },
+  { altKey: true },
+  { ctrlKey: true, metaKey: true },
+  { metaKey: true, altKey: true },
+  { metaKey: true, shiftKey: true },
+])("项目切换仅响应 M-e，不拦截其他修饰组合 %j", async (modifier) => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  expect(fireEvent.keyDown(window, { key: "e", ...modifier })).toBe(true);
+  expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  expect(screen.getByRole("dialog", { name: "切换项目" })).toBeDefined();
+  fireEvent.keyDown(window, { key: "e", metaKey: true });
+  expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
 });
