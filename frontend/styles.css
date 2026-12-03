@@ -5,6 +5,17 @@
 :root {
   --window-radius: 12px;
 }
+:root[data-platform="macos"] {
+  --window-radius: 0px;
+}
+:root[data-platform="macos"] body {
+  clip-path: none;
+}
+.native-window-controls {
+  flex: 0 0 64px;
+  height: 100%;
+  margin-right: 8px;
+}
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

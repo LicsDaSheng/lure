@@ -1,4 +1,7 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isMacOS } from "./platform";
 
 export type Theme = "light" | "dark";
 
@@ -26,6 +29,15 @@ export function useTheme() {
       root.getBoundingClientRect();
       root.removeAttribute("data-theme-changing");
     }
+  }, [theme]);
+
+  useEffect(() => {
+    if (!isMacOS() || !isTauri()) return;
+    void getCurrentWindow()
+      .setTheme(theme)
+      .catch((reason) => {
+        console.warn("原生窗口主题同步失败", reason);
+      });
   }, [theme]);
 
   function chooseTheme(value: Theme) {

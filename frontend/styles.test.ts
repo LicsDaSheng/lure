@@ -202,3 +202,35 @@ it("项目切换条目用紫色表达选中，键盘焦点和数字提示使用�
     "width: 40px;",
   );
 });
+
+describe("macOS 原生窗口", () => {
+  it("Overlay 配置保留尺寸约束并启用原生红绿灯", () => {
+    const base = JSON.parse(
+      readFileSync("crates/lure-desktop/tauri.conf.json", "utf8"),
+    ).app.windows[0];
+    const mac = JSON.parse(
+      readFileSync("crates/lure-desktop/tauri.macos.conf.json", "utf8"),
+    ).app.windows[0];
+    expect(mac).toMatchObject({
+      label: base.label,
+      width: base.width,
+      height: base.height,
+      minWidth: base.minWidth,
+      minHeight: base.minHeight,
+      decorations: true,
+      transparent: false,
+      titleBarStyle: "Overlay",
+      hiddenTitle: true,
+      trafficLightPosition: { x: 14, y: 17 },
+    });
+  });
+  it("系统负责外轮廓及全屏裁切，顶栏为原生按钮保留空间", () => {
+    expect(block(':root[data-platform="macos"]')).toContain(
+      "--window-radius: 0px;",
+    );
+    expect(block(':root[data-platform="macos"] body')).toContain(
+      "clip-path: none;",
+    );
+    expect(block(".native-window-controls")).toContain("flex: 0 0 64px;");
+  });
+});

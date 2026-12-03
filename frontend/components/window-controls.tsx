@@ -1,11 +1,21 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Maximize2, Minus, X } from "lucide-react";
+import { isMacOS } from "../lib/platform";
 
 export function WindowControls({
   onError,
 }: {
   onError: (message: string) => void;
 }) {
+  if (isMacOS()) {
+    return (
+      <div
+        className="native-window-controls"
+        aria-hidden="true"
+        data-tauri-drag-region
+      />
+    );
+  }
   const run = (action: "close" | "minimize" | "toggleMaximize") => {
     void Promise.resolve()
       .then(() => getCurrentWindow()[action]())

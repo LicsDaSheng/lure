@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => actions }));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 it("窗口按钮调用 Tauri 原生生命周期操作", async () => {
   render(<WindowControls onError={vi.fn()} />);
@@ -34,4 +35,14 @@ it("窗口操作错误显示而不吞掉", async () => {
   render(<WindowControls onError={onError} />);
   fireEvent.click(screen.getByRole("button", { name: "关闭窗口" }));
   await waitFor(() => expect(onError).toHaveBeenCalledWith("Error: 关闭失败"));
+});
+
+it("macOS 为原生红绿灯预留空间，不渲染自绘按钮", () => {
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+  const { container } = render(<WindowControls onError={vi.fn()} />);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(container.querySelector(".native-window-controls")).not.toBeNull();
+  expect(
+    Object.values(actions).every((action) => action.mock.calls.length === 0),
+  ).toBe(true);
 });
