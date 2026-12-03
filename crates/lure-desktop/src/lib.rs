@@ -165,7 +165,7 @@ async fn stop_terminal(id: String, desktop: State<'_, Arc<Desktop>>) -> Result<(
 async fn open_link(target: String, kind: links::LinkKind, path: PathBuf) -> Result<(), String> {
     let target = opener::resolve_link(kind, &target, &path).map_err(|error| error.message())?;
     tauri::async_runtime::spawn_blocking(move || {
-        open::that_detached(target.url()).map_err(|error| error.to_string())
+        open::that_detached(target.system_target()?).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
