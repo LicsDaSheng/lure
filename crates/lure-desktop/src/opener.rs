@@ -4,7 +4,7 @@
 //! 由展示层收敛。任何来自终端输出的 URI 都等价于把外部协议处理器暴露给
 //! 该输出，所以这里采用显式白名单，而不是把未知 scheme 原样交给系统。
 
-use std::fmt::Write as _;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::links::LinkKind;
@@ -47,21 +47,34 @@ impl OpenError {
 
 /// 按链接来源解析为可打开的目标。
 ///
-/// - [`LinkKind::Uri`] 与 [`LinkKind::Url`]：交给 [`resolve_target`] 按 scheme 校验。
-/// - [`LinkKind::Path`]：文本识别得到的路径，可能相对；相对路径以 `base`
+/// - [`LinkKind::Uri`]：带 scheme 的 OSC 8 目标按白名单校验；无 scheme
+///   的目标先去掉片段和查询、百分号解码，再以 `base` 解析文件路径。
+/// - [`LinkKind::Url`]：交给 [`resolve_target`] 按 scheme 校验，不回退为文件。
+/// - [`LinkKind::Path`]：文本识别得到的路径，不做 URI 解码；相对路径以 `base`
 ///   （当前项目目录）为基准解析，绝对路径与 `~/` 直接展开。
 ///
 /// # Errors
 ///
 /// 与 [`resolve_target`] 相同；相对路径在 `base` 为相对目录本身时也会失败。
 pub fn resolve_link(kind: LinkKind, target: &str, base: &Path) -> Result<OpenTarget, OpenError> {
-    if !matches!(kind, LinkKind::Path) {
-        return resolve_target(target);
-    }
     let target = target.trim();
     if target.is_empty() || target.len() > MAX_URI_BYTES {
         return Err(OpenError::Empty);
     }
+    if matches!(kind, LinkKind::Url) || (matches!(kind, LinkKind::Uri) && has_uri_scheme(target)) {
+        return resolve_target(target);
+    }
+    let decoded;
+    let target = if matches!(kind, LinkKind::Uri) {
+        decoded = percent_decode(strip_fragment(target))
+            .ok_or_else(|| OpenError::InvalidPath(target.to_string()))?;
+        if decoded.is_empty() {
+            return Err(OpenError::Empty);
+        }
+        decoded.as_str()
+    } else {
+        target
+    };
     let expanded = expand_home(target);
     let path = PathBuf::from(&expanded);
     let absolute = if path.is_absolute() {
@@ -73,6 +86,16 @@ pub fn resolve_link(kind: LinkKind, target: &str, base: &Path) -> Result<OpenTar
         return Err(OpenError::InvalidPath(expanded));
     }
     Ok(OpenTarget::File(clean_path(&absolute)))
+}
+
+/// 按 URI 语法识别 scheme；路径中斜杠后的冒号不是协议分隔符。
+fn has_uri_scheme(target: &str) -> bool {
+    let Some((scheme, _)) = target.split_once(':') else {
+        return false;
+    };
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
 }
 
 /// 把 `~/x` 展开为用户主目录；其他形式原样返回。
@@ -182,32 +205,26 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 impl OpenTarget {
-    /// 交给 `App::open_url` 的字符串形式。
-    #[must_use]
-    pub fn url(&self) -> String {
+    /// 返回系统打开器使用的目标；文件使用原生路径，不转换为 URL。
+    ///
+    /// # Errors
+    ///
+    /// 本地文件缺失或无法访问时返回可呈现给用户的错误。
+    pub fn system_target(&self) -> Result<&OsStr, String> {
         match self {
-            Self::Url(url) => url.clone(),
-            Self::File(path) => format!("file://{}", encoded_path(path)),
-        }
-    }
-}
-
-/// 按 RFC 8089 对本地路径做最小必要的百分号编码，保留路径分隔符。
-fn encoded_path(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                encoded.push(char::from(byte));
-            }
-            _ => {
-                // 写入 String 不会失败；忽略结果以满足 clippy 的 format_push_string。
-                let _ = write!(encoded, "%{byte:02X}");
+            Self::Url(url) => Ok(OsStr::new(url)),
+            Self::File(path) => {
+                std::fs::metadata(path).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        format!("文件不存在或已移动：{}。请检查链接目标。", path.display())
+                    } else {
+                        format!("无法访问文件：{}：{error}", path.display())
+                    }
+                })?;
+                Ok(path.as_os_str())
             }
         }
     }
-    encoded
 }
 
 #[cfg(test)]
@@ -300,6 +317,77 @@ mod tests {
     }
 
     #[test]
+    fn osc8_paths_resolve_against_the_project_directory() {
+        let base = Path::new("/Users/me/project");
+        for (target, expected) in [
+            (
+                "OPC/knowledge/AI与Agent/mcpfs-MCP与文件系统能力接口.md",
+                "/Users/me/project/OPC/knowledge/AI与Agent/mcpfs-MCP与文件系统能力接口.md",
+            ),
+            ("../notes/a.md", "/Users/me/notes/a.md"),
+            ("/tmp/a.md", "/tmp/a.md"),
+            ("docs/a%20b.md#L42", "/Users/me/project/docs/a b.md"),
+            (
+                "docs/%E6%97%A5%E5%BF%97.md?view=1",
+                "/Users/me/project/docs/日志.md",
+            ),
+            ("docs/a%23b%3Fc%25.md", "/Users/me/project/docs/a#b?c%.md"),
+            ("docs/a:b.md", "/Users/me/project/docs/a:b.md"),
+        ] {
+            assert_eq!(
+                resolve_link(LinkKind::Uri, target, base),
+                Ok(OpenTarget::File(PathBuf::from(expected))),
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn osc8_path_validation_does_not_weaken_scheme_checks() {
+        let base = Path::new("/tmp/project");
+        for target in [
+            "javascript:alert(1)",
+            "vscode://file/etc/hosts",
+            "custom:a.md",
+        ] {
+            assert!(matches!(
+                resolve_link(LinkKind::Uri, target, base),
+                Err(OpenError::UnsupportedScheme(_))
+            ));
+        }
+        for target in ["docs/%zz.md", "docs/%4", "docs/%FF.md"] {
+            assert!(matches!(
+                resolve_link(LinkKind::Uri, target, base),
+                Err(OpenError::InvalidPath(_))
+            ));
+        }
+        assert_eq!(
+            resolve_link(LinkKind::Uri, " ", base),
+            Err(OpenError::Empty)
+        );
+        assert_eq!(
+            resolve_link(LinkKind::Uri, &"a".repeat(MAX_URI_BYTES + 1), base),
+            Err(OpenError::Empty)
+        );
+        assert!(matches!(
+            resolve_link(LinkKind::Uri, "docs/a.md", Path::new("relative")),
+            Err(OpenError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            resolve_link(LinkKind::Url, "docs/a.md", base),
+            Err(OpenError::UnsupportedScheme(_))
+        ));
+    }
+
+    #[test]
+    fn literal_paths_preserve_percent_signs_and_fragments() {
+        assert_eq!(
+            resolve_link(LinkKind::Path, "docs/100%#?.md", Path::new("/tmp")),
+            Ok(OpenTarget::File(PathBuf::from("/tmp/docs/100%#?.md")))
+        );
+    }
+
+    #[test]
     fn url_and_uri_link_kinds_keep_the_scheme_whitelist() {
         let base = Path::new("/tmp");
         assert_eq!(
@@ -317,12 +405,28 @@ mod tests {
     }
 
     #[test]
-    fn open_target_round_trips_through_url_encoding() {
-        let target = OpenTarget::File(PathBuf::from("/tmp/a b/c.md"));
-        assert_eq!(target.url(), "file:///tmp/a%20b/c.md");
+    fn system_target_preserves_native_file_names() {
+        let directory = tempfile::tempdir().expect("创建测试目录");
+        let path = directory.path().join("mcpfs与Agent Runtime设计%选择.md");
+        std::fs::write(&path, "test").expect("创建测试文件");
+        let target = OpenTarget::File(path.clone());
+        assert_eq!(target.system_target(), Ok(path.as_os_str()));
+        let url = OpenTarget::Url("https://example.dev/a%20b".to_string());
         assert_eq!(
-            resolve_target(&target.url()),
-            Ok(OpenTarget::File(PathBuf::from("/tmp/a b/c.md")))
+            url.system_target(),
+            Ok(std::ffi::OsStr::new("https://example.dev/a%20b"))
         );
+    }
+
+    #[test]
+    fn missing_file_is_reported_before_launching_the_system_app() {
+        let directory = tempfile::tempdir().expect("创建测试目录");
+        let path = directory.path().join("已移动.md");
+        let target = OpenTarget::File(path.clone());
+        let error = target
+            .system_target()
+            .expect_err("缺失文件不应启动系统应用");
+        assert!(error.contains("文件不存在或已移动"), "{error}");
+        assert!(error.contains(path.to_string_lossy().as_ref()), "{error}");
     }
 }
