@@ -768,3 +768,46 @@ it("读取图片保留可折叠的工具标题，默认直接展示图片，不�
   expect(screen.queryByText("输出")).toBeNull();
   await s.sessions.close("/a");
 });
+it("输入区通过当前 RPC 进程选择模型，成功后更新且不重启", async () => {
+  const s = setup();
+  const a = { provider: "one", id: "same", name: "模型 A" };
+  const b = { provider: "two", id: "same", name: "模型 B" };
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      command: "get_available_models",
+      success: true,
+      data: { models: [a, b] },
+    },
+  });
+  const trigger = screen.getByRole("button", {
+    name: "对话模型",
+  }) as HTMLButtonElement;
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("option", { name: "模型 B" }));
+  await waitFor(() =>
+    expect(s.bridge.send).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        type: "set_model",
+        provider: "two",
+        modelId: "same",
+      }),
+    ),
+  );
+  expect(trigger.disabled).toBe(true);
+  expect(screen.getByText("切换中…")).toBeTruthy();
+  expect(trigger.textContent).not.toContain("模型 B");
+  s.receive({
+    kind: "rpc",
+    record: { type: "response", command: "set_model", success: true, data: b },
+  });
+  expect(trigger.textContent).toContain("模型 B");
+  expect(trigger.disabled).toBe(false);
+  expect(s.bridge.start).toHaveBeenCalledOnce();
+  expect(s.bridge.stop).not.toHaveBeenCalled();
+  await act(async () => {
+    await s.sessions.close("/a");
+  });
+});

@@ -25,6 +25,15 @@ pub(crate) enum ChatCommand {
     GetState {
         id: String,
     },
+    GetAvailableModels {
+        id: String,
+    },
+    SetModel {
+        id: String,
+        provider: String,
+        #[serde(rename = "modelId")]
+        model_id: String,
+    },
     GetMessages {
         id: String,
     },
@@ -46,6 +55,17 @@ impl ChatCommand {
             }
             Self::Abort { id } => json!({"type":"abort","id":id}),
             Self::GetState { id } => json!({"type":"get_state","id":id}),
+            Self::GetAvailableModels { id } => json!({"type":"get_available_models","id":id}),
+            Self::SetModel {
+                id,
+                provider,
+                model_id,
+            } => {
+                if provider.trim().is_empty() || model_id.trim().is_empty() {
+                    return Err(BridgeError::Invalid("模型供应商和标识不能为空".into()));
+                }
+                json!({"type":"set_model","id":id,"provider":provider,"modelId":model_id})
+            }
             Self::GetMessages { id } => json!({"type":"get_messages","id":id}),
             Self::ExtensionUiResponse {
                 id,
@@ -85,6 +105,27 @@ impl ChatCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_commands_preserve_rpc_fields_and_reject_empty_identity() {
+        for value in [
+            json!({"type":"get_available_models","id":"list-1"}),
+            json!({"type":"set_model","id":"model-1","provider":"one","modelId":"same"}),
+        ] {
+            let command: ChatCommand = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(command.into_record().unwrap(), value);
+        }
+        let command: ChatCommand = serde_json::from_value(
+            json!({"type":"set_model","id":"x","provider":"","modelId":"same"}),
+        )
+        .unwrap();
+        assert!(command.into_record().is_err());
+        assert!(
+            serde_json::from_value::<ChatCommand>(
+                json!({"type":"set_model","id":"x","provider":"one"}),
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn command_boundary_rejects_unknown_operations_and_ambiguous_answers() {
         assert!(

@@ -10,6 +10,7 @@ import { ArrowDown, MessageSquare, RotateCcw, X } from "lucide-react";
 import type { ChatSessions } from "../../lib/chat";
 import { Button } from "../ui/button";
 import { ChatTimeline } from "./timeline";
+import { ModelPicker } from "./model-picker";
 import { ChatComposer } from "./composer";
 import { ExtensionRequest } from "./extension-request";
 export function ChatPane({
@@ -246,9 +247,26 @@ export function ChatPane({
                 path={path}
                 active={active}
                 draft={session?.draft ?? ""}
-                ready={ready}
+                ready={ready && !session?.modelSwitching}
                 busy={busy || !!session?.requests.length}
                 alive={!!session?.alive && !session?.operation}
+                modelPicker={
+                  <ModelPicker
+                    models={session?.models ?? []}
+                    model={session?.model ?? null}
+                    loading={session?.modelsLoading ?? false}
+                    switching={session?.modelSwitching ?? false}
+                    disabled={
+                      !ready ||
+                      busy ||
+                      !!session?.operation ||
+                      !!session?.requests.length
+                    }
+                    error={session?.modelError}
+                    onSelect={(model) => void sessions.setModel(path, model)}
+                    onRefresh={() => void sessions.refreshModels(path)}
+                  />
+                }
                 onDraft={(value) => sessions.setDraft(path, value)}
                 onSend={send}
                 onStop={() => void sessions.abort(path)}

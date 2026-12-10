@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowUp, Folder, Square } from "lucide-react";
 export function ChatComposer({
   draft,
@@ -10,7 +10,9 @@ export function ChatComposer({
   onDraft,
   onSend,
   onStop,
+  modelPicker,
 }: {
+  modelPicker?: ReactNode;
   draft: string;
   path: string;
   active: boolean;
@@ -63,11 +65,15 @@ export function ChatComposer({
           }}
         />
         <div className="chat-composer-controls">
-          <span className="chat-provider-label">
-            <span className="size-1.5 rounded-full bg-current opacity-50" />
-            Pi
-            <span className="font-normal text-muted-foreground">本地运行</span>
-          </span>
+          {modelPicker ?? (
+            <span className="chat-provider-label">
+              <span className="size-1.5 rounded-full bg-current opacity-50" />
+              Pi
+              <span className="font-normal text-muted-foreground">
+                本地运行
+              </span>
+            </span>
+          )}
           <button
             type={busy ? "button" : "submit"}
             className="chat-submit"

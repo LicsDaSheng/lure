@@ -73,13 +73,31 @@ export interface UiRequest {
   value: string;
   expiresAt?: number;
 }
+export interface PiModel extends RpcRecord {
+  provider: string;
+  id: string;
+  name?: string;
+}
+function parseModel(value: unknown): PiModel | null {
+  const m = record(value);
+  return text(m.provider) && text(m.id) ? (m as PiModel) : null;
+}
+const modelCommand = (type: string) =>
+  type === "get_available_models" || type === "set_model";
 interface Pending {
+  modelRevision: number;
   type: string;
   timer: ReturnType<typeof setTimeout>;
   version: number;
   item?: string;
 }
 export interface ChatSession {
+  models: PiModel[];
+  model: PiModel | null;
+  modelsLoading: boolean;
+  modelSwitching: boolean;
+  modelError?: string;
+  modelRevision: number;
   epoch: number;
   sessionKey: string;
   sessionName?: string;
@@ -276,6 +294,11 @@ export class ChatSessions {
   async open(path: string) {
     if (this.entries.has(path)) return;
     const s: ChatSession = {
+      models: [],
+      model: null,
+      modelsLoading: false,
+      modelSwitching: false,
+      modelRevision: 0,
       epoch: 0,
       sessionKey: "",
       historyLoading: false,
@@ -305,6 +328,7 @@ export class ChatSessions {
           this.notify(path);
           void this.request(path, s, { type: "get_state" });
           void this.request(path, s, { type: "get_messages" });
+          void this.refreshModels(path);
         } else if (event.kind === "rpc") {
           if (event.epoch === undefined || event.epoch >= s.epoch)
             this.receive(path, s, record(event.record));
@@ -348,6 +372,15 @@ export class ChatSessions {
       () => {
         if (this.entries.get(path) !== s || !s.pending.has(id)) return;
         s.pending.delete(id);
+        if (modelCommand(type)) {
+          this.modelFailure(
+            path,
+            s,
+            type,
+            "模型请求响应超时，可重试或重新连接确认状态",
+          );
+          return;
+        }
         this.fail(
           path,
           s,
@@ -356,13 +389,23 @@ export class ChatSessions {
       },
       type === "abort" ? 10000 : 30000,
     );
-    s.pending.set(id, { type, timer, version: s.version, item });
+    s.pending.set(id, {
+      type,
+      timer,
+      version: s.version,
+      item,
+      modelRevision: s.modelRevision,
+    });
     try {
       await this.bridge.send(s.id, { ...command, id });
     } catch (error) {
       clearTimeout(timer);
       s.pending.delete(id);
       if (this.entries.get(path) !== s) return;
+      if (modelCommand(type)) {
+        this.modelFailure(path, s, type, String(error));
+        return;
+      }
       if (item) this.patch(s, item, { delivery: "failed" });
       this.fail(path, s, error);
     }
@@ -384,6 +427,15 @@ export class ChatSessions {
       clearTimeout(pending.timer);
       s.pending.delete(id!);
       if (event.success !== true) {
+        if (modelCommand(pending.type)) {
+          this.modelFailure(
+            path,
+            s,
+            pending.type,
+            text(event.error) || "Pi 拒绝了模型请求",
+          );
+          return;
+        }
         if (pending.item && pending.version === s.version)
           this.patch(s, pending.item, { delivery: "failed" });
         // 请求拒绝不代表 Pi 进程退出；保留停止与恢复入口。
@@ -396,7 +448,29 @@ export class ChatSessions {
       )
         return;
       const data = record(event.data);
+      if (pending.type === "get_available_models") {
+        s.modelsLoading = false;
+        s.models = Array.isArray(data.models)
+          ? data.models.map(parseModel).filter((m): m is PiModel => m !== null)
+          : [];
+      }
+      if (pending.type === "set_model") {
+        s.modelSwitching = false;
+        const model = parseModel(data);
+        if (!model) {
+          this.modelFailure(
+            path,
+            s,
+            pending.type,
+            "Pi 返回的模型无效，请重新查询",
+          );
+          return;
+        }
+        s.model = model;
+      }
       if (pending.type === "get_state") {
+        if (pending.modelRevision === s.modelRevision && !s.modelSwitching)
+          s.model = parseModel(data.model);
         s.stateLoaded = true;
         this.applyIdentity(s, data);
         void this.refreshHistory(path);
@@ -761,6 +835,9 @@ export class ChatSessions {
     // 已经展示的确认仍然可操作；不能在切换时自动批准或隐藏。
     for (const pending of s.pending.values()) clearTimeout(pending.timer);
     s.pending.clear();
+    s.modelsLoading = false;
+    s.modelSwitching = false;
+    s.modelRevision++;
     s.status = "loading";
     s.error = undefined;
     this.notify(path);
@@ -769,6 +846,7 @@ export class ChatSessions {
       if (this.entries.get(path) !== s || this.get(path)?.status === "stopping")
         return;
       s.epoch = result.epoch ?? s.epoch;
+      s.model = parseModel(result.state.model);
       if (result.cancelled) {
         s.status = result.error ? "error" : previousStatus;
         s.error = result.error || previousError;
@@ -801,8 +879,65 @@ export class ChatSessions {
       if (this.entries.get(path) === s) {
         this.notify(path);
         void this.refreshHistory(path);
+        if (s.alive && s.status === "ready") {
+          void this.request(path, s, { type: "get_state" });
+          void this.refreshModels(path);
+        }
       }
     }
+  }
+  private modelFailure(
+    path: string,
+    s: ChatSession,
+    type: string,
+    error: string,
+  ) {
+    if (type === "set_model") s.modelSwitching = false;
+    else s.modelsLoading = false;
+    s.modelError = error;
+    this.notify(path, false);
+  }
+  async refreshModels(path: string) {
+    const s = this.entries.get(path);
+    if (
+      !s?.alive ||
+      s.operation ||
+      s.modelsLoading ||
+      s.modelSwitching ||
+      s.status === "stopping"
+    )
+      return;
+    s.modelsLoading = true;
+    s.modelError = undefined;
+    this.notify(path, false);
+    await this.request(path, s, { type: "get_available_models" });
+  }
+  async setModel(path: string, model: PiModel) {
+    const s = this.entries.get(path);
+    if (
+      !s?.alive ||
+      s.status !== "ready" ||
+      s.busy ||
+      s.operation ||
+      s.requests.length ||
+      s.modelSwitching ||
+      s.modelsLoading
+    )
+      return;
+    if (
+      !s.models.some((m) => m.provider === model.provider && m.id === model.id)
+    )
+      return;
+    if (s.model?.provider === model.provider && s.model.id === model.id) return;
+    s.modelSwitching = true;
+    s.modelError = undefined;
+    s.modelRevision++;
+    this.notify(path, false);
+    await this.request(path, s, {
+      type: "set_model",
+      provider: model.provider,
+      modelId: model.id,
+    });
   }
   setDraft(path: string, value: string) {
     const s = this.entries.get(path);
@@ -817,6 +952,7 @@ export class ChatSessions {
       !s ||
       s.status !== "ready" ||
       s.busy ||
+      s.modelSwitching ||
       s.requests.length ||
       !message.trim()
     )
@@ -874,6 +1010,8 @@ export class ChatSessions {
     for (const pending of s.pending.values()) clearTimeout(pending.timer);
     for (const timer of s.expiry.values()) clearTimeout(timer);
     s.pending.clear();
+    s.modelsLoading = false;
+    s.modelSwitching = false;
     s.expiry.clear();
     s.requests = [];
   }
