@@ -1,4 +1,4 @@
-import { memo, useId } from "react";
+import { memo, useId, useState } from "react";
 import {
   Brain,
   ChevronRight,
@@ -11,8 +11,11 @@ import {
 } from "lucide-react";
 import type { Activity } from "../../lib/chat-timeline";
 import { toolPresentation } from "../../lib/chat-timeline";
-import { useDisclosure } from "./reading-state";
-import { CopyButton } from "./copy-button";
+import { EditDiff } from "./edit-diff";
+import { ShellTranscript } from "./shell-transcript";
+import { Markdown } from "./markdown";
+import { ToolDetails } from "./tool-details";
+import { ReadFileDetails } from "./read-file-details";
 const icons = {
   file: FileText,
   edit: FilePenLine,
@@ -20,174 +23,130 @@ const icons = {
   terminal: Terminal,
   tool: Wrench,
 };
-function WorkEntry({ activity }: { activity: Activity }) {
-  const [open, setOpen] = useDisclosure("entry:" + activity.id);
-  const detailsId = useId();
-  const tool = activity.kind === "tool" ? activity.item : undefined;
-  const presentation = toolPresentation(tool ?? {});
-  const Icon = tool ? icons[presentation.icon as keyof typeof icons] : Brain;
-  const label = tool ? presentation.label : "思考过程";
-  const target = tool ? presentation.target : "";
-  const detail =
-    tool?.text ?? (activity.kind === "thinking" ? activity.text : "");
+function ToolEntry({
+  tool,
+  path,
+}: {
+  path: string;
+  tool: Extract<Activity, { kind: "tool" }>["item"];
+}) {
+  const imageResult =
+    tool.toolName?.toLowerCase() === "read" && !!tool.imageOutput;
+  const [choice, setOpen] = useState<boolean>();
+  const open = choice ?? imageResult;
+  const id = useId();
+  const { icon, label, target } = toolPresentation(tool);
+  const Icon = icons[icon as keyof typeof icons];
+
   return (
-    <div className="work-entry">
+    <article
+      className="work-entry"
+      aria-label={[label, target].filter(Boolean).join(" ")}
+    >
       <button
-        data-chat-disclosure
         type="button"
-        className="work-entry-toggle"
-        aria-label={[label, target].filter(Boolean).join(" ")}
+        className="work-entry-heading w-full rounded text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+        aria-label={`${open ? "收起" : "展开"}工具详情：${label} ${target}`}
         aria-expanded={open}
-        aria-controls={detailsId}
+        aria-controls={id}
         onClick={() => setOpen(!open)}
       >
-        <Icon
+        <ChevronRight
+          aria-hidden="true"
           size={14}
-          className={
-            tool ? "shrink-0 text-tool-call" : "shrink-0 text-thinking"
-          }
+          className={open ? "shrink-0 rotate-90" : "shrink-0"}
         />
-        <span className="shrink-0">{label}</span>
-        <span className="min-w-0 truncate font-mono text-xs" title={target}>
-          {target}
+        <Icon size={14} className="shrink-0 text-tool-call" />
+        <span
+          className="work-entry-title"
+          title={[label, target].filter(Boolean).join(" ")}
+        >
+          {label}
+          {target && (
+            <>
+              {" "}
+              <span className="font-mono text-xs">{target}</span>
+            </>
+          )}
         </span>
-        {tool?.toolStatus === "error" && (
+        {tool.toolStatus === "error" && (
           <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-error">
             <CircleAlert size={13} />
             失败
           </span>
         )}
-        {tool?.toolStatus === "running" && (
+        {tool.toolStatus === "running" && (
           <span className="ml-auto shrink-0 text-[11px] text-info">执行中</span>
         )}
-        {tool?.toolStatus === "pending" && (
+        {tool.toolStatus === "pending" && (
           <span className="ml-auto shrink-0 text-[11px] text-warning">
             未确认
           </span>
         )}
-        <ChevronRight
-          size={12}
-          className={`ml-auto shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
-        />
+        {tool.toolStatus === "success" && (
+          <span className="ml-auto shrink-0 text-[11px] text-success">
+            已完成
+          </span>
+        )}
       </button>
-      {open && (
-        <div id={detailsId} className="work-entry-detail">
-          {tool?.args && (
-            <div>
-              <p className="mb-1 text-[11px] text-muted-foreground">输入</p>
-              <pre className="whitespace-pre-wrap break-all font-mono text-xs">
-                {tool.args}
-              </pre>
-            </div>
-          )}
-          <div>
-            <div className="flex items-center justify-between">
-              {tool && (
-                <span className="text-[11px] text-muted-foreground">输出</span>
-              )}
-              {detail && (
-                <CopyButton
-                  text={detail}
-                  label={tool ? "复制工具输出" : "复制思考内容"}
-                />
-              )}
-            </div>
-            <pre
-              className={`whitespace-pre-wrap break-words text-xs leading-6 ${tool ? "font-mono" : "font-sans"}`}
-            >
-              {detail ||
-                (tool?.toolStatus === "running"
-                  ? "等待工具输出…"
-                  : "未返回输出")}
-            </pre>
-          </div>
-        </div>
-      )}
-    </div>
+      <div id={id} hidden={!open}>
+        {open &&
+          (imageResult ? (
+            target ? (
+              <ReadFileDetails
+                key={JSON.stringify([path, target])}
+                project={path}
+                file={target}
+              />
+            ) : (
+              <p role="alert">无法预览图片：缺少文件路径</p>
+            )
+          ) : tool.toolName?.toLowerCase() === "edit" ? (
+            <EditDiff tool={tool} file={target} />
+          ) : tool.toolName?.toLowerCase() === "bash" ? (
+            <ShellTranscript command={target} tool={tool} />
+          ) : (
+            <ToolDetails tool={tool} label={label} />
+          ))}
+      </div>
+    </article>
   );
 }
 export const WorkLog = memo(
-  function WorkLog({ activities }: { activities: Activity[] }) {
-    const [open, setOpen] = useDisclosure("group:" + activities[0]?.id);
-    const id = useId();
-    const tools = activities.filter((a) => a.kind === "tool");
-    const running = tools.some((a) => a.item.toolStatus === "running");
-    const failed = tools.filter((a) => a.item.toolStatus === "error").length;
-    const pending = tools.some((a) => a.item.toolStatus === "pending");
-    const last = activities.at(-1);
-    const preview =
-      last?.kind === "tool" ? toolPresentation(last.item) : undefined;
-    const [status, statusColor] = failed
-      ? [`${failed} 项失败`, "text-error"]
-      : running
-        ? ["执行中", "text-info"]
-        : pending
-          ? ["结果未确认", "text-warning"]
-          : tools.length
-            ? ["已完成", "text-success"]
-            : ["思考", "text-thinking"];
-    return (
-      <section aria-label="执行记录" className="work-log">
-        <button
-          data-chat-disclosure
-          type="button"
-          className="work-log-toggle"
-          aria-label={`${open ? "收起" : "展开"}执行记录（${activities.length} 项）`}
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={() => setOpen(!open)}
+  function WorkLog({
+    activity,
+    path,
+    onError,
+  }: {
+    activity: Activity;
+    path: string;
+    onError: (error: string) => void;
+  }) {
+    if (activity.kind === "thinking") {
+      return (
+        <article
+          aria-label="思考过程"
+          className="work-entry flex items-start gap-1.5 [&>.chat-markdown]:flex-1 [&>.chat-markdown]:text-xs [&>.chat-markdown]:leading-6"
         >
-          <ChevronRight
-            size={13}
-            className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+          <Brain
+            size={14}
+            aria-hidden="true"
+            className="mt-[5px] shrink-0 text-thinking"
           />
-          <span>执行记录</span>
-          <span className="tabular-nums">{activities.length}</span>
-          <span className={`ml-auto text-[11px] ${statusColor}`}>{status}</span>
-        </button>
-        {!open && (
-          <div className="work-log-preview" title={preview?.target}>
-            {preview ? (
-              <>
-                <span>{preview.label}</span>
-                <span className="truncate font-mono text-xs">
-                  {preview.target}
-                </span>
-              </>
-            ) : (
-              <>
-                <Brain size={13} />
-                <span className="truncate">
-                  {last?.kind === "thinking"
-                    ? last.text.split("\n").filter(Boolean).at(-1)
-                    : "处理请求"}
-                </span>
-              </>
-            )}
-          </div>
-        )}
-        {open && (
-          <div id={id} className="work-log-list">
-            {activities.map((activity) => (
-              <WorkEntry key={activity.id} activity={activity} />
-            ))}
-          </div>
-        )}
-      </section>
-    );
+          <Markdown text={activity.text} path={path} onError={onError} />
+        </article>
+      );
+    }
+    return <ToolEntry tool={activity.item} path={path} />;
   },
   (a, b) =>
-    a.activities.length === b.activities.length &&
-    a.activities.every((item, index) => {
-      const next = b.activities[index];
-      return (
-        item.id === next.id &&
-        item.kind === next.kind &&
-        (item.kind === "tool" && next.kind === "tool"
-          ? item.item === next.item
-          : item.kind === "thinking" &&
-            next.kind === "thinking" &&
-            item.text === next.text)
-      );
-    }),
+    a.path === b.path &&
+    a.onError === b.onError &&
+    a.activity.id === b.activity.id &&
+    a.activity.kind === b.activity.kind &&
+    (a.activity.kind === "tool" && b.activity.kind === "tool"
+      ? a.activity.item === b.activity.item
+      : a.activity.kind === "thinking" &&
+        b.activity.kind === "thinking" &&
+        a.activity.text === b.activity.text),
 );

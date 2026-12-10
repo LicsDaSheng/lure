@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "@xterm/xterm/css/xterm.css";
 @import "./theme.css";
 
 :root {
@@ -865,13 +864,6 @@ body {
     max-height: calc(100dvh - 112px);
   }
 }
-.xterm {
-  height: 100%;
-  padding: 0;
-}
-.xterm .xterm-viewport {
-  background: transparent !important;
-}
 @keyframes working {
   50% {
     opacity: 0.4;
@@ -952,10 +944,6 @@ body {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 16px;
-  background: var(--content);
-}
-.has-terminal .app-main {
-  border: 0;
   background: var(--content);
 }
 .history-sidebar {
@@ -1221,66 +1209,105 @@ body {
   width: 28px;
   height: 28px;
 }
-.work-log {
+.work-entry {
   margin: 0.75rem 0 1rem;
+  min-width: 0;
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.work-log-toggle,
-.work-entry-toggle {
+.work-entry-heading {
+  white-space: nowrap;
   display: flex;
   align-items: center;
-  width: 100%;
   min-width: 0;
   gap: 0.5rem;
-  border-radius: 6px;
-  padding: 4px;
-  text-align: left;
+  padding: 4px 0;
   min-height: 28px;
-  transition: background-color 120ms;
 }
-.work-log-toggle:hover,
-.work-entry-toggle:hover {
-  background: var(--hover);
-}
-.work-log-toggle:focus-visible,
-.work-entry-toggle:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.work-log-toggle {
-  width: fit-content;
-  min-width: 200px;
-  max-width: 100%;
-  gap: 0.5rem;
-}
-.work-log-toggle > span:last-child {
-  padding-left: 0.75rem;
-}
-.work-log-preview {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+.work-entry-title {
   min-width: 0;
-  margin-left: 1.3rem;
-  padding: 3px 0;
-  font-size: 12px;
+  max-width: 64ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.work-log-preview > span:first-child {
-  flex-shrink: 0;
+.split-diff {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--foreground);
+  background: var(--content);
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
 }
-.work-log-list {
-  margin: 0.25rem 0 0.25rem 0.55rem;
-  padding-left: 0.75rem;
-  border-left: 1px solid var(--border);
+.split-diff th {
+  text-align: left;
+  color: var(--muted-foreground);
+  font-weight: 500;
+  padding: 2px 8px;
+  border-block: 1px solid var(--border);
+}
+.split-diff tr > :nth-child(2) {
+  border-left: 1px solid var(--border-strong);
+}
+.split-cell {
+  padding: 0;
+  vertical-align: top;
+}
+.split-cell > div {
+  display: flex;
+  min-height: 1.6em;
+}
+.split-number {
+  flex: 0 0 4ch;
+  text-align: right;
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+  color: var(--muted-foreground);
+  user-select: none;
+}
+.split-source {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-inline: 6px;
+}
+.split-cell.add {
+  background: var(--success-muted);
+  box-shadow: inset 3px 0 var(--success);
+}
+.split-cell.remove {
+  background: color-mix(in srgb, var(--error) 10%, var(--content));
+  box-shadow: inset 3px 0 var(--error);
+}
+.split-separator {
+  padding: 1px 8px;
+  color: var(--muted-foreground);
+  background: var(--code);
+  overflow-wrap: anywhere;
+}
+.split-diff .hljs-keyword,
+.split-diff .hljs-type,
+.split-diff .hljs-built_in {
+  color: var(--syntax-keyword);
+}
+.split-diff .hljs-string {
+  color: var(--syntax-string);
+}
+.split-diff .hljs-comment {
+  color: var(--syntax-comment);
+}
+.split-diff .hljs-number {
+  color: var(--syntax-number);
 }
 .work-entry-detail {
+  height: 240px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   margin: 0.25rem 0 0.75rem 1.4rem;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  max-height: 24rem;
-  overflow: auto;
   color: var(--foreground);
   padding: 0.5rem 0.75rem;
   border-radius: 8px;
@@ -1473,17 +1500,6 @@ body {
 .app-body.has-chat {
   grid-template-columns: 270px minmax(0, 1fr);
 }
-.workspace-modes {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.workspace-modes button[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--primary);
-}
 .history-item[aria-current="true"] {
   background: var(--selected);
   box-shadow: inset 3px 0 var(--primary);
@@ -1504,10 +1520,6 @@ body {
 .app-toolbar .project-create svg {
   width: 16px;
   height: 16px;
-}
-.workspace-modes button {
-  height: 28px;
-  padding-inline: 10px;
 }
 
 .history-loading {

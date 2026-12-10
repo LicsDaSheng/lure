@@ -11,8 +11,14 @@ import { ChatSessions, type ChatBridge, type ChatEvent } from "../../lib/chat";
 import { ChatPane } from "./pane";
 import { ExtensionRequest } from "./extension-request";
 import { Markdown } from "./markdown";
-const mocks = vi.hoisted(() => ({ open: vi.fn(async () => {}) }));
-vi.mock("../../lib/bridge", () => ({ openLink: mocks.open }));
+const mocks = vi.hoisted(() => ({
+  open: vi.fn(async () => {}),
+  preview: vi.fn(async () => "data:image/png;base64,fixture"),
+}));
+vi.mock("../../lib/bridge", () => ({
+  openLink: mocks.open,
+  readImagePreview: mocks.preview,
+}));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -269,7 +275,7 @@ it("编辑器类型请求可取消，不隐式允许", async () => {
     expect(respond).toHaveBeenCalledWith({ cancelled: true }),
   );
 });
-it("执行记录聚合思考与工具，展开状态不随增量更新重置", async () => {
+it("思考与工具无需展开即逐项实时展示，增量更新保留原条目", async () => {
   const s = setup();
   s.receive({
     kind: "rpc",
@@ -297,9 +303,28 @@ it("执行记录聚合思考与工具，展开状态不随增量更新重置", a
       args: { path: "Cargo.toml" },
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: /展开执行记录/ }));
   expect(screen.getByText("读取文件")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: /读取文件 Cargo.toml/ }));
+  const toolEntry = screen.getByRole("article", {
+    name: "读取文件 Cargo.toml",
+  });
+  expect(screen.getByText("先查看项目配置")).toBeDefined();
+  expect(screen.queryByText("输入")).toBeNull();
+  expect(screen.queryByText("等待工具输出…")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /展开工具详情/ }));
+  expect(screen.getByText("输入")).toBeDefined();
+  expect(screen.getByText("等待工具输出…")).toBeDefined();
+  expect(
+    screen.queryByRole("button", { name: /展开执行记录|收起执行记录/ }),
+  ).toBeNull();
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "tool_execution_update",
+      toolCallId: "t",
+      partialResult: { content: [{ type: "text", text: "读取中" }] },
+    },
+  });
+  expect(await screen.findByText("读取中")).toBeDefined();
   s.receive({
     kind: "rpc",
     record: {
@@ -310,15 +335,13 @@ it("执行记录聚合思考与工具，展开状态不随增量更新重置", a
     },
   });
   expect(screen.getByText("配置文件内容")).toBeDefined();
-  expect(
-    screen
-      .getByRole("button", { name: /收起执行记录/ })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
-  fireEvent.click(screen.getByRole("button", { name: /思考过程/ }));
+  expect(screen.getByRole("article", { name: "读取文件 Cargo.toml" })).toBe(
+    toolEntry,
+  );
   expect(screen.getByText("先查看项目配置")).toBeDefined();
   expect(screen.queryByText("Pi 返回的思考内容")).toBeNull();
-  expect(screen.getByText("输出")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: /收起工具详情/ }));
+  expect(screen.queryByText("配置文件内容")).toBeNull();
   await s.sessions.close("/a");
 });
 it("整轮完成后只在最终回答下显示复制回答，保留中间正文", async () => {
@@ -384,7 +407,7 @@ it("最终回答可复制，代码有语言标题和安全的语法高亮", asyn
   );
   await s.sessions.close("/a");
 });
-it("展开执行详情时保留阅读位置，流式更新不把用户拉回底部", async () => {
+it("阅读旧执行记录时保留阅读位置，流式更新不把用户拉回底部", async () => {
   const s = setup();
   s.receive({
     kind: "rpc",
@@ -404,9 +427,8 @@ it("展开执行详情时保留阅读位置，流式更新不把用户拉回底�
     configurable: true,
     value: 100,
   });
-  viewport.scrollTop = 300;
+  viewport.scrollTop = 120;
   fireEvent.scroll(viewport);
-  fireEvent.click(screen.getByRole("button", { name: /展开执行记录/ }));
   Object.defineProperty(viewport, "scrollHeight", {
     configurable: true,
     value: 600,
@@ -420,7 +442,7 @@ it("展开执行详情时保留阅读位置，流式更新不把用户拉回底�
       partialResult: { content: [{ type: "text", text: "进行中" }] },
     },
   });
-  expect(viewport.scrollTop).toBe(300);
+  expect(viewport.scrollTop).toBe(120);
   fireEvent.click(screen.getByRole("button", { name: "回到最新消息" }));
   expect(viewport.scrollTop).toBe(600);
   await s.sessions.close("/a");
@@ -579,9 +601,8 @@ it("当前轮消息和工具复制等待 agent_settled，下一轮不隐藏已�
       result: { content: [{ type: "text", text: "工具结果" }] },
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: /展开执行记录/ }));
-  fireEvent.click(screen.getByRole("button", { name: /读取文件/ }));
   expect(screen.queryByRole("button", { name: "复制消息" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /展开工具详情/ }));
   expect(screen.queryByRole("button", { name: "复制工具输出" })).toBeNull();
   s.receive({
     kind: "rpc",
@@ -651,5 +672,99 @@ it("恢复历史仅已完成轮次可复制，缺少完成信息不默认放行"
   });
   expect(screen.getAllByRole("button", { name: "复制回答" })).toHaveLength(1);
   expect(screen.getAllByRole("button", { name: "复制消息" })).toHaveLength(1);
+  await s.sessions.close("/a");
+});
+
+it("编辑文件展开时逐段预览替换，完成后改用 RPC 返回的实际差异", async () => {
+  const s = setup();
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "tool_execution_start",
+      toolCallId: "e",
+      toolName: "edit",
+      args: {
+        path: "demo.ts",
+        edits: [
+          { oldText: "a\nb", newText: "a\nc" },
+          { oldText: "", newText: "d" },
+        ],
+      },
+    },
+  });
+  expect(screen.queryByRole("group", { name: "编辑差异" })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: /展开工具详情：编辑文件/ }),
+  );
+  expect(screen.getByRole("columnheader", { name: "old" })).toBeDefined();
+  expect(screen.getByRole("columnheader", { name: "new" })).toBeDefined();
+  expect(screen.getByText("b").closest("tr")).toBe(
+    screen.getByText("c").closest("tr"),
+  );
+  expect(screen.getByText("d")).toBeDefined();
+  expect(screen.getByText("+2")).toBeDefined();
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "tool_execution_end",
+      toolCallId: "e",
+      toolName: "edit",
+      result: {
+        details: { diff: "-12 b\n+12 c" },
+        content: [{ type: "text", text: "编辑成功" }],
+      },
+    },
+  });
+  expect(screen.getAllByText("12")).toHaveLength(2);
+  expect(screen.getByText("b").closest("tr")).toBe(
+    screen.getByText("c").closest("tr"),
+  );
+  expect(screen.queryByText("d")).toBeNull();
+  expect(screen.getByText("编辑成功")).toBeDefined();
+  await s.sessions.close("/a");
+});
+
+it("读取图片保留可折叠的工具标题，默认直接展示图片，不显示参数或伴随文本", async () => {
+  const s = setup();
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "tool_execution_start",
+      toolCallId: "pic",
+      toolName: "read",
+      args: { path: "assets/示例.png" },
+    },
+  });
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "tool_execution_end",
+      toolCallId: "pic",
+      toolName: "read",
+      result: {
+        content: [
+          { type: "text", text: "说明" },
+          { type: "image", mimeType: "image/png", data: "unused" },
+        ],
+      },
+    },
+  });
+  expect(
+    await screen.findByRole("img", { name: "assets/示例.png" }),
+  ).toHaveProperty("src", "data:image/png;base64,fixture");
+  expect(mocks.preview).toHaveBeenCalledWith("/a", "assets/示例.png");
+  expect(screen.queryByText("说明")).toBeNull();
+  const heading = screen.getByRole("button", {
+    name: /收起工具详情：读取文件 assets\/示例.png/,
+  });
+  expect(heading.textContent).toContain("已完成");
+  fireEvent.click(heading);
+  expect(screen.queryByRole("img")).toBeNull();
+  fireEvent.click(heading);
+  expect(
+    await screen.findByRole("img", { name: "assets/示例.png" }),
+  ).toBeDefined();
+  expect(screen.queryByText("输入")).toBeNull();
+  expect(screen.queryByText("输出")).toBeNull();
   await s.sessions.close("/a");
 });

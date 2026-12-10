@@ -72,10 +72,63 @@ it("失败消息只放回输入框，未完成回答与工具错误保持可见"
   expect(retry).toHaveBeenCalledWith("再次检查");
   expect(screen.getByText("已停止")).toBeDefined();
   expect(screen.getByText("回复未完成")).toBeDefined();
-  expect(screen.getByText("1 项失败")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: /展开执行记录/ }));
-  fireEvent.click(screen.getByRole("button", { name: "custom" }));
+  expect(screen.getByText("失败")).toBeDefined();
+  expect(screen.queryByText("失败原因")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /展开工具详情/ }));
   expect(screen.getByText("失败原因")).toBeDefined();
   expect(screen.queryByRole("button", { name: "复制工具输出" })).toBeNull();
   expect(screen.queryByRole("button", { name: "复制回答" })).toBeNull();
+});
+
+it("思考内容紧跟大脑图标，不另起标题或详情行", () => {
+  render(
+    <ChatTimeline
+      path="/a"
+      items={[
+        { id: "a", role: "assistant", thinking: "**先检查配置**", text: "" },
+      ]}
+      onRetry={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+  const entry = screen.getByRole("article", { name: "思考过程" });
+  expect(entry.textContent).toBe("先检查配置");
+  const strong = screen.getByText("先检查配置");
+  expect(strong.tagName).toBe("STRONG");
+  expect(entry.querySelector("svg")?.nextElementSibling?.contains(strong)).toBe(
+    true,
+  );
+});
+
+it("运行命令展开为只读 shell 记录，流式输出原位更新", () => {
+  const command = 'printf "第一行\\n"\npwd';
+  const view = (output: string) => (
+    <ChatTimeline
+      path="/a"
+      onError={vi.fn()}
+      onRetry={vi.fn()}
+      items={[
+        {
+          id: "tool:s",
+          role: "tool",
+          toolName: "bash",
+          args: JSON.stringify({ command }),
+          toolStatus: "running",
+          text: output,
+        },
+      ]}
+    />
+  );
+  const page = render(view(""));
+  expect(screen.queryByRole("group", { name: "Shell 执行记录" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /展开工具详情/ }));
+  const shell = screen.getByRole("group", { name: "Shell 执行记录" });
+  expect(shell.querySelector("code")?.textContent).toBe(command);
+  expect(shell.textContent).toContain("$ ");
+  expect(shell.textContent).toContain("等待工具输出…");
+  page.rerender(view("第一行\n<em>字面输出</em>"));
+  expect(shell.querySelector("samp")?.textContent).toBe(
+    "第一行\n<em>字面输出</em>",
+  );
+  expect(shell.querySelector("em,input,textarea")).toBeNull();
 });

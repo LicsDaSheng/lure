@@ -94,7 +94,12 @@ export function ChatTimeline({
             {turn.user && <UserMessage item={turn.user} onRetry={onRetry} />}
             {turn.entries.map((entry) =>
               entry.kind === "work" ? (
-                <WorkLog key={entry.id} activities={entry.activities} />
+                <WorkLog
+                  key={entry.id}
+                  activity={entry.activity}
+                  path={path}
+                  onError={onError}
+                />
               ) : (
                 <Answer
                   key={entry.id}

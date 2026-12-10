@@ -1,13 +1,12 @@
 [package]
 name = "lure-pi-runtime"
-description = "普通交互式 Pi 的无 GUI 运行边界"
+description = "Pi RPC 的无 GUI 运行边界"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-portable-pty.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true

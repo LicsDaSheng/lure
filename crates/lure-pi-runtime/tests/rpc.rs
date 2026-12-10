@@ -1,6 +1,4 @@
-use lure_pi_runtime::{
-    LaunchRequest, PiRuntime, RunEvent, RunEventKind, RunEventSink, TerminalSize,
-};
+use lure_pi_runtime::{PiRuntime, RunEvent, RunEventKind, RunEventSink};
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -16,7 +14,7 @@ impl RunEventSink for Sink {
 }
 #[cfg(unix)]
 #[test]
-fn rpc_roundtrip_excludes_pty_and_releases_only_after_stop() {
+fn rpc_roundtrip_excludes_duplicates_and_releases_only_after_stop() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
     if std::env::var_os("LURE_RPC_TEST_CHILD").is_none() {
         let root = tempfile::tempdir().unwrap();
@@ -26,7 +24,7 @@ fn rpc_roundtrip_excludes_pty_and_releases_only_after_stop() {
         let result = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "rpc_roundtrip_excludes_pty_and_releases_only_after_stop",
+                "rpc_roundtrip_excludes_duplicates_and_releases_only_after_stop",
                 "--nocapture",
             ])
             .env("LURE_RPC_TEST_CHILD", "1")
@@ -53,20 +51,14 @@ fn rpc_roundtrip_excludes_pty_and_releases_only_after_stop() {
         RunEventKind::Started
     ) {}
     let (tx2, rx2) = mpsc::channel();
-    let mut terminal = runtime
-        .start(
-            LaunchRequest {
-                directory: directory.path().into(),
-                size: TerminalSize::new(80, 24),
-            },
-            Arc::new(Sink(tx2)),
-        )
+    let mut duplicate = runtime
+        .start_rpc(directory.path().into(), None, Arc::new(Sink(tx2)))
         .unwrap();
     assert!(matches!(
         rx2.recv_timeout(Duration::from_secs(3)).unwrap(),
         RunEventKind::StartFailed(_)
     ));
-    terminal.request_stop();
+    duplicate.request_stop();
     run.send_rpc(serde_json::json!({"type":"get_state","id":"hello","text":"中文\u{2028}内容"}))
         .unwrap();
     loop {

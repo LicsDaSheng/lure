@@ -56,23 +56,6 @@
   --syntax-constant: #c2410c;
   --syntax-operator: #be185d;
 
-  --terminal-selection: #7c3aed33;
-  --ansi-black: #20212c;
-  --ansi-red: #b91c1c;
-  --ansi-green: #157538;
-  --ansi-yellow: #856400;
-  --ansi-blue: #1d4ed8;
-  --ansi-magenta: #6d28d9;
-  --ansi-cyan: #096e89;
-  --ansi-white: #dedee8;
-  --ansi-bright-black: #646678;
-  --ansi-bright-red: #dc2626;
-  --ansi-bright-green: #16803c;
-  --ansi-bright-yellow: #a16207;
-  --ansi-bright-blue: #2563eb;
-  --ansi-bright-magenta: #7c3aed;
-  --ansi-bright-cyan: #087e9b;
-  --ansi-bright-white: #fafafc;
 
   --window-control-foreground: #241c32;
   --window-close: #ff6059;
@@ -138,21 +121,4 @@
   --syntax-constant: #ffb86c;
   --syntax-operator: #ff79c6;
 
-  --terminal-selection: #bd93f940;
-  --ansi-black: #191b29;
-  --ansi-red: #ff5555;
-  --ansi-green: #50fa7b;
-  --ansi-yellow: #f1fa8c;
-  --ansi-blue: #82aaff;
-  --ansi-magenta: #bd93f9;
-  --ansi-cyan: #8be9fd;
-  --ansi-white: #b8b9cb;
-  --ansi-bright-black: #6272a4;
-  --ansi-bright-red: #ff6b6b;
-  --ansi-bright-green: #69ff94;
-  --ansi-bright-yellow: #ffffa5;
-  --ansi-bright-blue: #a4c1ff;
-  --ansi-bright-magenta: #ff79c6;
-  --ansi-bright-cyan: #a4ffff;
-  --ansi-bright-white: #f8f8f2;
 }

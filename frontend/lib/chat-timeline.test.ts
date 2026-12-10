@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { projectTurns, toolPresentation } from "./chat-timeline";
 import type { ChatItem } from "./chat";
-it("按用户问题划分轮次，连续思考和工具聚合，正文不被吞入执行记录", () => {
+it("按用户问题划分轮次，思考和工具逐项按顺序展示，正文不被吞入执行记录", () => {
   const items: ChatItem[] = [
     { id: "u", role: "user", text: "检查项目" },
     { id: "a", role: "assistant", thinking: "先读取配置", text: "" },
@@ -18,12 +18,16 @@ it("按用户问题划分轮次，连续思考和工具聚合，正文不被吞�
   ];
   const turns = projectTurns(items);
   expect(turns.map((t) => t.id)).toEqual(["u", "u2"]);
-  expect(turns[0].entries.map((e) => e.kind)).toEqual(["work", "message"]);
-  const work = turns[0].entries[0];
-  expect(work.kind === "work" && work.activities.map((a) => a.kind)).toEqual([
-    "thinking",
-    "tool",
+  expect(turns[0].entries.map((e) => e.kind)).toEqual([
+    "work",
+    "work",
+    "message",
   ]);
+  expect(
+    turns[0].entries
+      .slice(0, 2)
+      .map((e) => e.kind === "work" && e.activity.kind),
+  ).toEqual(["thinking", "tool"]);
   expect(turns[1].entries).toEqual([]);
 });
 it("结构化内容块保持正文、思考、工具、正文的原始顺序，同一工具仅出现一次", () => {
@@ -50,14 +54,14 @@ it("结构化内容块保持正文、思考、工具、正文的原始顺序，�
   expect(turns[0].entries.map((e) => e.kind)).toEqual([
     "message",
     "work",
+    "work",
     "message",
   ]);
   expect(turns[0].entries[0]).toMatchObject({ text: "开头" });
-  expect(turns[0].entries[2]).toMatchObject({ text: "结论" });
-  const work = turns[0].entries[1];
-  expect(work.kind === "work" && work.activities).toHaveLength(2);
+  expect(turns[0].entries[3]).toMatchObject({ text: "结论" });
+  expect(turns[0].entries.filter((e) => e.kind === "work")).toHaveLength(2);
 });
-it("增量更新不改变轮次和活动组标识；不遗漏无用户消息的恢复历史", () => {
+it("增量更新不改变轮次和活动标识；不遗漏无用户消息的恢复历史", () => {
   const base: ChatItem[] = [
     {
       id: "tool:t",

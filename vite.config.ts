@@ -14,11 +14,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           markdown: ["react-markdown", "remark-gfm"],
-          terminal: [
-            "@xterm/xterm",
-            "@xterm/addon-fit",
-            "@xterm/addon-web-links",
-          ],
         },
       },
     },

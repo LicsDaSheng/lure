@@ -10,5 +10,5 @@ export const chatBridge: ChatBridge = {
   list: (id) => invoke("list_chat_sessions", { id }),
   change: (id, reference, stop) =>
     invoke("change_chat_session", { id, reference, stop }),
-  stop: (id) => invoke("stop_terminal", { id }),
+  stop: (id) => invoke("stop_chat", { id }),
 };

@@ -7,7 +7,14 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::links::LinkKind;
+/// 对话链接的目标类型，决定 URL 白名单与本地路径解析方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkKind {
+    Uri,
+    Url,
+    Path,
+}
 
 /// 允许交给系统默认方式打开的最长 URI。
 pub const MAX_URI_BYTES: usize = 2047;
@@ -47,10 +54,10 @@ impl OpenError {
 
 /// 按链接来源解析为可打开的目标。
 ///
-/// - [`LinkKind::Uri`]：带 scheme 的 OSC 8 目标按白名单校验；无 scheme
+/// - [`LinkKind::Uri`]：带 scheme 的 URI 目标按白名单校验；无 scheme
 ///   的目标先去掉片段和查询、百分号解码，再以 `base` 解析文件路径。
 /// - [`LinkKind::Url`]：交给 [`resolve_target`] 按 scheme 校验，不回退为文件。
-/// - [`LinkKind::Path`]：文本识别得到的路径，不做 URI 解码；相对路径以 `base`
+/// - [`LinkKind::Path`]：字面文件路径，不做 URI 解码；相对路径以 `base`
 ///   （当前项目目录）为基准解析，绝对路径与 `~/` 直接展开。
 ///
 /// # Errors

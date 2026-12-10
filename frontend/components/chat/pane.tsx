@@ -11,7 +11,6 @@ import type { ChatSessions } from "../../lib/chat";
 import { Button } from "../ui/button";
 import { ChatTimeline } from "./timeline";
 import { ChatComposer } from "./composer";
-import { ReadingContext } from "./reading-state";
 import { ExtensionRequest } from "./extension-request";
 export function ChatPane({
   path,
@@ -35,8 +34,6 @@ export function ChatPane({
   const viewport = useRef<HTMLDivElement>(null);
 
   const following = useRef(true);
-  const inspectionFrame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(inspectionFrame.current), []);
   const visible = useRef(active);
   visible.current = active;
   useEffect(() => {
@@ -148,36 +145,6 @@ export function ChatPane({
             ref={viewport}
             aria-busy={loading}
             className="chat-viewport min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6"
-            onClickCapture={(event) => {
-              if (
-                !(event.target instanceof Element) ||
-                !event.target.closest("[data-chat-disclosure]")
-              )
-                return;
-              const element = viewport.current;
-              if (!element) return;
-              const top = element.scrollTop;
-              following.current = false;
-              if (reading) {
-                reading.top = top;
-                reading.following = false;
-              }
-              cancelAnimationFrame(inspectionFrame.current);
-              inspectionFrame.current = requestAnimationFrame(() => {
-                if (!visible.current) return;
-                element.scrollTop = top;
-                following.current =
-                  element.scrollHeight -
-                    element.scrollTop -
-                    element.clientHeight <
-                  48;
-                if (reading) {
-                  reading.top = element.scrollTop;
-                  reading.following = following.current;
-                }
-                setAway(!following.current);
-              });
-            }}
             onScroll={() => {
               const element = viewport.current;
               if (!element) return;
@@ -202,15 +169,13 @@ export function ChatPane({
                 </div>
               )}
               {!loading && (
-                <ReadingContext.Provider value={reading}>
-                  <ChatTimeline
-                    key={session?.sessionKey}
-                    items={session?.items ?? []}
-                    path={path}
-                    onError={onError}
-                    onRetry={retryMessage}
-                  />
-                </ReadingContext.Provider>
+                <ChatTimeline
+                  key={session?.sessionKey}
+                  items={session?.items ?? []}
+                  path={path}
+                  onError={onError}
+                  onRetry={retryMessage}
+                />
               )}
               {busy && !loading && (
                 <div

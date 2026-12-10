@@ -1,46 +1,32 @@
-//! Ordinary interactive Pi execution without a GUI or terminal parser.
+//! Pi JSONL RPC 的无 GUI 运行边界。
 //!
-//! [`PiRuntime`] resolves the login-shell environment and starts Pi on a managed
-//! worker. Commands and raw output are unbounded queues; successful enqueue is
-//! not I/O completion. [`PiRun::request_stop`] and Drop never wait for the worker.
-//! Only [`RunEventKind::Cleaned`] proves join and cleanup; a five-second deadline
-//! is diagnostic, not permission to reuse the directory. Unconfirmed cleanup
-//! quarantines the canonical directory across runtime instances until process exit.
-//! Natural exit retains ownership until stop/Drop. This does not promise complete
-//! descendant process-tree termination. PTY 与 RPC 互斥运行；会话正文只通过 Pi RPC 获取，SessionIndex 仅只读查询列表元数据。
+//! [`PiRuntime`] 解析登录 shell 环境，在项目目录启动 `pi --mode rpc`。
+//! 每个规范化目录只能持有一个运行租约；正文与操作通过结构化 RPC 传递。
+//! 请求成功入队不代表 I/O 已完成，异步错误通过 [`RunEventSink`] 报告。
 //!
-//! Each start needs its own fast, nonblocking, non-panicking [`RunEventSink`].
-//! Sinks must not call UI code or reenter runtime operations. Consumers may wait
-//! for events off the UI thread, but must never interpret a timeout as cleanup.
+//! [`PiRun::request_stop`] 和 Drop 不阻塞；只有 [`RunEventKind::Cleaned`]
+//! 表示 worker 已 join 且租约已释放。五秒超时只是诊断，不能据此复用目录。
+//! 无法确认回收的目录会被隔离至进程退出；不承诺终止全部后代进程。
+//! 自然退出后仍需 stop/Drop 完成回收。事件接收器应快速、非阻塞、不 panic，
+//! 不调用 UI 或重入运行时；[`SessionIndex`] 只读查询会话元数据。
 //!
 //! ```no_run
-//! use lure_pi_runtime::{LaunchRequest, PiRun, PiRuntime, RunEventSink, RuntimeError, TerminalSize};
+//! use lure_pi_runtime::{PiRun, PiRuntime, RunEventSink, RuntimeError};
 //! use std::{path::PathBuf, sync::Arc};
 //! fn start_here(events: Arc<dyn RunEventSink>) -> Result<PiRun, RuntimeError> {
-//!     PiRuntime::new()?.start(LaunchRequest {
-//!         directory: PathBuf::from("."),
-//!         size: TerminalSize::with_pixels(80, 24, 640, 384),
-//!     }, events)
+//!     PiRuntime::new()?.start_rpc(PathBuf::from("."), None, events)
 //! }
-//! // Keep the PiRun; request_stop() then observe Cleaned through your event sink.
-//! ```
-//!
-//! Low-level execution is deliberately not a public alternate launch path:
-//! ```compile_fail
-//! use lure_pi_runtime::pty::PtyProcess;
 //! ```
 mod session_index;
 pub use session_index::{SessionIndex, SessionList, SessionSummary};
 mod directory;
 mod env;
 mod launch;
-mod pty;
 mod reaper;
 mod rpc;
 mod runtime;
 mod types;
 pub use runtime::{PiRun, PiRuntime};
 pub use types::{
-    ExitStatus, IoOperation, LaunchRequest, RunEvent, RunEventKind, RunEventSink, RunId,
-    RuntimeError, StopFailure, TerminalSize,
+    ExitStatus, IoOperation, RunEvent, RunEventKind, RunEventSink, RunId, RuntimeError, StopFailure,
 };

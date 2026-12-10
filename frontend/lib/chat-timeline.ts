@@ -10,7 +10,7 @@ export type TimelineEntry =
       completion?: ChatItem["completion"];
       streaming?: boolean;
     }
-  | { id: string; kind: "work"; activities: Activity[] };
+  | { id: string; kind: "work"; activity: Activity };
 export interface ChatTurn {
   id: string;
   copyReady: boolean;
@@ -42,15 +42,11 @@ export function projectTurns(items: readonly ChatItem[]): ChatTurn[] {
     return turn;
   };
   const activity = (value: Activity) => {
-    const entries = current().entries;
-    const last = entries.at(-1);
-    if (last?.kind === "work") last.activities.push(value);
-    else
-      entries.push({
-        id: "work:" + value.id,
-        kind: "work",
-        activities: [value],
-      });
+    current().entries.push({
+      id: "work:" + value.id,
+      kind: "work",
+      activity: value,
+    });
   };
   const tool = (item: ChatItem) => {
     if (seen.has(item.id)) return;

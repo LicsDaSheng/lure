@@ -1,4 +1,4 @@
-//! 通过真实子进程与桌面 IPC 验证 PTY/RPC 互斥；真实 Pi 测试不发送 prompt。
+//! 通过真实子进程与桌面 IPC 验证 RPC 单实例；真实 Pi 测试不发送 prompt。
 use super::*;
 use std::{
     fs,
@@ -25,12 +25,12 @@ fn isolated_child(test: &str, real: bool) {
             quote(&root.path().join("agent"))
         )
     } else {
-        "if [ \"$mode\" = pty ]; then printf '\\033[36mready\\033[0m\\n'; fi\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done\n".into()
+        "while IFS= read -r line; do printf '%s\\n' \"$line\"; done\n".into()
     };
     fs::write(
         &executable,
         format!(
-            "#!/bin/sh\nmode=pty\n[ \"$1\" = --mode ] && mode=rpc\nif [ -f {log} ]; then\n while read -r pid previous; do\n  if kill -0 \"$pid\" 2>/dev/null; then echo \"$pid $$\" >> {overlap}; fi\n done < {log}\nfi\nprintf '%s %s\\n' \"$$\" \"$mode\" >> {log}\n{program}",
+            "#!/bin/sh\nmode=rpc\n[ \"$1\" = --mode ] && [ \"$2\" = rpc ] || exit 9\nif [ -f {log} ]; then\n while read -r pid previous; do\n  if kill -0 \"$pid\" 2>/dev/null; then echo \"$pid $$\" >> {overlap}; fi\n done < {log}\nfi\nprintf '%s %s\\n' \"$$\" \"$mode\" >> {log}\n{program}",
             log = quote(&log), overlap = quote(&overlap),
         ),
     ).unwrap();
@@ -65,20 +65,10 @@ fn isolated_child(test: &str, real: bool) {
     );
 }
 
-fn size() -> GridSize {
-    GridSize {
-        columns: 100,
-        rows: 30,
-        pixel_width: 800,
-        pixel_height: 480,
-    }
-}
-
 fn launch(
     desktop: &Desktop,
     id: &str,
     root: &Path,
-    chat: bool,
 ) -> Result<mpsc::Receiver<serde_json::Value>, BridgeError> {
     fn channel<T>(tx: mpsc::Sender<serde_json::Value>) -> Channel<T> {
         Channel::new(move |body| {
@@ -87,22 +77,18 @@ fn launch(
         })
     }
     let (tx, rx) = mpsc::channel();
-    if chat {
-        desktop.start_chat(id.into(), root, channel(tx))?;
-    } else {
-        desktop.start(id.into(), root, size(), channel(tx))?;
-    }
+    desktop.start_chat(id.into(), root, channel(tx))?;
     Ok(rx)
 }
 
-fn ready(desktop: &Desktop, id: &str, chat: bool, rx: &mpsc::Receiver<serde_json::Value>) {
+fn ready(desktop: &Desktop, id: &str, rx: &mpsc::Receiver<serde_json::Value>) {
     let deadline = Instant::now() + Duration::from_secs(25);
     loop {
         let event = rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .expect("等待 Pi 就绪超时");
         match event["kind"].as_str().unwrap() {
-            "started" if chat => desktop
+            "started" => desktop
                 .send_chat(
                     id,
                     ChatCommand::GetState {
@@ -110,7 +96,6 @@ fn ready(desktop: &Desktop, id: &str, chat: bool, rx: &mpsc::Receiver<serde_json
                     },
                 )
                 .unwrap(),
-            "output" if !chat => return,
             "rpc" if event["record"]["id"] == "handshake" => return,
             "error" | "exited" => panic!("Pi 未就绪：{event}"),
             _ => {}
@@ -143,17 +128,14 @@ fn exercise() {
     let alias = alias_root.path().join("same-project");
     symlink(root.path(), &alias).unwrap();
     for round in 0..6 {
-        let chat = round % 2 == 1;
         let id = format!("mode-{round}");
-        let rx = launch(&desktop, &id, root.path(), chat).unwrap();
-        ready(&desktop, &id, chat, &rx);
+        let rx = launch(&desktop, &id, root.path()).unwrap();
+        ready(&desktop, &id, &rx);
         assert_live(1);
-        for opposite in [false, true] {
-            assert!(
-                launch(&desktop, "duplicate", &alias, opposite).is_err(),
-                "同目录别名不应绕过模式互斥"
-            );
-        }
+        assert!(
+            launch(&desktop, "duplicate", &alias).is_err(),
+            "目录别名不能绕过单实例约束"
+        );
         // 即使已发停止请求，未经过 stop 的确认流程前也不能复用目录。
         desktop
             .lock()
@@ -162,47 +144,43 @@ fn exercise() {
             .unwrap()
             .run
             .request_stop();
-        assert!(launch(&desktop, "too-early", root.path(), !chat).is_err());
+        assert!(launch(&desktop, "too-early", root.path()).is_err());
         desktop.stop(&id).unwrap();
         assert!(desktop.lock().unwrap().is_empty());
         assert_live(0);
-        println!(
-            "第 {} 轮 {}：运行中 1 个，确认回收后 0 个",
-            round + 1,
-            if chat { "RPC" } else { "PTY" }
-        );
+        println!("第 {} 轮 RPC：运行中 1 个，确认回收后 0 个", round + 1);
     }
-    // 两种模式同时争抢空闲项目时，桌面注册表只能接纳一个。
+    // 两个 RPC 同时争抢空闲项目时，桌面注册表只能接纳一个。
     let barrier = std::sync::Barrier::new(2);
-    let (pty, rpc) = std::thread::scope(|scope| {
+    let (first, second) = std::thread::scope(|scope| {
         let left = scope.spawn(|| {
             barrier.wait();
-            launch(&desktop, "race-pty", root.path(), false)
+            launch(&desktop, "race-first", root.path())
         });
         let right = scope.spawn(|| {
             barrier.wait();
-            launch(&desktop, "race-rpc", &alias, true)
+            launch(&desktop, "race-second", &alias)
         });
         (left.join().unwrap(), right.join().unwrap())
     });
-    assert_ne!(pty.is_ok(), rpc.is_ok(), "并发启动必须恰好有一个成功");
-    let (id, chat, rx) = match (pty, rpc) {
-        (Ok(rx), Err(_)) => ("race-pty", false, rx),
-        (Err(_), Ok(rx)) => ("race-rpc", true, rx),
+    assert_ne!(first.is_ok(), second.is_ok(), "并发启动必须恰好有一个成功");
+    let (id, rx) = match (first, second) {
+        (Ok(rx), Err(_)) => ("race-first", rx),
+        (Err(_), Ok(rx)) => ("race-second", rx),
         _ => unreachable!(),
     };
-    ready(&desktop, id, chat, &rx);
+    ready(&desktop, id, &rx);
     assert_live(1);
     desktop.shutdown().unwrap();
     assert_live(0);
-    println!("PTY/RPC 并发争抢：仅一个成功，最终全部回收");
+    println!("RPC 并发争抢：仅一个成功，最终全部回收");
 }
 
 #[test]
-fn repeated_switches_and_concurrent_starts_never_overlap() {
+fn repeated_restarts_and_concurrent_starts_never_overlap() {
     if std::env::var_os("LURE_MODE_TEST_CHILD").is_none() {
         isolated_child(
-            "repeated_switches_and_concurrent_starts_never_overlap",
+            "repeated_restarts_and_concurrent_starts_never_overlap",
             false,
         );
     } else {
@@ -212,10 +190,10 @@ fn repeated_switches_and_concurrent_starts_never_overlap() {
 
 #[test]
 #[ignore = "需要本机 Pi；指定 LURE_REAL_PI_PATH 后显式运行，不发送模型请求"]
-fn real_pi_modes_never_overlap() {
+fn real_pi_rpc_never_overlaps() {
     if std::env::var_os("LURE_MODE_TEST_CHILD").is_none() {
         // 子测试也需要显式启用 ignored，由隔离入口统一传入。
-        isolated_child("real_pi_modes_never_overlap", true);
+        isolated_child("real_pi_rpc_never_overlaps", true);
     } else {
         exercise();
     }

@@ -31,7 +31,6 @@ export interface SessionSnapshot {
 export interface ReadingState {
   top: number;
   following: boolean;
-  expanded: Record<string, boolean>;
 }
 export interface ChatBridge {
   start(
@@ -54,6 +53,8 @@ export interface ChatItem {
   text: string;
   thinking?: string;
   toolName?: string;
+  imageOutput?: boolean;
+  editDiff?: string;
   args?: string;
   toolStatus?: "pending" | "running" | "success" | "error";
   streaming?: boolean;
@@ -128,6 +129,12 @@ export function contentText(value: unknown): string {
     })
     .filter(Boolean)
     .join("\n");
+}
+// 仅记录输出是否含图片，不保存 RPC 图片编码。
+function imageOutput(content: unknown): boolean {
+  return (
+    Array.isArray(content) && content.some((b) => record(b).type === "image")
+  );
 }
 export function messageBlocks(
   content: unknown,
@@ -212,6 +219,8 @@ function historyItems(messages: unknown): ChatItem[] {
             id: "tool:" + text(m.toolCallId),
             role: "tool" as const,
             text: contentText(m.content),
+            imageOutput: imageOutput(m.content),
+            editDiff: text(record(m.details).diff) || undefined,
             toolName: text(m.toolName),
             toolStatus: m.isError ? ("error" as const) : ("success" as const),
           },
@@ -270,7 +279,7 @@ export class ChatSessions {
       epoch: 0,
       sessionKey: "",
       historyLoading: false,
-      reading: { top: 0, following: true, expanded: {} },
+      reading: { top: 0, following: true },
       saved: new Map(),
       id: crypto.randomUUID(),
       status: "starting",
@@ -603,11 +612,14 @@ export class ChatSessions {
     ) {
       const id = "tool:" + text(event.toolCallId);
       const old = s.items.find((item) => item.id === id);
+      const result = record(event.result ?? event.partialResult);
       const update: ChatItem = {
         id,
         role: "tool",
         copyReady: false,
-        text: contentText(record(event.result ?? event.partialResult).content),
+        text: contentText(result.content),
+        imageOutput: imageOutput(result.content),
+        editDiff: text(record(result.details).diff) || undefined,
         toolName: text(event.toolName) || old?.toolName,
         args: event.args ? JSON.stringify(event.args, null, 2) : old?.args,
         toolStatus:
@@ -694,7 +706,7 @@ export class ChatSessions {
       s.sessionKey = key;
       if (s.history) s.history = { ...s.history, currentReference: undefined };
       s.draft = saved?.draft ?? (s.saved.size ? "" : s.draft);
-      s.reading = saved?.reading ?? { top: 0, following: true, expanded: {} };
+      s.reading = saved?.reading ?? { top: 0, following: true };
     }
     s.sessionName = text(state.sessionName) || undefined;
   }

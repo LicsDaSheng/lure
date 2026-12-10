@@ -1,4 +1,4 @@
-//! Pi JSONL 通道；与 PTY 共用目录租约、运行代次和确认回收协议。
+//! Pi JSONL 通道；使用目录租约、运行代次和确认回收协议。
 use crate::{
     RunEventKind, RuntimeError,
     runtime::{Command, Events},
@@ -214,9 +214,6 @@ async fn pump(
                             let mut bytes = serde_json::to_vec(&value).map_err(|e| RuntimeError::Io(e.to_string()))?;
                             bytes.push(b'\n');
                             if writer_tx.send(bytes).is_err() { stopping = true; let _ = child.start_kill(); break; }
-                        }
-                        Ok(Command::Write(_) | Command::Resize(_)) => {
-                            events.send(RunEventKind::IoFailed { operation: crate::IoOperation::Write, error: RuntimeError::Io("对话模式不接受终端输入".into()) });
                         }
                         Err(mpsc::TryRecvError::Empty) => break,
                         Err(mpsc::TryRecvError::Disconnected) => { stopping = true; let _ = child.start_kill(); break; }

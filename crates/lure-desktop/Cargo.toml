@@ -1,6 +1,6 @@
 [package]
 name = "lure-desktop"
-description = "Tauri 与 xterm.js 构建的 Pi 桌面终端"
+description = "Tauri 构建的 Pi RPC 桌面客户端"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ license.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.21"
 lure-pi-runtime = { path = "../lure-pi-runtime" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

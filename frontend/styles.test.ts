@@ -154,19 +154,15 @@ it("导航和顶部紧凑布局，悬浮项目列表仍紧贴导航入口", () =
   expect(css).not.toContain("grid-template-rows: 60px minmax(0, 1fr);");
 });
 
-it("终端不显示外框描边，保留留白、圆角和主题底色", () => {
-  expect(block(".app-body.has-terminal")).toBe("");
-  expect(block(".app-body.has-workspace")).toContain(
-    "padding: 12px 14px 16px 12px;",
+it("RPC 工作区保留历史侧栏和对话面板，不包含终端样式", () => {
+  expect(block(".app-body.has-chat")).toContain(
+    "grid-template-columns: 270px minmax(0, 1fr);",
   );
   expect(block(".has-workspace .app-main")).toContain(
     "border: 1px solid var(--border);",
   );
   expect(block(".has-workspace .app-main")).toContain("border-radius: 16px;");
-  const terminal = block(".has-terminal .app-main");
-  expect(terminal).toContain("background: var(--content);");
-  expect(terminal).toContain("border: 0;");
-  expect(terminal).not.toContain("border-radius:");
+  expect(css).not.toMatch(/xterm|has-terminal|workspace-modes/);
 });
 
 it("项目切换弹框沿用纯色浮层、22px 圆角与细线边框，并约束窗口内滚动", () => {
@@ -233,4 +229,22 @@ describe("macOS 原生窗口", () => {
     );
     expect(block(".native-window-controls")).toContain("flex: 0 0 64px;");
   });
+});
+
+it("工具标题只占一行，文本限宽省略并为状态留出空间", () => {
+  expect(block(".work-entry-heading")).toContain("white-space: nowrap;");
+  const text = block(".work-entry-title");
+  for (const rule of [
+    "min-width: 0;",
+    "max-width: 64ch;",
+    "overflow: hidden;",
+    "text-overflow: ellipsis;",
+  ])
+    expect(text).toContain(rule);
+});
+
+it("展开的工具详情固定高度，长内容在面板内纵向滚动", () => {
+  const detail = block(".work-entry-detail");
+  expect(detail).toContain("height: 240px;");
+  expect(detail).toContain("overflow-y: auto;");
 });

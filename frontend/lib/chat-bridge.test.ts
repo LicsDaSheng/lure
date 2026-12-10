@@ -20,7 +20,7 @@ it("对话桥使用独立结构化 Channel，停止仍走统一回收入口", as
   expect(received).toEqual({ kind: "started" });
   await chatBridge.send("id", { type: "abort", id: "abort" });
   await chatBridge.stop("id");
-  expect(calls).toEqual(["start_chat", "send_chat", "stop_terminal"]);
+  expect(calls).toEqual(["start_chat", "send_chat", "stop_chat"]);
 });
 
 it("历史查询和切换沿用 RPC 运行标识与 reference 接口", async () => {

@@ -25,29 +25,24 @@ import {
 import { ChatPane } from "./components/chat/pane";
 import { ChatSessions } from "./lib/chat";
 import { chatBridge } from "./lib/chat-bridge";
-import { TerminalPane } from "./components/terminal";
 import {
   addProject,
-  bridge,
   listProjects,
   setProxyEnabled,
   type Project,
 } from "./lib/bridge";
-import { Sessions } from "./lib/sessions";
 import { useTheme } from "./lib/use-theme";
 import { cn } from "./lib/utils";
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [opened, setOpened] = useState<string[]>([]);
-  const [modes, setModes] = useState<Record<string, "terminal" | "chat">>({});
   const transitions = useRef(new Set<string>());
   const proxyTransition = useRef(false);
   const [proxyEnabled, setProxy] = useState(false);
   const [proxySwitching, setProxySwitching] = useState(false);
   const [connectionGeneration, reconnect] = useReducer((n) => n + 1, 0);
   const chatDrafts = useRef(new Map<string, string>());
-  const [switching, setSwitching] = useState<Record<string, boolean>>({});
   const [active, setActive] = useState<string | null>(null);
   const { theme, chooseTheme } = useTheme();
   const ThemeIcon = { light: Sun, dark: Moon }[theme];
@@ -58,14 +53,12 @@ export function App() {
   const [sort, setSort] = useState("default");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [working, setWorking] = useState<Record<string, boolean>>({});
   const [draft, setDraft] = useState<{ path: string; name: string } | null>(
     null,
   );
   const [saving, setSaving] = useState(false);
   const [pickingDirectory, setPickingDirectory] = useState(false);
   const [, refresh] = useReducer((n) => n + 1, 0);
-  const sessions = useMemo(() => new Sessions(bridge, refresh), []);
   const chats = useMemo(() => new ChatSessions(chatBridge, refresh), []);
   const sidebarButton = useRef<HTMLButtonElement>(null);
   const sidebarArea = useRef<HTMLDivElement>(null);
@@ -89,7 +82,7 @@ export function App() {
   const focusWorkspace = () =>
     document
       .querySelector<HTMLElement>(
-        'section[aria-hidden="false"] .xterm-helper-textarea, section[aria-hidden="false"] [data-chat-input]',
+        'section[aria-hidden="false"] [data-chat-input]',
       )
       ?.focus();
   const openProject = useCallback((project: Project) => {
@@ -106,17 +99,9 @@ export function App() {
     sidebarButton.current?.focus();
     openProject(project);
   };
-  const isRunning = (path: string) =>
-    (modes[path] === "chat" ? chats : sessions).get(path)?.alive === true;
+  const isRunning = (path: string) => chats.get(path)?.alive === true;
   const running = projects.filter((project) => isRunning(project.path)).length;
   const current = projects.find((project) => project.path === active);
-  const changeWorking = useCallback(
-    (path: string, value: boolean) =>
-      setWorking((old) =>
-        old[path] === value ? old : { ...old, [path]: value },
-      ),
-    [],
-  );
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.isComposing || draft || pickingDirectory) return;
@@ -163,16 +148,14 @@ export function App() {
       if (event.key === "F6") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (document.activeElement?.closest(".xterm, [data-chat-input]"))
+        if (document.activeElement?.closest("[data-chat-input]"))
           sidebarButton.current?.focus();
         else focusWorkspace();
       }
       if (
         event.key === "Escape" &&
         active &&
-        !document.activeElement?.closest(
-          ".xterm, [data-chat-input], .project-sidebar",
-        )
+        !document.activeElement?.closest("[data-chat-input], .project-sidebar")
       )
         focusWorkspace();
     };
@@ -213,37 +196,14 @@ export function App() {
       setSaving(false);
     }
   };
-  const switchMode = async (path: string, mode: "terminal" | "chat") => {
-    if (
-      proxyTransition.current ||
-      transitions.current.has(path) ||
-      (modes[path] ?? "terminal") === mode
-    )
-      return;
-    transitions.current.add(path);
-    setSwitching((old) => ({ ...old, [path]: true }));
-    try {
-      await (modes[path] === "chat" ? chats : sessions).close(path);
-      changeWorking(path, false);
-      setModes((old) => ({ ...old, [path]: mode }));
-      requestAnimationFrame(focusWorkspace);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      transitions.current.delete(path);
-      setSwitching((old) => ({ ...old, [path]: false }));
-    }
-  };
   const toggleProxy = async () => {
     if (proxyTransition.current || transitions.current.size) return;
     proxyTransition.current = true;
     setProxySwitching(true);
     try {
       for (const path of opened) {
-        if (modes[path] === "chat")
-          chatDrafts.current.set(path, chats.get(path)?.draft ?? "");
-        await (modes[path] === "chat" ? chats : sessions).close(path);
-        changeWorking(path, false);
+        chatDrafts.current.set(path, chats.get(path)?.draft ?? "");
+        await chats.close(path);
       }
       await setProxyEnabled(!proxyEnabled);
       setProxy(!proxyEnabled);
@@ -260,16 +220,10 @@ export function App() {
     if (proxyTransition.current || transitions.current.has(path)) return;
     transitions.current.add(path);
     try {
-      await (modes[path] === "chat" ? chats : sessions).close(path);
+      await chats.close(path);
       chatDrafts.current.delete(path);
       setOpened((paths) => paths.filter((value) => value !== path));
       setActive((current) => (current === path ? null : current));
-      changeWorking(path, false);
-      setModes((old) => {
-        const next = { ...old };
-        delete next[path];
-        return next;
-      });
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -278,11 +232,7 @@ export function App() {
   };
   const status = (path: string) => {
     const running = isRunning(path);
-    const busy =
-      running &&
-      (modes[path] === "chat"
-        ? chats.get(path)?.busy
-        : sessions.get(path)?.status === "running" && working[path]);
+    const busy = running && chats.get(path)?.busy;
     return (
       <span
         aria-label={busy ? "Pi 正在工作" : running ? "Pi 已打开" : "未打开"}
@@ -433,29 +383,6 @@ export function App() {
             <span className="toolbar-project-name min-w-0 truncate">
               {current.name}
             </span>
-            <div
-              className="workspace-modes"
-              role="group"
-              aria-label="工作区模式"
-            >
-              {(["terminal", "chat"] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  size="sm"
-                  variant="ghost"
-                  aria-pressed={(modes[current.path] ?? "terminal") === mode}
-                  disabled={proxySwitching || switching[current.path]}
-                  onClick={() => void switchMode(current.path, mode)}
-                >
-                  {mode === "terminal" ? "终端模式" : "对话模式"}
-                </Button>
-              ))}
-            </div>
-            {switching[current.path] && (
-              <span role="status" className="text-xs">
-                正在回收旧进程…
-              </span>
-            )}
           </>
         )}
         {active && (
@@ -475,10 +402,10 @@ export function App() {
         className={cn(
           "app-body",
           active && "has-workspace",
-          active && (modes[active] === "chat" ? "has-chat" : "has-terminal"),
+          active && "has-chat",
         )}
       >
-        {current && modes[current.path] === "chat" && (
+        {current && (
           <SessionHistory
             key={current.path}
             project={current}
@@ -508,35 +435,22 @@ export function App() {
               onCreate={() => void create()}
             />
           )}
-          {opened.map((path) =>
-            modes[path] === "chat" ? (
-              <ChatPane
-                key={`${path}:chat:${connectionGeneration}`}
-                path={path}
-                projectName={
-                  projects.find((project) => project.path === path)?.name ||
-                  path.split(/[/\\]/).filter(Boolean).at(-1) ||
-                  path
-                }
-                active={active === path}
-                sessions={chats}
-                initialDraft={chatDrafts.current.get(path)}
-                onClose={() => void close(path)}
-                onError={setError}
-              />
-            ) : (
-              <TerminalPane
-                key={`${path}:${connectionGeneration}`}
-                path={path}
-                active={active === path}
-                theme={theme}
-                sessions={sessions}
-                onClose={() => void close(path)}
-                onWorking={changeWorking}
-                onError={setError}
-              />
-            ),
-          )}
+          {opened.map((path) => (
+            <ChatPane
+              key={`${path}:chat:${connectionGeneration}`}
+              path={path}
+              projectName={
+                projects.find((project) => project.path === path)?.name ||
+                path.split(/[/\\]/).filter(Boolean).at(-1) ||
+                path
+              }
+              active={active === path}
+              sessions={chats}
+              initialDraft={chatDrafts.current.get(path)}
+              onClose={() => void close(path)}
+              onError={setError}
+            />
+          ))}
         </main>
       </div>
       {error && (

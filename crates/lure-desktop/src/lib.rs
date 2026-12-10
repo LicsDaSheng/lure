@@ -1,15 +1,15 @@
-//! Lure 的 Tauri 桌面适配层。Pi 执行由 lure-pi-runtime 管理，VT 状态由 xterm.js 管理。
+//! Lure 的 Tauri 桌面适配层。Pi 执行由 lure-pi-runtime 管理，对话通过结构化 RPC 呈现。
 mod bridge;
 mod chat_commands;
 mod chat_protocol;
 mod chat_sessions;
-mod links;
+mod image_preview;
 mod opener;
 mod project_catalog;
 mod project_store;
 mod session_queries;
 
-use bridge::{BridgeError, Desktop, GridSize, TerminalEvent};
+use bridge::{BridgeError, Desktop};
 use project_catalog::{ProjectDirectory, ProjectEntry, ProjectRepository};
 use project_store::YamlProjectRepository;
 use serde::Serialize;
@@ -17,7 +17,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tauri::{Emitter, Manager, State, ipc::Channel};
+use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize)]
 struct Project {
@@ -118,51 +118,14 @@ fn set_proxy_enabled(enabled: bool, desktop: State<'_, Arc<Desktop>>) -> Result<
     desktop.set_proxy_enabled(enabled)
 }
 #[tauri::command]
-async fn start_terminal(
-    id: String,
-    path: PathBuf,
-    size: GridSize,
-    events: Channel<TerminalEvent>,
-    desktop: State<'_, Arc<Desktop>>,
-) -> Result<(), BridgeError> {
-    let desktop = desktop.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || desktop.start(id, &path, size, events))
-        .await
-        .map_err(|error| BridgeError::Invalid(error.to_string()))?
-}
-#[tauri::command]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri IPC 命令接收反序列化的所有权参数"
-)]
-fn write_terminal(
-    id: String,
-    bytes: Vec<u8>,
-    desktop: State<'_, Arc<Desktop>>,
-) -> Result<(), BridgeError> {
-    desktop.write(&id, &bytes)
-}
-#[tauri::command]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri IPC 命令接收反序列化的所有权参数"
-)]
-fn resize_terminal(
-    id: String,
-    size: GridSize,
-    desktop: State<'_, Arc<Desktop>>,
-) -> Result<(), BridgeError> {
-    desktop.resize(&id, size)
-}
-#[tauri::command]
-async fn stop_terminal(id: String, desktop: State<'_, Arc<Desktop>>) -> Result<(), BridgeError> {
+async fn stop_chat(id: String, desktop: State<'_, Arc<Desktop>>) -> Result<(), BridgeError> {
     let desktop = desktop.inner().clone();
     tauri::async_runtime::spawn_blocking(move || desktop.stop(&id))
         .await
         .map_err(|error| BridgeError::Invalid(error.to_string()))?
 }
 #[tauri::command]
-async fn open_link(target: String, kind: links::LinkKind, path: PathBuf) -> Result<(), String> {
+async fn open_link(target: String, kind: opener::LinkKind, path: PathBuf) -> Result<(), String> {
     let target = opener::resolve_link(kind, &target, &path).map_err(|error| error.message())?;
     tauri::async_runtime::spawn_blocking(move || {
         open::that_detached(target.system_target()?).map_err(|error| error.to_string())
@@ -170,43 +133,7 @@ async fn open_link(target: String, kind: links::LinkKind, path: PathBuf) -> Resu
     .await
     .map_err(|error| error.to_string())?
 }
-#[tauri::command]
-#[expect(clippy::needless_pass_by_value, reason = "Tauri IPC 接收所有权参数")]
-fn detect_links(chars: Vec<links::GridChar>) -> Result<Vec<links::DetectedLink>, String> {
-    if chars.len() > 65536 {
-        return Err("链接检测范围过大".into());
-    }
-    Ok(links::detect_links(&chars))
-}
-#[tauri::command]
-async fn save_clipboard_image(bytes: Vec<u8>, mime: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Write;
-        let suffix = match mime.as_str() {
-            "image/png" => ".png",
-            "image/jpeg" => ".jpg",
-            "image/webp" => ".webp",
-            "image/gif" => ".gif",
-            _ => return Err("不支持的剪贴板图片格式".into()),
-        };
-        if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 {
-            return Err("剪贴板图片为空或超过 16 MiB".into());
-        }
-        let mut file = tempfile::Builder::new()
-            .prefix("lure-clipboard-")
-            .suffix(suffix)
-            .tempfile()
-            .map_err(|error| error.to_string())?;
-        file.write_all(&bytes)
-            .and_then(|()| file.as_file().sync_all())
-            .map_err(|error| error.to_string())?;
-        let (_, path) = file.keep().map_err(|error| error.to_string())?;
-        Ok(path.to_string_lossy().into_owned())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-/// 启动唯一的桌面 WebView；关闭窗口前在后台等待全部 PTY 回收。
+/// 启动唯一的桌面 WebView；关闭窗口前在后台等待全部 RPC 子进程回收。
 ///
 /// # Errors
 /// 返回初始化、路径或窗口构建错误。
@@ -248,14 +175,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             initialize_desktop,
             list_projects,
             add_project,
-            start_terminal,
             set_proxy_enabled,
-            write_terminal,
-            resize_terminal,
-            stop_terminal,
+            stop_chat,
             open_link,
-            detect_links,
-            save_clipboard_image
+            image_preview::read_image_preview,
         ])
         .build(tauri::generate_context!())?;
     let exit_allowed = Arc::new(std::sync::atomic::AtomicBool::new(false));

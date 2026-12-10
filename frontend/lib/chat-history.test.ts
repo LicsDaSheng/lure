@@ -108,7 +108,7 @@ it("取消发生在停止之后时，按权威状态结束忙碌，不串阅读�
   const { sessions, bridge } = await setup();
   const original = sessions.get("/project")!;
   original.busy = true;
-  original.reading = { top: 123, following: false, expanded: { group: true } };
+  original.reading = { top: 123, following: false };
   bridge.change = vi.fn(async () => ({
     cancelled: true,
     state: { isStreaming: false },
@@ -133,7 +133,6 @@ it("取消发生在停止之后时，按权威状态结束忙碌，不串阅读�
   expect(original.reading).toEqual({
     top: 123,
     following: false,
-    expanded: { group: true },
   });
   await sessions.close("/project");
 });
