@@ -436,6 +436,51 @@ it("悬浮项目列表默认收起，Escape 收起并把焦点还给入口", asy
   expect(document.activeElement).toBe(toggle);
 });
 
+it("悬浮列表为当前和后台运行的项目显示文字徽标，并随进程状态更新", async () => {
+  const projects = [...fixtures.projects, { name: "Gamma", path: "/c" }];
+  fixtures.list.mockResolvedValueOnce(projects);
+  fixtures.chatStart.mockImplementation(async (_id, _path, receive) => {
+    receive({ kind: "started" });
+  });
+  render(<App />);
+  for (const name of ["Beta", "Alpha"]) {
+    fireEvent.click(screen.getByRole("button", { name: "项目首页" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: `打开项目 ${name}` }),
+    );
+    await waitFor(() =>
+      expect(fixtures.chatStart).toHaveBeenCalledWith(
+        expect.anything(),
+        name === "Alpha" ? "/a" : "/b",
+        expect.any(Function),
+      ),
+    );
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
+  const navigation = screen.getByRole("navigation", { name: "项目列表导航" });
+  const [current, background, closed] =
+    within(navigation).getAllByRole("button");
+  expect(current.getAttribute("aria-current")).toBe("page");
+  expect(background.hasAttribute("aria-current")).toBe(false);
+  expect(within(current).getByText("运行中")).toBeDefined();
+  expect(within(background).getByText("运行中")).toBeDefined();
+  expect(closed.textContent).toBe("Gamma");
+  expect(
+    within(navigation).getByRole("button", {
+      name: "Gamma",
+      description: "未打开",
+    }),
+  ).toBe(closed);
+
+  const receive = fixtures.chatStart.mock.calls[0][2];
+  act(() => receive({ kind: "rpc", record: { type: "agent_start" } }));
+  expect(within(background).getByText("工作中")).toBeDefined();
+  act(() => receive({ kind: "exited", code: 1 }));
+  expect(background.textContent).toBe("Beta");
+  expect(within(current).getByText("运行中")).toBeDefined();
+});
+
 it("悬停项目按钮展开列表，移入浮层保持展开，离开后收起", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Alpha" });

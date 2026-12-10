@@ -259,9 +259,31 @@ body {
   color: var(--muted-foreground);
   stroke-width: 1.6;
 }
-.sidebar-project > [aria-label] {
-  width: 10px;
-  height: 10px;
+.sidebar-project-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: var(--success-muted);
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.sidebar-project-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sidebar-project-status.is-working {
+  background: var(--info-muted);
+  color: var(--info);
 }
 .sidebar-project:hover {
   background: var(--hover);

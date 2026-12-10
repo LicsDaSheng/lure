@@ -297,28 +297,46 @@ export function App() {
               className="project-sidebar"
             >
               <nav aria-label="项目列表导航" className="sidebar-projects">
-                {projects.map((project) => (
-                  <button
-                    key={project.path}
-                    onClick={() => selectProject(project)}
-                    title={project.path}
-                    aria-current={active === project.path ? "page" : undefined}
-                    className={cn(
-                      "sidebar-project",
-                      active === project.path && "is-selected",
-                    )}
-                  >
-                    <Folder
-                      size={14}
-                      className="shrink-0 text-muted-foreground"
-                    />
-                    <span className="min-w-0 flex-1 truncate">
-                      {project.name}
-                    </span>
-                    {status(project.path)}
-                  </button>
-                ))}
+                {projects.map((project) => {
+                  const running = isRunning(project.path);
+                  const busy = running && chats.get(project.path)?.busy;
+                  return (
+                    <button
+                      key={project.path}
+                      onClick={() => selectProject(project)}
+                      title={project.path}
+                      aria-current={
+                        active === project.path ? "page" : undefined
+                      }
+                      aria-describedby={
+                        running ? undefined : "sidebar-project-closed"
+                      }
+                      className={cn(
+                        "sidebar-project",
+                        active === project.path && "is-selected",
+                      )}
+                    >
+                      <Folder aria-hidden="true" className="shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {project.name}
+                      </span>
+                      {running && (
+                        <span
+                          className={cn(
+                            "sidebar-project-status",
+                            busy && "is-working",
+                          )}
+                        >
+                          {busy ? "工作中" : "运行中"}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </nav>
+              <span id="sidebar-project-closed" hidden>
+                未打开
+              </span>
               {projects.length === 0 && (
                 <p className="sidebar-empty">
                   {loading ? "正在读取项目…" : "尚未添加项目"}
