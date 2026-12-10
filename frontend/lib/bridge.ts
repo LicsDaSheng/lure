@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ProjectGit } from "./project-git";
+
 export interface Project {
   name: string;
   path: string;
@@ -20,3 +22,8 @@ export const openLink = (target: string, path: string, kind = "uri") =>
   invoke<void>("open_link", { target, path, kind });
 export const readImagePreview = (project: string, file: string) =>
   invoke<string>("read_image_preview", { project, file });
+
+export const queryProjectGit = (path: string) =>
+  invoke<Exclude<ProjectGit, { kind: "unavailable" }>>("query_project_git", {
+    path,
+  });

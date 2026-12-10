@@ -6,6 +6,7 @@ mod chat_sessions;
 mod image_preview;
 mod opener;
 mod project_catalog;
+mod project_git;
 mod project_store;
 mod session_queries;
 
@@ -168,6 +169,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
         .invoke_handler(tauri::generate_handler![
             session_queries::query_project_sessions,
+            project_git::query_project_git,
             chat_commands::start_chat,
             chat_commands::send_chat,
             chat_commands::list_chat_sessions,

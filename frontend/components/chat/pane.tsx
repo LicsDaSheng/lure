@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ArrowDown, MessageSquare, RotateCcw, X } from "lucide-react";
 import type { ChatSessions } from "../../lib/chat";
+import { useProjectGit } from "../../lib/use-project-git";
 import { Button } from "../ui/button";
 import { ChatTimeline } from "./timeline";
 import { ModelPicker } from "./model-picker";
@@ -101,6 +102,7 @@ export function ChatPane({
     !session || session.status === "starting" || session.status === "loading";
   const ready = session?.status === "ready";
   const busy = session?.busy === true;
+  const git = useProjectGit(path, active, session?.completedTurns ?? 0);
   return (
     <section
       aria-label="Pi 对话"
@@ -239,6 +241,7 @@ export function ChatPane({
               <ChatComposer
                 path={path}
                 notice={session?.notice}
+                git={git}
                 steerError={session?.steerError}
                 active={active}
                 draft={session?.draft ?? ""}

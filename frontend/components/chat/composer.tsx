@@ -8,6 +8,8 @@ import {
 import { ArrowUp, Folder, ImageIcon, Square, X } from "lucide-react";
 import type { DraftImage } from "../../lib/chat";
 import { readImageData } from "../../lib/chat-images";
+import type { ProjectGit } from "../../lib/project-git";
+import { GitSummary } from "./git-summary";
 
 function DraftThumbnail({
   file,
@@ -65,9 +67,11 @@ export function ChatComposer({
   onStop,
   modelPicker,
   notice,
+  git,
   steerError,
 }: {
   notice?: string;
+  git?: ProjectGit;
   steerError?: string;
   modelPicker?: ReactNode;
   draft: string;
@@ -105,16 +109,22 @@ export function ChatComposer({
         role="group"
         aria-label="当前项目与状态"
       >
-        <span className="flex min-w-0 items-center gap-1.5" title={path}>
+        <span
+          className="chat-composer-project flex min-w-0 items-center gap-1.5"
+          title={path}
+        >
           <Folder size={12} className="shrink-0" />
           <span className="truncate">
             {path.split(/[\\/]/).filter(Boolean).at(-1) || path}
           </span>
         </span>
+        <div className="chat-composer-git">
+          <GitSummary git={git} />
+        </div>
         {notice && (
           <span
             role="status"
-            className="ml-auto min-w-0 text-right break-words"
+            className="chat-composer-notice min-w-0 text-right break-words"
           >
             {notice}
           </span>

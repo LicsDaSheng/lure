@@ -28,3 +28,10 @@ it("初始化失败允许下一次重试，不读取部分状态", async () => {
   await expect(api.listProjects()).rejects.toThrow("资源未回收");
   await expect(api.listProjects()).resolves.toEqual([]);
 });
+it("Git 查询只通过独立的桌面命令读取指定项目", async () => {
+  const request = vi.fn(() => ({ kind: "noRepo" }));
+  mockIPC(request);
+  const api = await import("./bridge");
+  await expect(api.queryProjectGit("/a")).resolves.toEqual({ kind: "noRepo" });
+  expect(request.mock.calls).toEqual([["query_project_git", { path: "/a" }]]);
+});

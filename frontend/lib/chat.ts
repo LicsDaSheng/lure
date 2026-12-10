@@ -126,6 +126,7 @@ export interface ChatSession extends ChatDraft {
   status: "starting" | "loading" | "ready" | "error" | "exited" | "stopping";
   alive: boolean;
   busy: boolean;
+  completedTurns: number;
   steering?: string;
   steerError?: string;
   items: ChatItem[];
@@ -334,6 +335,7 @@ export class ChatSessions {
       stateLoaded: false,
       historyLoaded: false,
       version: 0,
+      completedTurns: 0,
       pending: new Map(),
       expiry: new Map(),
     };
@@ -561,6 +563,7 @@ export class ChatSessions {
     }
     if (type === "agent_end") {
       s.busy = false;
+      s.completedTurns++;
       if (s.activeMessage) this.patch(s, s.activeMessage, { streaming: false });
       s.items = s.items.map((item) =>
         item.toolStatus === "running"

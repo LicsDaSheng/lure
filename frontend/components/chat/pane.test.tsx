@@ -14,10 +14,12 @@ import { ExtensionRequest } from "./extension-request";
 import { Markdown } from "./markdown";
 const mocks = vi.hoisted(() => ({
   open: vi.fn(async () => {}),
+  git: vi.fn(),
   preview: vi.fn(async () => "data:image/png;base64,fixture"),
 }));
 vi.mock("../../lib/bridge", () => ({
   openLink: mocks.open,
+  queryProjectGit: mocks.git,
   readImagePreview: mocks.preview,
 }));
 afterEach(() => {
@@ -25,6 +27,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 beforeEach(() => {
+  mocks.git.mockReset().mockResolvedValue({ kind: "noRepo" });
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn(async () => {}) },
@@ -618,6 +621,102 @@ it("输入框上方同一行左侧显示项目、右侧显示额度，不显示�
   expect(s.container.textContent).not.toContain("Enter 发送");
   expect(s.container.textContent).not.toContain("Shift+Enter 换行");
   await s.sessions.close("/a");
+});
+
+it("Git 胶囊用方括号显示冲突和上游，用圆括号显示变更", async () => {
+  mocks.git.mockResolvedValue({
+    kind: "worktree",
+    head: { kind: "branch", name: "feature/chat", unborn: false },
+    upstream: {
+      kind: "tracked",
+      name: "origin/feature/chat",
+      ahead: 2,
+      behind: 1,
+    },
+    changes: { total: 4, staged: 2, unstaged: 1, untracked: 1, conflicts: 1 },
+  });
+  const s = setup();
+  const summary = await screen.findByText("feature/chat");
+  const git = summary.closest("[tabindex]") as HTMLElement;
+  expect(screen.getByTitle("/a").nextElementSibling).toContain(git);
+  expect(git.textContent).toContain("[!1↑2↓1](Δ4)");
+  act(() => git.focus());
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "Staged 2 · Unstaged 1 · Untracked 1",
+  );
+  expect(mocks.git).toHaveBeenCalledWith("/a");
+  await s.sessions.close("/a");
+});
+
+it("窗口聚焦重新查询 Git，失败不影响输入", async () => {
+  const s = setup();
+  expect(await screen.findByText("No Git repo")).toBeDefined();
+  mocks.git.mockRejectedValueOnce(new Error("git failed"));
+  fireEvent.focus(window);
+  expect(await screen.findByText("Git status unavailable")).toBeDefined();
+  expect(
+    screen.getByRole("textbox", { name: "发送给 Pi 的消息" }),
+  ).toBeDefined();
+  await s.sessions.close("/a");
+});
+
+it("切走后忽略旧项目的 Git 查询，回到原项目重新查询", async () => {
+  let resolveOld!: (value: { kind: "noRepo" }) => void;
+  mocks.git.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveOld = resolve;
+    }),
+  );
+  const s = setup();
+  s.rerender(<ChatPane {...s.props} active={false} />);
+  await act(async () => resolveOld({ kind: "noRepo" }));
+  expect(screen.queryByText("No Git repo")).toBeNull();
+  mocks.git.mockResolvedValueOnce({
+    kind: "worktree",
+    head: { kind: "detached", commit: "a5826e3" },
+    upstream: { kind: "none" },
+    changes: { total: 0, staged: 0, unstaged: 0, untracked: 0, conflicts: 0 },
+  });
+  s.rerender(<ChatPane {...s.props} />);
+  const detached = await screen.findByText("Detached HEAD");
+  expect(detached.classList.contains("text-error")).toBe(true);
+  expect(screen.getByText("a5826e3")).toBeDefined();
+  expect(detached.closest("[tabindex]")?.textContent).toContain("(✓)");
+  expect(mocks.git).toHaveBeenCalledTimes(2);
+  await s.sessions.close("/a");
+});
+
+it("Pi 完成一轮工作时更新 Git 状态", async () => {
+  const s = setup();
+  await screen.findByText("No Git repo");
+  act(() => {
+    s.receive({ kind: "rpc", record: { type: "agent_start" } });
+    s.receive({ kind: "rpc", record: { type: "agent_end" } });
+  });
+  await waitFor(() => expect(mocks.git).toHaveBeenCalledTimes(2));
+  await s.sessions.close("/a");
+});
+
+it("Git 定时查询仅在当前工作区且窗口有焦点时执行", async () => {
+  vi.useFakeTimers();
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  try {
+    const s = setup();
+    await act(async () => {});
+    expect(mocks.git).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(mocks.git).toHaveBeenCalledTimes(1);
+    focus.mockReturnValue(true);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(mocks.git).toHaveBeenCalledTimes(2);
+    s.rerender(<ChatPane {...s.props} active={false} />);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(mocks.git).toHaveBeenCalledTimes(2);
+    await s.sessions.close("/a");
+  } finally {
+    focus.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 it("额度状态在页面显示为可读纯文本，而不是终端颜色码", async () => {

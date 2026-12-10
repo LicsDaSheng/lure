@@ -141,7 +141,9 @@ export function App() {
       if (
         event.key === "Escape" &&
         active &&
-        !document.activeElement?.closest("[data-chat-input], .project-sidebar")
+        !document.activeElement?.closest(
+          "[data-chat-input], .project-sidebar, [data-chat-git-tooltip-open]",
+        )
       )
         focusWorkspace();
     };

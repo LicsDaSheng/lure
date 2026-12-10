@@ -40,6 +40,7 @@ vi.mock("./lib/bridge", () => ({
   listProjects: fixtures.list,
   listChatSessions: fixtures.history,
   addProject: fixtures.add,
+  queryProjectGit: vi.fn(async () => ({ kind: "noRepo" })),
 }));
 vi.mock("./lib/chat-bridge", () => ({
   chatBridge: {
@@ -82,6 +83,23 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
+it("Escape 先关闭 Git 详情，再将焦点还给输入框", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
+  await screen.findByText("No Git repo");
+  const status = screen.getByRole("group", { name: "Git status" });
+  act(() => status.focus());
+  expect(screen.getByRole("tooltip").textContent).toBe("Not a Git worktree");
+  fireEvent.keyDown(status, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(document.activeElement).toBe(status);
+  fireEvent.keyDown(status, { key: "Escape" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "发送给 Pi 的消息" }),
+  );
+});
+
 it("代理默认关闭，切换时回收全部工作区后设置代理并重建", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Alpha" });
