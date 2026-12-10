@@ -1,58 +1,32 @@
 # Lure
 
-基于 Tauri 2、React 与 Rust 的 Pi RPC 桌面客户端。界面使用 shadcn 风格组件和 Tailwind CSS，项目打开后直接进入对话并展示当前项目历史，仅通过结构化 RPC 与 Pi 交互。
+**为 Pi 打造的桌面编程工作区。**
 
-## 前置条件
+[版本发布](https://github.com/LicsDaSheng/lure/releases) · [Pi 官网](https://pi.dev/) · [问题反馈](https://github.com/LicsDaSheng/lure/issues)
 
-- 按 Pi 官方方式安装并完成认证，确保 `pi --version` 可执行。
-- 安装 Rust（版本由 `rust-toolchain.toml` 固定）、Node.js 22+ 和 pnpm 10。
-- 安装 [Tauri 平台开发依赖](https://v2.tauri.app/start/prerequisites/)，macOS 需要 Xcode 命令行工具。
+打开一个本地代码目录，就能和 Pi 一起写代码、排查问题或修改文件。在同一个窗口里，你可以跟踪命令输出、查看文件改动，也可以切到别的项目，回来接着之前的对话。
 
-## 开发与打包
+![Lure 工作区演示：左侧是项目对话历史，右侧是 Pi 修复搜索问题时的代码差异，底部显示 Git 状态](docs/images/lure-workspace.png)
 
-```sh
-pnpm install
-make dev             # Tauri 原生窗口 + Vite 开发服务
-make build           # 构建并打包应用
-pnpm build:web       # 仅检查并构建前端
-```
+*演示场景：让 Pi 修复搜索结果错乱，再在对话里检查它改了什么。*
 
-macOS 打包也可运行 `scripts/package-macos.sh`，产物位于 `target/release/bundle/`。Web 资源随应用打包，生产版不依赖开发服务器。`pnpm dev:web` 只用于前端开发，不提供原生 Pi 运行能力。
+## 你能用 Lure 做什么
 
-### Windows 打包
+- **在多个项目之间切换。** 每个项目有自己的工作区和对话历史。切换项目不会打断 Pi 正在执行的任务。
+- **看清 Pi 改了什么。** 直接在对话里查看工具进度、命令输出和文件修改的分栏对比。输入框上方还会显示当前 Git 分支和工作区变更概况。
+- **随时补充要求。** Pi 工作时也能发送补充消息，不必等它完成。遇到界面问题，可以直接粘贴截图，消息会附上本地图片路径供 Pi 读取。
+- **继续用你已经配置好的 Pi。** 直接使用已有的模型、工具和扩展，并在工作区里切换可用模型。不需要另建 Lure 账号，也不用重新配置模型认证。
 
-在 Windows x64 上安装 Visual Studio 2022 Build Tools（勾选“使用 C++ 的桌面开发”和 Windows SDK）、Rust MSVC 工具链、Node.js 22+ 与 pnpm 10。构建 MSI 还需启用 Windows 的“.NET Framework 3.5”可选功能（WiX 工具所需）（见 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/)）。
+## 安装与上手
 
-在项目根目录的 PowerShell 中执行，无需安装 make：
+[GitHub Releases](https://github.com/LicsDaSheng/lure/releases) 目前还没有发布安装包。
 
-```powershell
-pnpm install --frozen-lockfile
-pnpm build:windows
-```
+拿到 Lure 后，只需三步：
 
-Windows 上直接运行 `pnpm build` 也会自动加载平台配置，生成两种安装包：
+1. 按 [Pi 官方说明](https://pi.dev/) 安装并配置 Pi，确认它能在终端里正常使用。Lure 不内置 Pi。
+2. 打开 Lure，在首页添加一个本地项目文件夹。
+3. 进入项目，发送第一条消息，或从历史记录恢复已有对话。
 
-- `target/release/bundle/nsis/*.exe`
-- `target/release/bundle/msi/*.msi`
+## Lure 会替代 Pi 吗？
 
-安装包不包含 Pi；使用者仍需自行安装并认证 Pi。缺少 WebView2 时，安装程序会联网下载运行时。当前安装包未配置代码签名，Windows 可能显示安全提示。
-
-GitHub Actions 的 **Windows 打包** 工作流支持手动触发、`v*` 标签触发及相关文件的 PR 验证；完成后可在该次运行的 Artifacts 中下载 x64 安装包，不会自动发布 Release。安装、启动及 Pi RPC 功能仍需在 Windows 实机验证。
-
-## 使用
-
-应用从 `$HOME/.pi/projects.yaml` 加载项目；首页不自动启动 Pi。点击项目直接进入 RPC 对话，未打开时启动 Pi 子进程，已打开时复用现有工作区。一个项目目录最多运行一个 Pi 子进程。侧栏切换、返回首页和最小化不会停止后台 Pi；工作区的关闭按钮回收当前进程。可通过 `LURE_PI_PATH` 指定 Pi 可执行文件。
-
-支持深浅主题、项目切换、输入法及故障恢复。对话工作区提供当前项目历史、正文、新建与切换，实际会话操作由 Pi RPC 负责，历史切换不重启 RPC 进程。关闭、重启和代理切换须确认旧进程回收。Rust 后端保留独立的只读对话列表查询能力，不依赖 RPC 连接。文件链接可交由系统默认应用打开。
-
-## 验证
-
-```sh
-pnpm test
-pnpm build:web
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
-
-工程边界见 [架构概览](docs/overview.md)，当前界面规则见 [UI 规约](docs/ui-design.md)。
+不会。Lure 提供项目导航和桌面对话界面，不是终端模拟器。模型调用、工具执行、扩展和会话保存仍由你电脑上的 Pi 负责。
