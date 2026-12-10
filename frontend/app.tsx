@@ -105,7 +105,6 @@ export function App() {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.isComposing || draft || pickingDirectory) return;
-      const mod = event.metaKey || event.ctrlKey;
       if (
         event.metaKey &&
         !event.ctrlKey &&
@@ -130,19 +129,6 @@ export function App() {
         sidebarKeyboard.current = false;
         if (sidebarArea.current?.contains(document.activeElement))
           sidebarButton.current?.focus();
-        return;
-      }
-      if (
-        mod &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "b"
-      ) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        sidebarKeyboard.current = !sidebar;
-        setSidebar(!sidebar);
-        sidebarButton.current?.focus();
         return;
       }
       if (event.key === "F6") {
@@ -294,7 +280,7 @@ export function App() {
             size="icon"
             className="rail-button"
             aria-label="切换侧栏"
-            title="项目列表 ⌘/Ctrl B"
+            title="项目列表"
             aria-expanded={sidebar}
             aria-controls="project-panel"
             onClick={(event) => {

@@ -301,14 +301,14 @@ it("原生目录选择后保存名称，首页创建不自动启动", async () =
   await waitFor(() => expect(fixtures.add).toHaveBeenCalledWith("/c", "Gamma"));
   expect(screen.queryByRole("region", { name: "Pi 对话" })).toBeNull();
 });
-it("键盘可展开和收起项目列表", async () => {
+it.each([
+  ["Ctrl+B", { ctrlKey: true }],
+  ["Command+B", { metaKey: true }],
+])("%s 不被拦截，也不打开项目列表", async (_shortcut, modifiers) => {
   render(<App />);
-  expect(screen.queryByRole("complementary")).toBeNull();
-  fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-  expect(screen.getByRole("complementary", { name: "项目导航" })).toBeDefined();
-  fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-  expect(screen.queryByRole("complementary")).toBeNull();
   await screen.findByRole("heading", { name: "Alpha" });
+  expect(fireEvent.keyDown(window, { key: "b", ...modifiers })).toBe(true);
+  expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
 });
 
 it("主题仅提供深浅色，默认浅色且不响应系统变化，手动选择会持久化", async () => {
