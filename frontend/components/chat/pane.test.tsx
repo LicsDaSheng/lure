@@ -62,6 +62,7 @@ function setup() {
         });
     }),
     stop: vi.fn(async () => {}),
+    saveImage: vi.fn(async (_file: File) => "/本地附件/截图 1.png"),
   };
   const sessions = new ChatSessions(bridge, vi.fn());
   const props = {
@@ -982,4 +983,113 @@ it("输入区通过当前 RPC 进程选择模型，成功后更新且不重启",
   await act(async () => {
     await s.sessions.close("/a");
   });
+});
+
+it("粘贴图片显示缩略图，单独发送图片时 RPC 只收到真实路径", async () => {
+  const { bridge } = setup();
+  const input = screen.getByRole("textbox", { name: "发送给 Pi 的消息" });
+  const file = new File(["fixture"], "截图.png", { type: "image/png" });
+  fireEvent.paste(input, {
+    clipboardData: { files: [file], getData: () => "" },
+  });
+  const preview = await screen.findByRole("img", { name: "截图.png" });
+  expect(preview.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+  expect(bridge.saveImage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() =>
+    expect(bridge.send).toHaveBeenCalledWith(expect.any(String), {
+      type: "prompt",
+      message: "/本地附件/截图 1.png",
+      id: expect.any(String),
+    }),
+  );
+  expect(bridge.saveImage).toHaveBeenCalledWith(file);
+  expect(screen.queryByRole("img", { name: "截图.png" })).toBeNull();
+});
+
+it("移除图片不会写文件，也不改变文字草稿", async () => {
+  const { bridge } = setup();
+  const input = screen.getByRole("textbox", {
+    name: "发送给 Pi 的消息",
+  }) as HTMLTextAreaElement;
+  const file = new File(["fixture"], "截图.png", { type: "image/png" });
+  fireEvent.change(input, { target: { value: "检查项目" } });
+  fireEvent.paste(input, {
+    clipboardData: { files: [file], getData: () => "" },
+  });
+  await screen.findByRole("img", { name: "截图.png" });
+  fireEvent.click(screen.getByRole("button", { name: "移除 截图.png" }));
+  expect(screen.queryByRole("img", { name: "截图.png" })).toBeNull();
+  expect(input.value).toBe("检查项目");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(bridge.saveImage).not.toHaveBeenCalled();
+  expect(bridge.send).toHaveBeenCalledWith(expect.any(String), {
+    type: "prompt",
+    id: expect.any(String),
+    message: "检查项目",
+  });
+});
+
+it("保存失败时保留文字和缩略图，重试后 steer 仅发送文字和绝对路径", async () => {
+  const { bridge, receive } = setup();
+  vi.mocked(bridge.saveImage!).mockRejectedValueOnce(new Error("磁盘空间不足"));
+  receive({ kind: "rpc", record: { type: "agent_start" } });
+  const input = screen.getByRole("textbox", {
+    name: "发送给 Pi 的消息",
+  }) as HTMLTextAreaElement;
+  const file = new File(["fixture"], "截图.png", { type: "image/png" });
+  fireEvent.change(input, { target: { value: "参考截图" } });
+  fireEvent.paste(input, {
+    clipboardData: { files: [file], getData: () => "" },
+  });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "磁盘空间不足",
+  );
+  expect(input.value).toBe("参考截图");
+  expect(await screen.findByRole("img", { name: "截图.png" })).toBeTruthy();
+  expect(
+    vi.mocked(bridge.send).mock.calls.some(([, cmd]) => cmd.type === "steer"),
+  ).toBe(false);
+
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() =>
+    expect(bridge.send).toHaveBeenCalledWith(expect.any(String), {
+      type: "steer",
+      id: expect.any(String),
+      message: "参考截图\n\n/本地附件/截图 1.png",
+    }),
+  );
+  const command = vi
+    .mocked(bridge.send)
+    .mock.calls.find(([, cmd]) => cmd.type === "steer")?.[1];
+  fireEvent.change(input, { target: { value: "下一条补充" } });
+  receive({
+    kind: "rpc",
+    record: { type: "response", id: command?.id, success: true },
+  });
+  expect(input.value).toBe("下一条补充");
+  expect(screen.queryByRole("img", { name: "截图.png" })).toBeNull();
+});
+
+it("异步保存期间移除图片不会把迟到的文件路径发给 Pi", async () => {
+  const { bridge } = setup();
+  let complete!: (path: string) => void;
+  vi.mocked(bridge.saveImage!).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+  );
+  const input = screen.getByRole("textbox", { name: "发送给 Pi 的消息" });
+  const file = new File(["fixture"], "截图.png", { type: "image/png" });
+  fireEvent.paste(input, {
+    clipboardData: { files: [file], getData: () => "" },
+  });
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "移除 截图.png" }));
+  await act(async () => complete("/不应发送.png"));
+  expect(
+    vi.mocked(bridge.send).mock.calls.some(([, cmd]) => cmd.type === "prompt"),
+  ).toBe(false);
 });

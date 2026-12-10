@@ -179,6 +179,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             stop_chat,
             open_link,
             image_preview::read_image_preview,
+            image_preview::save_clipboard_image,
         ])
         .build(tauri::generate_context!())?;
     let exit_allowed = Arc::new(std::sync::atomic::AtomicBool::new(false));

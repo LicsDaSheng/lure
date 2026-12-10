@@ -1,3 +1,8 @@
+import {
+  CHAT_IMAGE_TYPES,
+  MAX_CHAT_IMAGES,
+  MAX_CHAT_IMAGE_BYTES,
+} from "./chat-images";
 import { plainExtensionStatus } from "./extension-status";
 
 export type RpcRecord = Record<string, unknown>;
@@ -40,6 +45,7 @@ export interface ChatBridge {
   ): Promise<void>;
   send(id: string, command: RpcRecord): Promise<void>;
   stop(id: string): Promise<void>;
+  saveImage?(file: File): Promise<string>;
   list?(id: string): Promise<SessionList>;
   change?(
     id: string,
@@ -91,7 +97,16 @@ interface Pending {
   version: number;
   item?: string;
 }
-export interface ChatSession {
+export interface DraftImage {
+  id: string;
+  file: File;
+  savedPath?: string;
+}
+interface ChatDraft {
+  draft: string;
+  images: DraftImage[];
+}
+export interface ChatSession extends ChatDraft {
   models: PiModel[];
   model: PiModel | null;
   modelsLoading: boolean;
@@ -106,7 +121,7 @@ export interface ChatSession {
   historyError?: string;
   operation?: string;
   reading: ReadingState;
-  saved: Map<string, { draft: string; reading: ReadingState }>;
+  saved: Map<string, ChatDraft & { reading: ReadingState }>;
   id: string;
   status: "starting" | "loading" | "ready" | "error" | "exited" | "stopping";
   alive: boolean;
@@ -115,7 +130,9 @@ export interface ChatSession {
   steerError?: string;
   items: ChatItem[];
   requests: UiRequest[];
-  draft: string;
+  steerDraft?: ChatDraft;
+  imageError?: string;
+  imageSaving?: symbol;
   error?: string;
   notice?: string;
   code?: number;
@@ -313,6 +330,7 @@ export class ChatSessions {
       items: [],
       requests: [],
       draft: "",
+      images: [],
       stateLoaded: false,
       historyLoaded: false,
       version: 0,
@@ -421,8 +439,13 @@ export class ChatSessions {
     }
   }
   private finishSteer(path: string, s: ChatSession, error?: string) {
-    if (!error && s.draft === s.steering) s.draft = "";
+    if (!error) {
+      if (s.draft === (s.steerDraft?.draft ?? s.steering)) s.draft = "";
+      const sent = s.steerDraft?.images;
+      if (sent) s.images = s.images.filter((image) => !sent.includes(image));
+    }
     s.steering = undefined;
+    s.steerDraft = undefined;
     s.steerError = error ? `补充消息发送失败：${error}` : undefined;
     this.notify(path, false);
   }
@@ -802,11 +825,17 @@ export class ChatSessions {
     ]);
     if (s.sessionKey !== key) {
       if (s.sessionKey)
-        s.saved.set(s.sessionKey, { draft: s.draft, reading: s.reading });
+        s.saved.set(s.sessionKey, {
+          draft: s.draft,
+          images: s.images,
+          reading: s.reading,
+        });
       const saved = s.saved.get(key);
       s.sessionKey = key;
       if (s.history) s.history = { ...s.history, currentReference: undefined };
       s.draft = saved?.draft ?? (s.saved.size ? "" : s.draft);
+      s.images = saved?.images ?? (s.saved.size ? [] : s.images);
+      s.imageError = undefined;
       s.reading = saved?.reading ?? { top: 0, following: true };
     }
     s.sessionName = text(state.sessionName) || undefined;
@@ -863,6 +892,8 @@ export class ChatSessions {
     for (const pending of s.pending.values()) clearTimeout(pending.timer);
     s.pending.clear();
     s.steering = undefined;
+    s.steerDraft = undefined;
+    s.imageSaving = undefined;
     s.steerError = undefined;
     s.modelsLoading = false;
     s.modelSwitching = false;
@@ -975,22 +1006,88 @@ export class ChatSessions {
       this.notify(path, false);
     }
   }
-  async prompt(path: string, message: string) {
+  pasteImages(path: string, files: File[]) {
     const s = this.entries.get(path);
-    if (
-      !s ||
-      !s.alive ||
-      s.status !== "ready" ||
-      s.operation ||
-      s.steering !== undefined ||
-      s.modelSwitching ||
-      s.requests.length ||
-      !message.trim()
-    )
+    if (!s) return;
+    const images = [...s.images];
+    s.imageError = undefined;
+    for (const file of files) {
+      if (images.length === MAX_CHAT_IMAGES) {
+        s.imageError = `每条消息最多粘贴 ${MAX_CHAT_IMAGES} 张图片`;
+        break;
+      }
+      if (
+        !CHAT_IMAGE_TYPES.has(file.type) ||
+        !file.size ||
+        file.size > MAX_CHAT_IMAGE_BYTES
+      ) {
+        s.imageError = "请粘贴 16 MiB 以内的 PNG、JPEG、GIF、WebP 或 BMP 图片";
+        continue;
+      }
+      images.push({ id: crypto.randomUUID(), file });
+    }
+    if (images.length !== s.images.length) s.images = images;
+    this.notify(path, false);
+  }
+  removeImage(path: string, id: string) {
+    const s = this.entries.get(path);
+    if (!s) return;
+    s.images = s.images.filter((image) => image.id !== id);
+    s.imageError = undefined;
+    this.notify(path, false);
+  }
+  private canPrompt(s: ChatSession | undefined): s is ChatSession {
+    return (
+      !!s?.alive &&
+      s.status === "ready" &&
+      !s.operation &&
+      s.steering === undefined &&
+      !s.modelSwitching &&
+      !s.requests.length
+    );
+  }
+  async submitDraft(path: string) {
+    const s = this.entries.get(path);
+    if (!this.canPrompt(s) || s.imageSaving) return;
+    const { draft, images, sessionKey } = s;
+    if (!images.length) return this.prompt(path, draft);
+    const saving = Symbol();
+    const current = () =>
+      this.entries.get(path) === s &&
+      s.imageSaving === saving &&
+      s.sessionKey === sessionKey;
+    s.imageSaving = saving;
+    s.imageError = undefined;
+    this.notify(path, false);
+    const paths: string[] = [];
+    try {
+      for (const image of images) {
+        image.savedPath ??= await this.bridge.saveImage?.(image.file);
+        if (!image.savedPath) throw new Error("无法保存到本地");
+        if (!current() || s.images !== images || s.draft !== draft) return;
+        paths.push(image.savedPath);
+      }
+    } catch (error) {
+      if (current()) s.imageError = `图片保存失败：${String(error)}`;
       return;
+    } finally {
+      if (s.imageSaving === saving) {
+        s.imageSaving = undefined;
+        this.notify(path, false);
+      }
+    }
+    const message = [draft.trim() ? draft : "", paths.join("\n")]
+      .filter(Boolean)
+      .join("\n\n");
+    await this.prompt(path, message, { draft, images });
+  }
+  async prompt(path: string, message: string, snapshot?: ChatDraft) {
+    const s = this.entries.get(path);
+    if (!this.canPrompt(s) || s.imageSaving || !message.trim()) return;
     s.steerError = undefined;
     if (s.busy) {
       s.steering = message;
+      s.steerDraft = snapshot;
       this.notify(path, false);
       await this.request(path, s, { type: "steer", message });
       return;
@@ -1008,6 +1105,7 @@ export class ChatSessions {
     ];
     s.pendingUser = id;
     s.draft = "";
+    if (snapshot) s.images = [];
     s.busy = true;
     s.version++;
     s.error = undefined;
@@ -1049,6 +1147,8 @@ export class ChatSessions {
     for (const timer of s.expiry.values()) clearTimeout(timer);
     s.pending.clear();
     s.steering = undefined;
+    s.steerDraft = undefined;
+    s.imageSaving = undefined;
     s.steerError = undefined;
     s.modelsLoading = false;
     s.modelSwitching = false;
@@ -1075,9 +1175,14 @@ export class ChatSessions {
     }
   }
   async restart(path: string) {
-    const draft = this.entries.get(path)?.draft ?? "";
+    const previous = this.entries.get(path);
     await this.close(path);
     await this.open(path);
-    this.setDraft(path, draft);
+    const s = this.entries.get(path);
+    if (previous && s) {
+      s.draft = previous.draft;
+      s.images = previous.images;
+      this.notify(path, false);
+    }
   }
 }

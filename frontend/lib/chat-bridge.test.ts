@@ -35,3 +35,16 @@ it("历史查询和切换沿用 RPC 运行标识与 reference 接口", async () 
     ["change_chat_session", { id: "run", reference: "reference", stop: true }],
   ]);
 });
+
+it("图片字节通过存储命令传给桌面端，返回的是本地文件路径", async () => {
+  const calls: unknown[] = [];
+  mockIPC((command, args) => {
+    calls.push([command, args]);
+    return "/本地附件/clipboard-123.png";
+  });
+  const file = new File(["fixture"], "截图.png", { type: "image/png" });
+  await expect(chatBridge.saveImage!(file)).resolves.toBe(
+    "/本地附件/clipboard-123.png",
+  );
+  expect(calls).toEqual([["save_clipboard_image", { data: "Zml4dHVyZQ==" }]]);
+});

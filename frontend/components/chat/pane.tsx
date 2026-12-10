@@ -33,6 +33,7 @@ export function ChatPane({
   const [, refresh] = useReducer((n) => n + 1, 0);
   const [away, setAway] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
+  const messageContent = useRef<HTMLDivElement>(null);
 
   const following = useRef(true);
   const visible = useRef(active);
@@ -76,6 +77,7 @@ export function ChatPane({
       if (visible.current && following.current) scrollBottom();
     });
     observer.observe(viewport.current);
+    if (messageContent.current) observer.observe(messageContent.current);
     return () => observer.disconnect();
   }, [scrollBottom]);
   useLayoutEffect(() => {
@@ -92,9 +94,8 @@ export function ChatPane({
     [path, sessions],
   );
   const send = () => {
-    const text = session?.draft ?? "";
     following.current = true;
-    void sessions.prompt(path, text);
+    void sessions.submitDraft(path);
   };
   const loading =
     !session || session.status === "starting" || session.status === "loading";
@@ -161,7 +162,7 @@ export function ChatPane({
               setAway(!following.current);
             }}
           >
-            <div className="mx-auto w-full max-w-[72rem]">
+            <div ref={messageContent} className="mx-auto w-full max-w-[72rem]">
               {ready && !session?.items.length && (
                 <div className="flex min-h-52 items-center justify-center">
                   <p className="text-xl font-medium text-foreground">
@@ -241,6 +242,11 @@ export function ChatPane({
                 steerError={session?.steerError}
                 active={active}
                 draft={session?.draft ?? ""}
+                images={session?.images}
+                imageSaving={!!session?.imageSaving}
+                imageError={session?.imageError}
+                onPasteImages={(files) => sessions.pasteImages(path, files)}
+                onRemoveImage={(id) => sessions.removeImage(path, id)}
                 ready={
                   ready &&
                   !!session?.alive &&

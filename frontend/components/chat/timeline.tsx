@@ -3,6 +3,7 @@ import type { ChatItem } from "../../lib/chat";
 import { projectTurns, type TimelineEntry } from "../../lib/chat-timeline";
 import { Markdown } from "./markdown";
 import { WorkLog } from "./work-log";
+import { UserMessageBody } from "./user-message-body";
 import { CopyButton, CopyReadyContext } from "./copy-button";
 const Answer = memo(
   function Answer({
@@ -45,17 +46,17 @@ const Answer = memo(
 );
 const UserMessage = memo(function UserMessage({
   item,
+  path,
   onRetry,
 }: {
   item: ChatItem;
+  path: string;
   onRetry: (text: string) => void;
 }) {
   return (
     <article aria-label="你的消息" className="chat-user-message group">
       <h3 className="sr-only">你</h3>
-      <div className="chat-user-bubble">
-        <p className="whitespace-pre-wrap break-words">{item.text}</p>
-      </div>
+      <UserMessageBody text={item.text} project={path} />
       <div className="chat-user-actions">
         {item.delivery === "sending" ? (
           <span className="text-[11px] text-muted-foreground">正在提交…</span>
@@ -91,7 +92,9 @@ export function ChatTimeline({
       {turns.map((turn, index) => (
         <CopyReadyContext.Provider key={turn.id} value={turn.copyReady}>
           <section className="chat-turn" aria-label={`第 ${index + 1} 轮对话`}>
-            {turn.user && <UserMessage item={turn.user} onRetry={onRetry} />}
+            {turn.user && (
+              <UserMessage item={turn.user} path={path} onRetry={onRetry} />
+            )}
             {turn.entries.map((entry) =>
               entry.kind === "work" ? (
                 <WorkLog

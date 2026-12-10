@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ChatBridge, ChatEvent } from "./chat";
+import { readImageData } from "./chat-images";
 export const chatBridge: ChatBridge = {
   start: (id, path, receive) => {
     const events = new Channel<ChatEvent>();
@@ -10,5 +11,9 @@ export const chatBridge: ChatBridge = {
   list: (id) => invoke("list_chat_sessions", { id }),
   change: (id, reference, stop) =>
     invoke("change_chat_session", { id, reference, stop }),
+  saveImage: async (file) => {
+    const url = await readImageData(file);
+    return invoke("save_clipboard_image", { data: url.split(",", 2)[1] });
+  },
   stop: (id) => invoke("stop_chat", { id }),
 };

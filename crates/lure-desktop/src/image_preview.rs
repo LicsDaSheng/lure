@@ -1,9 +1,9 @@
-//! 为读取文件工具生成限量的本地位图预览，不向 `WebView` 开放通用文件访问。
+//! 提供受限的本地位图预览，并将对话附件写入应用数据目录。
 use crate::opener::{LinkKind, OpenTarget, resolve_link};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -57,9 +57,61 @@ pub(crate) async fn read_image_preview(project: PathBuf, file: String) -> Result
         .await
         .map_err(|e| e.to_string())?
 }
+fn save_pasted_image(directory: &Path, data: &str) -> Result<PathBuf, String> {
+    if data.len() as u64 > MAX_BYTES.div_ceil(3) * 4 {
+        return Err("图片超过 16 MiB".into());
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| "图片数据无效")?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("图片超过 16 MiB".into());
+    }
+    let extension = mime(&bytes)
+        .and_then(|kind| kind.strip_prefix("image/"))
+        .ok_or("不支持的图片格式")?;
+    fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let mut file = tempfile::Builder::new()
+        .prefix("clipboard-")
+        .suffix(&format!(".{extension}"))
+        .tempfile_in(directory)
+        .map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    let (_, path) = file.keep().map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+#[tauri::command]
+pub(crate) async fn save_clipboard_image(
+    app: tauri::AppHandle,
+    data: String,
+) -> Result<PathBuf, String> {
+    use tauri::Manager as _;
+    let directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("chat-images");
+    tauri::async_runtime::spawn_blocking(move || save_pasted_image(&directory, &data))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pasted_images_are_written_as_unique_files_with_the_detected_extension() {
+        let root = tempfile::tempdir().unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\nfixture";
+        let encoded = STANDARD.encode(bytes);
+        let first = save_pasted_image(root.path(), &encoded).unwrap();
+        let second = save_pasted_image(root.path(), &encoded).unwrap();
+        assert!(first.is_absolute() && first.starts_with(root.path()));
+        assert_eq!(first.extension().unwrap(), "png");
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first).unwrap(), bytes);
+        assert!(save_pasted_image(root.path(), &STANDARD.encode(b"<svg/>")).is_err());
+        assert!(save_pasted_image(root.path(), "!").is_err());
+    }
     #[test]
     fn relative_and_absolute_image_paths_are_literal_and_content_checked() {
         let root = tempfile::tempdir().unwrap();

@@ -1,7 +1,60 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { ArrowUp, Folder, Square } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ArrowUp, Folder, ImageIcon, Square, X } from "lucide-react";
+import type { DraftImage } from "../../lib/chat";
+import { readImageData } from "../../lib/chat-images";
+
+function DraftThumbnail({
+  file,
+  onRemove,
+}: {
+  file: File;
+  onRemove: () => void;
+}) {
+  const [src, setSrc] = useState("");
+  const label = file.name || "剪贴板图片";
+  useEffect(() => {
+    let mounted = true;
+    void readImageData(file)
+      .then((url) => {
+        if (mounted) setSrc(url);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [file]);
+  return (
+    <li className="chat-draft-image" title={label}>
+      {src ? (
+        <img src={src} alt={label} onError={() => setSrc("")} />
+      ) : (
+        <ImageIcon size={20} aria-label={label} />
+      )}
+      <button
+        type="button"
+        aria-label={`移除 ${label}`}
+        title={`移除 ${label}`}
+        onClick={onRemove}
+      >
+        <X size={14} />
+      </button>
+    </li>
+  );
+}
+
 export function ChatComposer({
   draft,
+  images = [],
+  imageSaving,
+  imageError,
+  onPasteImages,
+  onRemoveImage,
   path,
   active,
   ready,
@@ -18,6 +71,11 @@ export function ChatComposer({
   steerError?: string;
   modelPicker?: ReactNode;
   draft: string;
+  images?: DraftImage[];
+  imageSaving?: boolean;
+  imageError?: string;
+  onPasteImages: (files: File[]) => void;
+  onRemoveImage: (id: string) => void;
   path: string;
   active: boolean;
   ready: boolean;
@@ -28,7 +86,8 @@ export function ChatComposer({
   onStop: () => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const canSend = ready && !!draft.trim();
+  const canSend =
+    ready && !imageSaving && (!!draft.trim() || images.length > 0);
   const sendLabel = busy ? "发送补充消息" : "发送";
   useLayoutEffect(() => {
     const node = input.current;
@@ -66,6 +125,11 @@ export function ChatComposer({
           {steerError}
         </p>
       )}
+      {imageError && (
+        <p role="alert" className="break-words px-2 pb-2 text-xs text-error">
+          {imageError}
+        </p>
+      )}
       <form
         className="chat-composer"
         aria-label="消息输入区"
@@ -74,6 +138,20 @@ export function ChatComposer({
           if (canSend) onSend();
         }}
       >
+        {!!images.length && (
+          <ul className="chat-draft-images" aria-label="待发送图片">
+            {images.map((image) => (
+              <DraftThumbnail
+                key={image.id}
+                file={image.file}
+                onRemove={() => {
+                  onRemoveImage(image.id);
+                  input.current?.focus();
+                }}
+              />
+            ))}
+          </ul>
+        )}
         <textarea
           ref={input}
           data-chat-input
@@ -85,6 +163,23 @@ export function ChatComposer({
           rows={2}
           value={draft}
           onChange={(event) => onDraft(event.target.value)}
+          onPaste={(event) => {
+            const clipboard = event.clipboardData;
+            const images = Array.from(clipboard.files ?? []).filter((file) =>
+              file.type.startsWith("image/"),
+            );
+            if (!images.length) {
+              for (const item of Array.from(clipboard.items ?? [])) {
+                if (item.kind !== "file" || !item.type.startsWith("image/"))
+                  continue;
+                const image = item.getAsFile();
+                if (image) images.push(image);
+              }
+            }
+            if (!images.length) return;
+            if (!clipboard.getData("text/plain")) event.preventDefault();
+            onPasteImages(images);
+          }}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -108,6 +203,14 @@ export function ChatComposer({
             </span>
           )}
           <div className="chat-composer-actions">
+            {imageSaving && (
+              <span
+                role="status"
+                className="self-center text-xs text-muted-foreground"
+              >
+                正在保存图片…
+              </span>
+            )}
             {busy && (
               <button
                 type="button"
