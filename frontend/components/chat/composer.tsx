@@ -11,7 +11,9 @@ export function ChatComposer({
   onSend,
   onStop,
   modelPicker,
+  notice,
 }: {
+  notice?: string;
   modelPicker?: ReactNode;
   draft: string;
   path: string;
@@ -35,6 +37,26 @@ export function ChatComposer({
   }, [active]);
   return (
     <div className="chat-composer-shell">
+      <div
+        className="chat-composer-context"
+        role="group"
+        aria-label="当前项目与状态"
+      >
+        <span className="flex min-w-0 items-center gap-1.5" title={path}>
+          <Folder size={12} className="shrink-0" />
+          <span className="truncate">
+            {path.split(/[\\/]/).filter(Boolean).at(-1) || path}
+          </span>
+        </span>
+        {notice && (
+          <span
+            role="status"
+            className="ml-auto min-w-0 text-right break-words"
+          >
+            {notice}
+          </span>
+        )}
+      </div>
       <form
         className="chat-composer"
         aria-label="消息输入区"
@@ -90,17 +112,6 @@ export function ChatComposer({
           </button>
         </div>
       </form>
-      <div className="chat-composer-context">
-        <span className="flex min-w-0 items-center gap-1.5" title={path}>
-          <Folder size={12} className="shrink-0" />
-          <span className="truncate">
-            {path.split(/[\\/]/).filter(Boolean).at(-1) || path}
-          </span>
-        </span>
-        <span className="shrink-0 text-[10px]">
-          Enter 发送 · Shift+Enter 换行
-        </span>
-      </div>
     </div>
   );
 }

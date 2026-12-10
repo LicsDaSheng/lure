@@ -1390,7 +1390,7 @@ body {
   justify-content: space-between;
   gap: 1rem;
   min-width: 0;
-  padding: 0.5rem 0.5rem 0;
+  padding: 0 0.5rem 0.5rem;
   color: var(--muted-foreground);
   font-size: 11px;
 }

@@ -211,14 +211,6 @@ export function ChatPane({
               </Button>
             )}
             <div className="mx-auto max-w-[46rem]">
-              {session?.notice && (
-                <p
-                  role="status"
-                  className="mb-2 text-xs leading-5 text-muted-foreground"
-                >
-                  {session.notice}
-                </p>
-              )}
               {(session?.error || session?.status === "exited") && (
                 <div
                   role="alert"
@@ -245,6 +237,7 @@ export function ChatPane({
               )}
               <ChatComposer
                 path={path}
+                notice={session?.notice}
                 active={active}
                 draft={session?.draft ?? ""}
                 ready={ready && !session?.modelSwitching}

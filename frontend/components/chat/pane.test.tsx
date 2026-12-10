@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { ChatSessions, type ChatBridge, type ChatEvent } from "../../lib/chat";
 import { ChatPane } from "./pane";
@@ -447,6 +448,29 @@ it("阅读旧执行记录时保留阅读位置，流式更新不把用户拉回�
   expect(viewport.scrollTop).toBe(600);
   await s.sessions.close("/a");
 });
+it("输入框上方同一行左侧显示项目、右侧显示额度，不显示快捷键说明", async () => {
+  const s = setup();
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "extension_ui_request",
+      method: "setStatus",
+      statusText: "Codex 周 85%",
+    },
+  });
+  const context = screen.getByRole("group", { name: "当前项目与状态" });
+  const project = screen.getByTitle("/a");
+  const status = within(context).getByRole("status");
+  const form = screen.getByRole("form", { name: "消息输入区" });
+  expect(context.firstElementChild).toBe(project);
+  expect(context.lastElementChild).toBe(status);
+  expect(status.textContent).toBe("Codex 周 85%");
+  expect(context.nextElementSibling).toBe(form);
+  expect(s.container.textContent).not.toContain("Enter 发送");
+  expect(s.container.textContent).not.toContain("Shift+Enter 换行");
+  await s.sessions.close("/a");
+});
+
 it("额度状态在页面显示为可读纯文本，而不是终端颜色码", async () => {
   const s = setup();
   s.receive({
