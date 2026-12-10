@@ -111,6 +111,8 @@ export interface ChatSession {
   status: "starting" | "loading" | "ready" | "error" | "exited" | "stopping";
   alive: boolean;
   busy: boolean;
+  steering?: string;
+  steerError?: string;
   items: ChatItem[];
   requests: UiRequest[];
   draft: string;
@@ -372,6 +374,10 @@ export class ChatSessions {
       () => {
         if (this.entries.get(path) !== s || !s.pending.has(id)) return;
         s.pending.delete(id);
+        if (type === "steer") {
+          this.finishSteer(path, s, "响应超时，接收状态未确认，不会自动重发");
+          return;
+        }
         if (modelCommand(type)) {
           this.modelFailure(
             path,
@@ -400,8 +406,12 @@ export class ChatSessions {
       await this.bridge.send(s.id, { ...command, id });
     } catch (error) {
       clearTimeout(timer);
-      s.pending.delete(id);
-      if (this.entries.get(path) !== s) return;
+      const wasPending = s.pending.delete(id);
+      if (this.entries.get(path) !== s || !wasPending) return;
+      if (type === "steer") {
+        this.finishSteer(path, s, String(error));
+        return;
+      }
       if (modelCommand(type)) {
         this.modelFailure(path, s, type, String(error));
         return;
@@ -409,6 +419,12 @@ export class ChatSessions {
       if (item) this.patch(s, item, { delivery: "failed" });
       this.fail(path, s, error);
     }
+  }
+  private finishSteer(path: string, s: ChatSession, error?: string) {
+    if (!error && s.draft === s.steering) s.draft = "";
+    s.steering = undefined;
+    s.steerError = error ? `补充消息发送失败：${error}` : undefined;
+    this.notify(path, false);
   }
   private patch(s: ChatSession, id: string, change: Partial<ChatItem>) {
     s.items = s.items.map((item) =>
@@ -426,6 +442,17 @@ export class ChatSessions {
       if (!pending) return;
       clearTimeout(pending.timer);
       s.pending.delete(id!);
+      if (pending.type === "steer") {
+        // 正文等待 Pi 的 user 消息事件；确认只代表 Pi 接收了请求。
+        this.finishSteer(
+          path,
+          s,
+          event.success === true
+            ? undefined
+            : text(event.error) || "Pi 拒绝了请求",
+        );
+        return;
+      }
       if (event.success !== true) {
         if (modelCommand(pending.type)) {
           this.modelFailure(
@@ -835,6 +862,8 @@ export class ChatSessions {
     // 已经展示的确认仍然可操作；不能在切换时自动批准或隐藏。
     for (const pending of s.pending.values()) clearTimeout(pending.timer);
     s.pending.clear();
+    s.steering = undefined;
+    s.steerError = undefined;
     s.modelsLoading = false;
     s.modelSwitching = false;
     s.modelRevision++;
@@ -950,13 +979,22 @@ export class ChatSessions {
     const s = this.entries.get(path);
     if (
       !s ||
+      !s.alive ||
       s.status !== "ready" ||
-      s.busy ||
+      s.operation ||
+      s.steering !== undefined ||
       s.modelSwitching ||
       s.requests.length ||
       !message.trim()
     )
       return;
+    s.steerError = undefined;
+    if (s.busy) {
+      s.steering = message;
+      this.notify(path, false);
+      await this.request(path, s, { type: "steer", message });
+      return;
+    }
     const id = crypto.randomUUID();
     s.items = [
       ...s.items,
@@ -1010,6 +1048,8 @@ export class ChatSessions {
     for (const pending of s.pending.values()) clearTimeout(pending.timer);
     for (const timer of s.expiry.values()) clearTimeout(timer);
     s.pending.clear();
+    s.steering = undefined;
+    s.steerError = undefined;
     s.modelsLoading = false;
     s.modelSwitching = false;
     s.expiry.clear();

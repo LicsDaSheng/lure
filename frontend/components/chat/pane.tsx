@@ -238,9 +238,17 @@ export function ChatPane({
               <ChatComposer
                 path={path}
                 notice={session?.notice}
+                steerError={session?.steerError}
                 active={active}
                 draft={session?.draft ?? ""}
-                ready={ready && !session?.modelSwitching}
+                ready={
+                  ready &&
+                  !!session?.alive &&
+                  !session.operation &&
+                  !session.modelSwitching &&
+                  session.steering === undefined &&
+                  !session.requests.length
+                }
                 busy={busy || !!session?.requests.length}
                 alive={!!session?.alive && !session?.operation}
                 modelPicker={

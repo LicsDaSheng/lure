@@ -1355,6 +1355,12 @@ body {
   font-weight: 500;
   padding-left: 0.25rem;
 }
+.chat-composer-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  margin-left: auto;
+}
 .chat-submit {
   display: flex;
   align-items: center;
@@ -1362,7 +1368,6 @@ body {
   flex-shrink: 0;
   width: 32px;
   height: 32px;
-  margin-left: auto;
   border-radius: 50%;
   background: var(--primary);
   color: var(--primary-foreground);
@@ -1372,6 +1377,13 @@ body {
 }
 .chat-submit:hover:not(:disabled) {
   background: var(--primary-hover);
+}
+.chat-stop:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.chat-stop:hover:not(:disabled) {
+  background: var(--hover);
 }
 .chat-submit:active:not(:disabled) {
   transform: scale(0.95);
@@ -1554,7 +1566,7 @@ body {
   min-width: 0;
   max-width: calc(100% - 48px);
 }
-.chat-model-picker + .chat-submit {
+.chat-model-picker + .chat-composer-actions {
   margin-left: 0;
 }
 .chat-model-trigger {

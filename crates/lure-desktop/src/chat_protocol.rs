@@ -19,6 +19,10 @@ pub(crate) enum ChatCommand {
         id: String,
         message: String,
     },
+    Steer {
+        id: String,
+        message: String,
+    },
     Abort {
         id: String,
     },
@@ -47,12 +51,8 @@ pub(crate) enum ChatCommand {
 impl ChatCommand {
     pub(crate) fn into_record(self) -> Result<Value, BridgeError> {
         let record = match self {
-            Self::Prompt { id, message } => {
-                if message.trim().is_empty() || message.len() > 1024 * 1024 {
-                    return Err(BridgeError::Invalid("消息为空或超过 1 MiB".into()));
-                }
-                json!({"type":"prompt","id":id,"message":message})
-            }
+            Self::Prompt { id, message } => message_record("prompt", &id, &message)?,
+            Self::Steer { id, message } => message_record("steer", &id, &message)?,
             Self::Abort { id } => json!({"type":"abort","id":id}),
             Self::GetState { id } => json!({"type":"get_state","id":id}),
             Self::GetAvailableModels { id } => json!({"type":"get_available_models","id":id}),
@@ -102,9 +102,28 @@ impl ChatCommand {
         Ok(record)
     }
 }
+fn message_record(kind: &str, id: &str, message: &str) -> Result<Value, BridgeError> {
+    if message.trim().is_empty() || message.len() > 1024 * 1024 {
+        return Err(BridgeError::Invalid("消息为空或超过 1 MiB".into()));
+    }
+    Ok(json!({"type":kind,"id":id,"message":message}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn steer_preserves_rpc_fields_and_rejects_invalid_messages() {
+        let value = json!({"type":"steer","id":"steer-1","message":"补充\n要求"});
+        let command: ChatCommand = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(command.into_record().unwrap(), value);
+        for message in [" \n".into(), "界".repeat(350_000)] {
+            let command: ChatCommand =
+                serde_json::from_value(json!({"type":"steer","id":"x","message":message})).unwrap();
+            assert!(command.into_record().is_err());
+        }
+    }
+
     #[test]
     fn model_commands_preserve_rpc_fields_and_reject_empty_identity() {
         for value in [

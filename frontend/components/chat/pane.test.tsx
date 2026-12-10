@@ -156,6 +156,142 @@ it("就绪后发送消息，组合输入不提交；工具和流式回复可见"
   expect(s.props.onClose).toHaveBeenCalledOnce();
   await s.sessions.close("/a");
 });
+it("Pi 工作时用 Enter 或按钮发送补充消息，仍可停止生成", async () => {
+  const s = setup();
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(input, { target: { value: "检查项目" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  s.receive({ kind: "rpc", record: { type: "agent_start" } });
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "message_start",
+      message: { role: "user", content: "检查项目", timestamp: 100 },
+    },
+  });
+  fireEvent.change(input, { target: { value: "先检查测试" } });
+  const commands = () =>
+    vi.mocked(s.bridge.send).mock.calls.map(([, command]) => command);
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  expect(commands().some(({ type }) => type === "steer")).toBe(false);
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const steering = commands().filter(({ type }) => type === "steer");
+  expect(steering).toEqual([
+    { type: "steer", id: expect.any(String), message: "先检查测试" },
+  ]);
+  expect(input.value).toBe("先检查测试");
+  expect(screen.queryByText("先检查测试", { selector: "p" })).toBeNull();
+  fireEvent.change(input, { target: { value: "再汇总结果" } });
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      id: steering[0].id,
+      command: "steer",
+      success: true,
+    },
+  });
+  expect(input.value).toBe("再汇总结果");
+  const message = { role: "user", content: "先检查测试", timestamp: 123 };
+  for (const type of ["message_start", "message_end"])
+    s.receive({ kind: "rpc", record: { type, message } });
+  expect(screen.getAllByText("先检查测试")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "发送补充消息" }));
+  expect(commands().at(-1)).toMatchObject({
+    type: "steer",
+    message: "再汇总结果",
+  });
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      id: commands().at(-1)?.id,
+      command: "steer",
+      success: true,
+    },
+  });
+  expect(input.value).toBe("");
+  expect(commands().filter(({ type }) => type === "prompt")).toHaveLength(1);
+  expect(screen.getByText("检查项目")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "停止" }));
+  expect(commands().some(({ type }) => type === "abort")).toBe(true);
+  await s.sessions.close("/a");
+});
+it("补充消息被 Pi 拒绝时保留草稿，不把当前对话标为断开", async () => {
+  const s = setup();
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+  s.receive({ kind: "rpc", record: { type: "agent_start" } });
+  fireEvent.change(input, { target: { value: "补充要求" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const send = vi.mocked(s.bridge.send);
+  const command = send.mock.lastCall?.[1];
+  expect(command?.type).toBe("steer");
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      id: command?.id,
+      command: "steer",
+      success: false,
+      error: "Pi 已空闲",
+    },
+  });
+  expect(screen.getByRole("alert").textContent).toContain("Pi 已空闲");
+  expect(input.value).toBe("补充要求");
+  expect(screen.queryByRole("button", { name: "重新连接" })).toBeNull();
+  expect(
+    send.mock.calls.filter(([, command]) => command.type === "steer"),
+  ).toHaveLength(1);
+  s.receive({ kind: "rpc", record: { type: "agent_end" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(send.mock.lastCall?.[1]).toMatchObject({
+    type: "prompt",
+    message: "补充要求",
+  });
+  await s.sessions.close("/a");
+});
+it("补充消息响应超时后不自动重发，迟到响应不清除草稿", async () => {
+  vi.useFakeTimers();
+  const s = setup();
+  try {
+    s.receive({
+      kind: "rpc",
+      record: {
+        type: "response",
+        command: "get_available_models",
+        success: true,
+      },
+    });
+    s.receive({ kind: "rpc", record: { type: "agent_start" } });
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(input, { target: { value: "等待确认的补充消息" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const send = vi.mocked(s.bridge.send);
+    const command = send.mock.lastCall?.[1];
+    expect(command?.type).toBe("steer");
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(screen.getByRole("alert").textContent).toContain("接收状态未确认");
+    s.receive({
+      kind: "rpc",
+      record: {
+        type: "response",
+        id: command?.id,
+        command: "steer",
+        success: true,
+      },
+    });
+    expect(input.value).toBe("等待确认的补充消息");
+    expect(s.sessions.get("/a")).toMatchObject({ status: "ready", busy: true });
+    expect(
+      send.mock.calls.filter(([, command]) => command.type === "steer"),
+    ).toHaveLength(1);
+  } finally {
+    await s.sessions.close("/a");
+    vi.useRealTimers();
+  }
+});
 it("切换可见性不重启对话，退出可重新连接并保留草稿", async () => {
   const s = setup();
   fireEvent.change(screen.getByRole("textbox"), {

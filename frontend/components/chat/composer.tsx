@@ -12,8 +12,10 @@ export function ChatComposer({
   onStop,
   modelPicker,
   notice,
+  steerError,
 }: {
   notice?: string;
+  steerError?: string;
   modelPicker?: ReactNode;
   draft: string;
   path: string;
@@ -26,6 +28,8 @@ export function ChatComposer({
   onStop: () => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
+  const canSend = ready && !!draft.trim();
+  const sendLabel = busy ? "发送补充消息" : "发送";
   useLayoutEffect(() => {
     const node = input.current;
     if (!node || !active) return;
@@ -57,19 +61,26 @@ export function ChatComposer({
           </span>
         )}
       </div>
+      {steerError && (
+        <p role="alert" className="break-words px-2 pb-2 text-xs text-error">
+          {steerError}
+        </p>
+      )}
       <form
         className="chat-composer"
         aria-label="消息输入区"
         onSubmit={(event) => {
           event.preventDefault();
-          onSend();
+          if (canSend) onSend();
         }}
       >
         <textarea
           ref={input}
           data-chat-input
           aria-label="发送给 Pi 的消息"
-          placeholder="向 Pi 提问，或描述你想完成的任务…"
+          placeholder={
+            busy ? "补充当前任务的要求…" : "向 Pi 提问，或描述你想完成的任务…"
+          }
           className="chat-composer-input"
           rows={2}
           value={draft}
@@ -82,7 +93,7 @@ export function ChatComposer({
               event.nativeEvent.keyCode !== 229
             ) {
               event.preventDefault();
-              onSend();
+              if (canSend) onSend();
             }
           }}
         />
@@ -96,20 +107,29 @@ export function ChatComposer({
               </span>
             </span>
           )}
-          <button
-            type={busy ? "button" : "submit"}
-            className="chat-submit"
-            aria-label={busy ? "停止" : "发送"}
-            title={busy ? "停止生成" : "发送消息"}
-            disabled={busy ? !alive : !ready || !draft.trim()}
-            onClick={busy ? onStop : undefined}
-          >
-            {busy ? (
-              <Square size={13} fill="currentColor" />
-            ) : (
-              <ArrowUp size={17} />
+          <div className="chat-composer-actions">
+            {busy && (
+              <button
+                type="button"
+                className="chat-submit chat-stop"
+                aria-label="停止"
+                title="停止生成"
+                disabled={!alive}
+                onClick={onStop}
+              >
+                <Square size={13} fill="currentColor" />
+              </button>
             )}
-          </button>
+            <button
+              type="submit"
+              className="chat-submit"
+              aria-label={sendLabel}
+              title={busy ? sendLabel : "发送消息"}
+              disabled={!canSend}
+            >
+              <ArrowUp size={17} />
+            </button>
+          </div>
         </div>
       </form>
     </div>
