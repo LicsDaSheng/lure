@@ -81,6 +81,18 @@ function setup() {
     receive: (event: ChatEvent) => act(() => receive(event)),
   };
 }
+it("正文与输入区使用居中的宽屏自适应容器", () => {
+  const { container } = setup();
+  const content = container.querySelector(".chat-viewport > div");
+  const composer = screen
+    .getByRole("textbox", { name: "发送给 Pi 的消息" })
+    .closest(".mx-auto");
+  for (const region of [content, composer]) {
+    expect(region?.classList.contains("max-w-[72rem]")).toBe(true);
+    expect(region?.classList.contains("w-full")).toBe(true);
+    expect(region?.classList.contains("mx-auto")).toBe(true);
+  }
+});
 it("就绪后发送消息，组合输入不提交；工具和流式回复可见", async () => {
   const s = setup();
   const input = screen.getByRole("textbox", { name: "发送给 Pi 的消息" });

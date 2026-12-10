@@ -161,7 +161,7 @@ export function ChatPane({
               setAway(!following.current);
             }}
           >
-            <div className="mx-auto w-full max-w-[46rem]">
+            <div className="mx-auto w-full max-w-[72rem]">
               {ready && !session?.items.length && (
                 <div className="flex min-h-52 items-center justify-center">
                   <p className="text-xl font-medium text-foreground">
@@ -210,7 +210,7 @@ export function ChatPane({
                 回到最新消息
               </Button>
             )}
-            <div className="mx-auto max-w-[46rem]">
+            <div className="mx-auto w-full max-w-[72rem]">
               {(session?.error || session?.status === "exited") && (
                 <div
                   role="alert"
