@@ -23,7 +23,6 @@ export function ChatPane({
   sessions,
   initialDraft,
   onClose,
-  onCloseProject,
   onError,
 }: {
   path: string;
@@ -33,7 +32,6 @@ export function ChatPane({
   sessions: ChatSessions;
   initialDraft?: string;
   onClose: () => void;
-  onCloseProject?: () => void;
   onError: (message: string) => void;
 }) {
   const key = reference ? JSON.stringify([path, reference]) : path;
@@ -146,15 +144,10 @@ export function ChatPane({
                           ? "已休眠"
                           : "连接异常"}
           </span>
-          {onCloseProject && (
-            <Button variant="ghost" size="sm" onClick={onCloseProject}>
-              关闭项目
-            </Button>
-          )}
           <Button
             variant="ghost"
             size="icon"
-            title={reference ? "关闭会话" : "关闭项目工作区"}
+            title={reference ? "关闭会话" : "关闭对话"}
             aria-label={reference ? "关闭会话" : "关闭对话并返回首页"}
             disabled={session?.status === "stopping"}
             onClick={onClose}

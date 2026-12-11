@@ -25,7 +25,6 @@ const fixtures = vi.hoisted(() => ({
   inspectDraft: vi.fn(),
   discardDraft: vi.fn(),
   closeAll: vi.fn(),
-  closeProject: vi.fn(),
   proxy: vi.fn(),
   add: vi.fn(),
   open: vi.fn(),
@@ -53,7 +52,6 @@ vi.mock("./lib/bridge", () => ({
 vi.mock("./lib/managed-chat-bridge", () => ({
   queryHistory: fixtures.history,
   closeChats: fixtures.closeAll,
-  closeProjectChats: fixtures.closeProject,
   createManagedBridge: () => {
     let update = (_: { project: string; busy: boolean }[]) => {};
     const active = new Map<string, { project: string; busy: boolean }>();
@@ -169,7 +167,6 @@ beforeEach(() => {
   fixtures.chatStart.mockReset().mockResolvedValue(undefined);
   fixtures.chatStop.mockReset().mockResolvedValue(undefined);
   fixtures.closeAll.mockReset().mockResolvedValue(undefined);
-  fixtures.closeProject.mockReset().mockResolvedValue(undefined);
   fixtures.proxy.mockResolvedValue(undefined);
   fixtures.list.mockResolvedValue(fixtures.projects);
   fixtures.history.mockImplementation(async (path: string) => ({
@@ -854,6 +851,12 @@ it("新建会话只打开草稿，首次提交前保存输入并且连点只提�
   fireEvent.click(send);
   await waitFor(() => expect(fixtures.sendDraft).toHaveBeenCalledTimes(1));
   expect(fixtures.sendDraft).toHaveBeenCalledWith("/a", expect.any(String), 1);
+  const discard = screen.getByRole<HTMLButtonElement>("button", {
+    name: "放弃草稿：新会话",
+  });
+  expect(discard.disabled).toBe(true);
+  fireEvent.click(discard);
+  expect(fixtures.discardDraft).not.toHaveBeenCalled();
   await act(async () => complete());
 });
 
@@ -872,7 +875,9 @@ it("重新打开项目可以进入持久化草稿，送达待核对时不自动�
   fireEvent.click(
     await screen.findByRole("button", { name: "打开项目 Alpha" }),
   );
-  fireEvent.click(await screen.findByRole("button", { name: /未确认内容/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "未确认内容 送达待核对" }),
+  );
   const input = await screen.findByDisplayValue("未确认内容");
   expect(input.hasAttribute("readonly")).toBe(true);
   expect(fixtures.sendDraft).not.toHaveBeenCalled();
@@ -905,4 +910,133 @@ it("加载草稿状态失败时可重试，加载成功后恢复输入", async (
       "恢复后输入",
     ),
   );
+});
+
+it("项目工作区不提供关闭项目，仍可关闭当前会话", async () => {
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  expect(screen.queryByRole("button", { name: "关闭项目" })).toBeNull();
+  await enterSaved();
+  expect(screen.queryByRole("button", { name: "关闭项目" })).toBeNull();
+  expect(screen.getByRole("button", { name: "关闭会话" })).toBeDefined();
+});
+
+it("从侧栏放弃正在编辑的草稿，等待写入结束后删除最新版本", async () => {
+  fixtures.listDrafts.mockResolvedValue([
+    { id: "draft-a", title: "草稿甲", status: "editing" },
+  ]);
+  let finishSave!: () => void;
+  fixtures.saveDraft.mockImplementation(
+    (_path, id, version, text) =>
+      new Promise((resolve) => {
+        finishSave = () => {
+          const saved = {
+            id,
+            version: version + 1,
+            text,
+            images: [],
+            status: "editing",
+          };
+          fixtures.loadDraft.mockResolvedValue(saved);
+          resolve(saved);
+        };
+      }),
+  );
+  fixtures.discardDraft.mockImplementation(async () => {
+    fixtures.listDrafts.mockResolvedValue([]);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  const row = (
+    await screen.findByRole("button", { name: /草稿甲 本地草稿/ })
+  ).closest("li")!;
+  fireEvent.click(within(row).getByRole("button", { name: /草稿甲 本地草稿/ }));
+  const pane = screen.getByRole("region", { name: "新建会话草稿" });
+  expect(
+    within(pane).queryByRole("button", { name: /放弃草稿|关闭项目/ }),
+  ).toBeNull();
+  const input = within(pane).getByRole("textbox", { name: "发送给 Pi 的消息" });
+  await waitFor(() => expect(input.hasAttribute("readonly")).toBe(false));
+  fireEvent.change(input, { target: { value: "刚写的内容" } });
+  fireEvent.click(
+    within(row).getByRole("button", { name: "放弃草稿：草稿甲" }),
+  );
+  expect(fixtures.discardDraft).not.toHaveBeenCalled();
+  expect(input.hasAttribute("readonly")).toBe(true);
+  await act(async () => finishSave());
+  expect(fixtures.discardDraft).toHaveBeenCalledExactlyOnceWith(
+    "/a",
+    "draft-a",
+    1,
+  );
+  expect(screen.getByRole("region", { name: "项目工作区" })).toBeDefined();
+  expect(screen.queryByText("草稿甲")).toBeNull();
+});
+
+it("可放弃未打开的草稿，不打断当前会话；送达待核对草稿不可放弃", async () => {
+  const pending = { id: "draft-b", title: "待核对内容", status: "pending" };
+  fixtures.listDrafts.mockResolvedValue([
+    { id: "draft-a", title: "草稿甲", status: "editing" },
+    pending,
+  ]);
+  fixtures.discardDraft.mockImplementation(async () => {
+    fixtures.listDrafts.mockResolvedValue([pending]);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  await enterSaved();
+  const pane = screen.getByRole("region", { name: "Pi 对话" });
+  expect(
+    (
+      await screen.findByRole<HTMLButtonElement>("button", {
+        name: "放弃草稿：待核对内容",
+      })
+    ).disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "放弃草稿：草稿甲" }));
+  await waitFor(() => expect(screen.queryByText("草稿甲")).toBeNull());
+  expect(fixtures.discardDraft).toHaveBeenCalledExactlyOnceWith(
+    "/a",
+    "draft-a",
+    0,
+  );
+  expect(screen.getByRole("region", { name: "Pi 对话" })).toBe(pane);
+  expect(fixtures.chatStop).not.toHaveBeenCalled();
+});
+
+it("放弃草稿失败时保留草稿条目与当前输入，可重试", async () => {
+  fixtures.listDrafts.mockResolvedValue([
+    { id: "draft-a", title: "草稿甲", status: "editing" },
+  ]);
+  fixtures.loadDraft.mockResolvedValue({
+    id: "draft-a",
+    version: 3,
+    text: "草稿甲",
+    images: [],
+    status: "editing",
+  });
+  fixtures.discardDraft.mockRejectedValueOnce(new Error("磁盘不可写"));
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开项目 Alpha" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "草稿甲 本地草稿" }),
+  );
+  const input = await screen.findByDisplayValue("草稿甲");
+  const discard = screen.getByRole<HTMLButtonElement>("button", {
+    name: "放弃草稿：草稿甲",
+  });
+  fireEvent.click(discard);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "磁盘不可写",
+  );
+  expect(screen.getByDisplayValue("草稿甲")).toBe(input);
+  expect(discard.disabled).toBe(false);
 });

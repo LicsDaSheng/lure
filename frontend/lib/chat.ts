@@ -488,15 +488,6 @@ export class ChatSessions {
     await opening;
     return session;
   }
-  discardProject(project: string) {
-    for (const [key, session] of this.entries)
-      if (session.target?.project === project) {
-        this.clearPending(session);
-        for (const image of session.images)
-          void this.bridge.releaseImage?.(image.id).catch(() => {});
-        this.entries.delete(key);
-      }
-  }
   async open(path: string, target?: { project: string; reference: string }) {
     if (this.entries.has(path)) return;
     const s: ChatSession = {
@@ -1115,7 +1106,7 @@ export class ChatSessions {
         "setHeader",
       ].includes(method)
     ) {
-      s.notice = `对话模式不支持扩展交互「${method || "未知"}」，已取消；可关闭项目后使用终端模式。`;
+      s.notice = `对话模式不支持扩展交互「${method || "未知"}」，已取消。`;
       if (id)
         void this.bridge
           .send(s.id, { type: "extension_ui_response", id, cancelled: true })

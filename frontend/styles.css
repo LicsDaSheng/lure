@@ -1041,6 +1041,12 @@ body {
   padding: 12px 9px;
   border-radius: 12px;
 }
+.history-draft-item {
+  padding-right: 44px;
+}
+.history-draft-item strong {
+  display: block;
+}
 .history-item:hover:not(:disabled) {
   background: var(--hover);
 }

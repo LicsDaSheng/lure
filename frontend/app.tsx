@@ -25,11 +25,8 @@ import {
 import { DraftPane } from "./components/chat/draft-pane";
 import { ChatPane } from "./components/chat/pane";
 import { ChatSessions, type SessionSummary } from "./lib/chat";
-import {
-  createManagedBridge,
-  closeChats,
-  closeProjectChats,
-} from "./lib/managed-chat-bridge";
+import { createManagedBridge, closeChats } from "./lib/managed-chat-bridge";
+import { discardEditingDraft, runDraftOperation } from "./lib/draft-operations";
 import {
   addProject,
   listProjects,
@@ -222,30 +219,6 @@ export function App() {
     } finally {
       proxyTransition.current = false;
       setProxySwitching(false);
-    }
-  };
-  const close = async (path: string) => {
-    if (proxyTransition.current || transitions.current.has(path)) return;
-    transitions.current.add(path);
-    try {
-      if (
-        projectBusy(path) &&
-        !(await ask("关闭项目会停止该项目中的所有 Pi 任务。继续？", "关闭项目"))
-      )
-        return;
-      await closeProjectChats(path);
-      chats.discardProject(path);
-      select((all) =>
-        Object.fromEntries(
-          Object.entries(all).filter(([project]) => project !== path),
-        ),
-      );
-      setOpened((paths) => paths.filter((value) => value !== path));
-      setActive((current) => (current === path ? null : current));
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      transitions.current.delete(path);
     }
   };
   const status = (path: string) => {
@@ -460,6 +433,17 @@ export function App() {
             onDraft={(id) =>
               selectDraft((all) => ({ ...all, [current.path]: id }))
             }
+            onDiscardDraft={(id) =>
+              runDraftOperation(id, async () => {
+                await discardEditingDraft(current.path, id);
+                selectDraft((all) =>
+                  all[current.path] === id
+                    ? { ...all, [current.path]: undefined }
+                    : all,
+                );
+                updateDrafts();
+              })
+            }
             disabled={proxySwitching}
             onSelect={(item: SessionSummary) => {
               const hadDraft = !!draftSelection[current.path];
@@ -511,11 +495,6 @@ export function App() {
                 updateDrafts();
                 updateHistory();
               }}
-              onDiscard={() => {
-                selectDraft((all) => ({ ...all, [current.path]: undefined }));
-                updateDrafts();
-              }}
-              onCloseProject={() => void close(current.path)}
             />
           )}
           {current &&
@@ -528,7 +507,6 @@ export function App() {
                 projectName={current.name}
                 active
                 sessions={chats}
-                onCloseProject={() => void close(current.path)}
                 onClose={() => {
                   const key = JSON.stringify([
                     current.path,
@@ -570,12 +548,6 @@ export function App() {
                 aria-label="项目工作区"
               >
                 <p>从左侧新建会话或选择已保存的 Pi 会话</p>
-                <Button
-                  variant="outline"
-                  onClick={() => void close(current.path)}
-                >
-                  关闭项目
-                </Button>
               </section>
             )}
         </main>

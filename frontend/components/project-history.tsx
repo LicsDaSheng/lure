@@ -6,9 +6,11 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import type { Project } from "../lib/bridge";
 import type { SessionList, SessionSummary } from "../lib/chat";
+import { useDraftOperations } from "../lib/draft-operations";
 import { listDrafts, type DraftSummary } from "../lib/local-drafts";
 import { queryHistory } from "../lib/managed-chat-bridge";
 import { HistoryLoading } from "./history-loading";
@@ -20,6 +22,7 @@ export function ProjectHistory({
   onSelect,
   onNew,
   onDraft,
+  onDiscardDraft,
   currentDraft,
   draftRevision,
   historyRevision,
@@ -31,12 +34,19 @@ export function ProjectHistory({
   disabled: boolean;
   onNew: () => void;
   onDraft: (id: string) => void;
+  onDiscardDraft: (id: string) => Promise<void>;
   currentDraft?: string;
   draftRevision: number;
   historyRevision: number;
 }) {
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [draftError, setDraftError] = useState("");
+  const [discardError, setDiscardError] = useState("");
+  const operations = useDraftOperations();
+  const draftRows: DraftSummary[] =
+    currentDraft && !drafts.some((draft) => draft.id === currentDraft)
+      ? [{ id: currentDraft, title: "", status: "editing" }, ...drafts]
+      : drafts;
   const [search, setSearch] = useState("");
   const [cursors, setCursors] = useState<string[]>([]);
   const [page, setPage] = useState<SessionList>();
@@ -124,14 +134,19 @@ export function ProjectHistory({
           无法读取草稿：{draftError}
         </p>
       )}
-      {!!drafts.length && (
+      {discardError && (
+        <p className="history-notice text-error" role="alert">
+          无法放弃草稿：{discardError}
+        </p>
+      )}
+      {!!draftRows.length && (
         <ul aria-label="本地草稿" className="max-h-28 overflow-y-auto">
-          {drafts.map((draft) => (
-            <li key={draft.id}>
+          {draftRows.map((draft) => (
+            <li key={draft.id} className="relative">
               <button
-                className="history-item"
+                className="history-item history-draft-item"
                 type="button"
-                disabled={disabled}
+                disabled={disabled || operations.has(draft.id)}
                 aria-current={currentDraft === draft.id ? "true" : undefined}
                 onClick={() => onDraft(draft.id)}
               >
@@ -147,6 +162,26 @@ export function ProjectHistory({
                   </p>
                 </div>
               </button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2"
+                aria-label={`放弃草稿：${draft.title || "新会话"}`}
+                title="放弃草稿"
+                disabled={
+                  disabled ||
+                  operations.has(draft.id) ||
+                  draft.status !== "editing"
+                }
+                onClick={() => {
+                  setDiscardError("");
+                  void onDiscardDraft(draft.id).catch((reason) =>
+                    setDiscardError(String(reason)),
+                  );
+                }}
+              >
+                <Trash2 />
+              </Button>
             </li>
           ))}
         </ul>

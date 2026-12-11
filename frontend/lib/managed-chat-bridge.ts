@@ -25,8 +25,6 @@ export function queryHistory(
     search,
   });
 }
-export const closeProjectChats = (path: string) =>
-  invoke("close_project_chats", { path });
 export const closeChats = () => invoke("close_chats");
 
 export function createManagedBridge() {

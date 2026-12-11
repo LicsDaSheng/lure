@@ -75,22 +75,6 @@ pub(crate) fn touch_chat(id: String, desktop: State<'_, Arc<Desktop>>) -> Result
 }
 
 #[tauri::command]
-pub(crate) async fn close_project_chats(
-    path: PathBuf,
-    desktop: State<'_, Arc<Desktop>>,
-) -> Result<(), BridgeError> {
-    let desktop = desktop.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let project = path
-            .canonicalize()
-            .map_err(|error| BridgeError::Invalid(error.to_string()))?;
-        desktop.managed.close(None, Some(&project))
-    })
-    .await
-    .map_err(|error| BridgeError::Invalid(error.to_string()))?
-}
-
-#[tauri::command]
 pub(crate) async fn close_chats(desktop: State<'_, Arc<Desktop>>) -> Result<(), BridgeError> {
     let desktop = desktop.inner().clone();
     let result = tauri::async_runtime::spawn_blocking({

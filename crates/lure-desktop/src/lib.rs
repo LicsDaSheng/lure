@@ -178,7 +178,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             chat_commands::managed_send,
             chat_commands::poll_chats,
             chat_commands::touch_chat,
-            chat_commands::close_project_chats,
             chat_commands::close_chats,
             initialize_desktop,
             list_projects,

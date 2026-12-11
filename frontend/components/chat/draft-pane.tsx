@@ -19,11 +19,15 @@ import {
   sendDraft,
   type LocalDraft,
 } from "../../lib/local-drafts";
+import {
+  draftOperationInProgress,
+  runDraftOperation,
+  unsaved,
+  useDraftOperations,
+  writes,
+} from "../../lib/draft-operations";
 
 const encoder = new TextEncoder();
-// 仅保留尚未落盘的最新输入，写入成功即释放；切换项目不会丢掉正在保存的内容。
-const unsaved = new Map<string, string>();
-const writes = new Map<string, Promise<void>>();
 
 export function DraftPane({
   id,
@@ -33,8 +37,6 @@ export function DraftPane({
   disabled,
   onChanged,
   onConfirmed,
-  onDiscard,
-  onCloseProject,
 }: {
   id: string;
   path: string;
@@ -43,22 +45,18 @@ export function DraftPane({
   disabled: boolean;
   onChanged: () => void;
   onConfirmed: (reference: string) => void;
-  onDiscard: () => void;
-  onCloseProject: () => void;
 }) {
   const [draft, setDraft] = useState<LocalDraft>();
   const [loadAttempt, retryLoad] = useReducer((attempt) => attempt + 1, 0);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const busy = useDraftOperations().has(id);
   const latest = useRef("");
   const row = useRef<LocalDraft | undefined>(undefined);
   const writing = useRef<Promise<void> | undefined>(undefined);
-  const operation = useRef(false);
-  const checking = useRef(false);
   const mounted = useRef(false);
-  const callbacks = useRef({ onChanged, onConfirmed, onDiscard });
-  callbacks.current = { onChanged, onConfirmed, onDiscard };
+  const callbacks = useRef({ onChanged, onConfirmed });
+  callbacks.current = { onChanged, onConfirmed };
   const git = useProjectGit(path, true, 0);
   const apply = (next: LocalDraft) => {
     row.current = next;
@@ -117,7 +115,8 @@ export function DraftPane({
     return pending;
   };
   const edit = (value: string) => {
-    if (operation.current || row.current?.status !== "editing") return;
+    if (draftOperationInProgress(id) || row.current?.status !== "editing")
+      return;
     if (value.length > 64 * 1024 || encoder.encode(value).length > 64 * 1024) {
       setError("草稿最多 64 KiB，已保留原输入。");
       return;
@@ -135,18 +134,15 @@ export function DraftPane({
     });
   };
   const perform = async (task: () => Promise<void>) => {
-    if (operation.current || disabled || !row.current) return;
-    operation.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await task();
-    } catch (reason) {
-      if (mounted.current) setError(String(reason));
-    } finally {
-      operation.current = false;
-      if (mounted.current) setBusy(false);
-    }
+    if (disabled || !row.current) return;
+    await runDraftOperation(id, async () => {
+      setError("");
+      try {
+        await task();
+      } catch (reason) {
+        if (mounted.current) setError(String(reason));
+      }
+    });
   };
   const send = () =>
     void perform(async () => {
@@ -195,25 +191,19 @@ export function DraftPane({
       }
     });
   const check = async () => {
-    if (checking.current) return;
-    checking.current = true;
-    try {
-      const reference = await inspectDraft(path, id);
-      const next = await loadDraft(path, id);
-      if (!mounted.current) return;
-      const previous = row.current?.status;
-      apply(next);
-      if (reference && next.status === "saved") {
-        if (!next.text && !next.images.length)
-          await discardDraft(path, id, next.version);
-        if (mounted.current) callbacks.current.onConfirmed(reference);
-      } else if (next.status === "editing") {
-        if (previous === "pending")
-          setError("Pi 未能提交首条消息，草稿已保留，可重新发送。");
-        callbacks.current.onChanged();
-      }
-    } finally {
-      checking.current = false;
+    const reference = await inspectDraft(path, id);
+    const next = await loadDraft(path, id);
+    if (!mounted.current) return;
+    const previous = row.current?.status;
+    apply(next);
+    if (reference && next.status === "saved") {
+      if (!next.text && !next.images.length)
+        await discardDraft(path, id, next.version);
+      if (mounted.current) callbacks.current.onConfirmed(reference);
+    } else if (next.status === "editing") {
+      if (previous === "pending")
+        setError("Pi 未能提交首条消息，草稿已保留，可重新发送。");
+      callbacks.current.onChanged();
     }
   };
   useEffect(() => {
@@ -221,7 +211,7 @@ export function DraftPane({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const next = () => {
-      void check()
+      void runDraftOperation(id, check)
         .catch((reason) => {
           if (!cancelled && mounted.current) setError(String(reason));
         })
@@ -247,30 +237,6 @@ export function DraftPane({
       <div className="flex h-10 shrink-0 items-center gap-2 px-5 text-xs text-muted-foreground">
         <MessageSquare size={14} />
         <span>新建会话 · 草稿</span>
-        <Button
-          className="ml-auto"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={onCloseProject}
-        >
-          关闭项目
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!draft || busy || pending}
-          onClick={() =>
-            void perform(async () => {
-              await writing.current?.catch(() => {});
-              await discardDraft(path, id, row.current!.version);
-              unsaved.delete(id);
-              if (mounted.current) callbacks.current.onDiscard();
-            })
-          }
-        >
-          放弃草稿
-        </Button>
       </div>
       <div className="grid min-h-0 flex-1 place-items-center px-6 text-center">
         <div>
