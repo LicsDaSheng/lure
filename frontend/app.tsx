@@ -407,7 +407,7 @@ export function App() {
         <Button
           variant="ghost"
           className="app-brand"
-          title="Lure v0.5.0 · 返回项目首页"
+          title="Lure v0.6.0 · 返回项目首页"
           onClick={() => setActive(null)}
         >
           <img src={logoUrl} width={34} height={34} alt="" />

@@ -1,6 +1,6 @@
 {
   "name": "lure",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.11.0",
