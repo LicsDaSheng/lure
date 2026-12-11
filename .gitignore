@@ -35,3 +35,6 @@ crates/lure-desktop/tests/fixtures/pi-terminal.raw
 
 # Tauri 生成的能力 schema
 crates/lure-desktop/gen/
+
+# 不跟踪旧版根目录许可文件
+/THIRD_PARTY_NOTICES.md

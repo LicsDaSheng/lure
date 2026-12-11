@@ -19,7 +19,6 @@ on:
       - "vite.config.ts"
       - "tsconfig.json"
       - "index.html"
-      - "THIRD_PARTY_NOTICES.md"
 
 permissions:
   contents: read
