@@ -68,6 +68,20 @@ impl PiLaunchPlan {
             environment,
         })
     }
+    pub(crate) fn resume_command(self, target: &crate::SessionTarget) -> tokio::process::Command {
+        let mut command = self.rpc_command(Some(target.path()));
+        command
+            .args(["--no-extensions", "--session-dir"])
+            .arg(target.storage());
+        command
+    }
+    pub(crate) fn fresh_command(self, id: &str, storage: &Path) -> tokio::process::Command {
+        let mut command = self.rpc_command(None);
+        command
+            .args(["--no-extensions", "--session-id", id, "--session-dir"])
+            .arg(storage);
+        command
+    }
     pub(crate) fn rpc_command(self, session: Option<&Path>) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(self.executable);
         command

@@ -6,11 +6,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { Folder, House, Moon, Plus, Sun, X, Network } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { SessionHistory } from "./components/session-history";
+import { ProjectHistory } from "./components/project-history";
 import { WindowControls } from "./components/window-controls";
 import { ProjectHome } from "./components/project-home";
 import { ProjectSwitcher } from "./components/project-switcher";
@@ -22,9 +22,14 @@ import {
   DialogDescription,
   DialogTitle,
 } from "./components/ui/dialog";
+import { DraftPane } from "./components/chat/draft-pane";
 import { ChatPane } from "./components/chat/pane";
-import { ChatSessions } from "./lib/chat";
-import { chatBridge } from "./lib/chat-bridge";
+import { ChatSessions, type SessionSummary } from "./lib/chat";
+import {
+  createManagedBridge,
+  closeChats,
+  closeProjectChats,
+} from "./lib/managed-chat-bridge";
 import {
   addProject,
   listProjects,
@@ -41,8 +46,12 @@ export function App() {
   const proxyTransition = useRef(false);
   const [proxyEnabled, setProxy] = useState(false);
   const [proxySwitching, setProxySwitching] = useState(false);
-  const [connectionGeneration, reconnect] = useReducer((n) => n + 1, 0);
-  const chatDrafts = useRef(new Map<string, string>());
+  const [historyRevision, updateHistory] = useReducer((n) => n + 1, 0);
+  const [draftRevision, updateDrafts] = useReducer((n) => n + 1, 0);
+  const [draftSelection, selectDraft] = useState<
+    Record<string, string | undefined>
+  >({});
+  const [selection, select] = useState<Record<string, string>>({});
   const [active, setActive] = useState<string | null>(null);
   const { theme, chooseTheme } = useTheme();
   const ThemeIcon = { light: Sun, dark: Moon }[theme];
@@ -59,7 +68,16 @@ export function App() {
   const [saving, setSaving] = useState(false);
   const [pickingDirectory, setPickingDirectory] = useState(false);
   const [, refresh] = useReducer((n) => n + 1, 0);
-  const chats = useMemo(() => new ChatSessions(chatBridge, refresh), []);
+  const managed = useMemo(createManagedBridge, []);
+  const chats = useMemo(
+    () => new ChatSessions(managed.bridge, refresh),
+    [managed],
+  );
+  const [runs, setRuns] = useState<{ project: string; busy: boolean }[]>([]);
+  useEffect(
+    () => managed.watch(setRuns, (error) => setError(String(error))),
+    [managed],
+  );
   const sidebarButton = useRef<HTMLButtonElement>(null);
   const sidebarArea = useRef<HTMLDivElement>(null);
   const sidebarKeyboard = useRef(false);
@@ -99,7 +117,9 @@ export function App() {
     sidebarButton.current?.focus();
     openProject(project);
   };
-  const isRunning = (path: string) => chats.get(path)?.alive === true;
+  const isRunning = (path: string) => runs.some((run) => run.project === path);
+  const projectBusy = (path: string) =>
+    runs.some((run) => run.project === path && run.busy);
   const running = projects.filter((project) => isRunning(project.path)).length;
   const current = projects.find((project) => project.path === active);
   useEffect(() => {
@@ -177,7 +197,7 @@ export function App() {
       const next = await addProject(draft.path, draft.name);
       setProjects(next);
       setDraft(null);
-      if (active) openProject(next.at(-1)!);
+      openProject(next.at(-1)!);
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -189,17 +209,17 @@ export function App() {
     proxyTransition.current = true;
     setProxySwitching(true);
     try {
-      for (const path of opened) {
-        chatDrafts.current.set(path, chats.get(path)?.draft ?? "");
-        await chats.close(path);
-      }
+      if (
+        runs.some((run) => run.busy) &&
+        !(await ask("切换代理会停止正在运行的 Pi 任务。继续？", "切换代理"))
+      )
+        return;
+      await closeChats();
       await setProxyEnabled(!proxyEnabled);
       setProxy(!proxyEnabled);
     } catch (reason) {
       setError(String(reason));
     } finally {
-      // 即使中途关闭失败，也恢复已成功回收的工作区；未回收的进程保持原状。
-      reconnect();
       proxyTransition.current = false;
       setProxySwitching(false);
     }
@@ -208,8 +228,18 @@ export function App() {
     if (proxyTransition.current || transitions.current.has(path)) return;
     transitions.current.add(path);
     try {
-      await chats.close(path);
-      chatDrafts.current.delete(path);
+      if (
+        projectBusy(path) &&
+        !(await ask("关闭项目会停止该项目中的所有 Pi 任务。继续？", "关闭项目"))
+      )
+        return;
+      await closeProjectChats(path);
+      chats.discardProject(path);
+      select((all) =>
+        Object.fromEntries(
+          Object.entries(all).filter(([project]) => project !== path),
+        ),
+      );
       setOpened((paths) => paths.filter((value) => value !== path));
       setActive((current) => (current === path ? null : current));
     } catch (reason) {
@@ -220,7 +250,7 @@ export function App() {
   };
   const status = (path: string) => {
     const running = isRunning(path);
-    const busy = running && chats.get(path)?.busy;
+    const busy = running && projectBusy(path);
     return (
       <span
         aria-label={busy ? "Pi 正在工作" : running ? "Pi 已打开" : "未打开"}
@@ -301,7 +331,7 @@ export function App() {
               <nav aria-label="项目列表导航" className="sidebar-projects">
                 {projects.map((project) => {
                   const running = isRunning(project.path);
-                  const busy = running && chats.get(project.path)?.busy;
+                  const busy = running && projectBusy(project.path);
                   return (
                     <button
                       key={project.path}
@@ -412,11 +442,36 @@ export function App() {
         )}
       >
         {current && (
-          <SessionHistory
+          <ProjectHistory
             key={current.path}
             project={current}
-            session={chats.get(current.path)}
-            sessions={chats}
+            current={
+              draftSelection[current.path] ? undefined : selection[current.path]
+            }
+            currentDraft={draftSelection[current.path]}
+            draftRevision={draftRevision}
+            historyRevision={historyRevision}
+            onNew={() =>
+              selectDraft((all) => ({
+                ...all,
+                [current.path]: crypto.randomUUID(),
+              }))
+            }
+            onDraft={(id) =>
+              selectDraft((all) => ({ ...all, [current.path]: id }))
+            }
+            disabled={proxySwitching}
+            onSelect={(item: SessionSummary) => {
+              const hadDraft = !!draftSelection[current.path];
+              selectDraft((all) => ({ ...all, [current.path]: undefined }));
+              if (!hadDraft && selection[current.path] === item.reference)
+                chats.enter(JSON.stringify([current.path, item.reference]), {
+                  project: current.path,
+                  reference: item.reference,
+                });
+              else
+                select((all) => ({ ...all, [current.path]: item.reference }));
+            }}
           />
         )}
         <main className="app-main">
@@ -441,22 +496,88 @@ export function App() {
               onCreate={() => void create()}
             />
           )}
-          {opened.map((path) => (
-            <ChatPane
-              key={`${path}:chat:${connectionGeneration}`}
-              path={path}
-              projectName={
-                projects.find((project) => project.path === path)?.name ||
-                path.split(/[/\\]/).filter(Boolean).at(-1) ||
-                path
-              }
-              active={active === path}
-              sessions={chats}
-              initialDraft={chatDrafts.current.get(path)}
-              onClose={() => void close(path)}
-              onError={setError}
+          {current && draftSelection[current.path] && (
+            <DraftPane
+              key={draftSelection[current.path]}
+              id={draftSelection[current.path]!}
+              path={current.path}
+              projectName={current.name}
+              bridge={managed.bridge}
+              disabled={proxySwitching}
+              onChanged={updateDrafts}
+              onConfirmed={(reference) => {
+                select((all) => ({ ...all, [current.path]: reference }));
+                selectDraft((all) => ({ ...all, [current.path]: undefined }));
+                updateDrafts();
+                updateHistory();
+              }}
+              onDiscard={() => {
+                selectDraft((all) => ({ ...all, [current.path]: undefined }));
+                updateDrafts();
+              }}
+              onCloseProject={() => void close(current.path)}
             />
-          ))}
+          )}
+          {current &&
+            !draftSelection[current.path] &&
+            selection[current.path] && (
+              <ChatPane
+                key={JSON.stringify([current.path, selection[current.path]])}
+                path={current.path}
+                reference={selection[current.path]}
+                projectName={current.name}
+                active
+                sessions={chats}
+                onCloseProject={() => void close(current.path)}
+                onClose={() => {
+                  const key = JSON.stringify([
+                    current.path,
+                    selection[current.path],
+                  ]);
+                  if (transitions.current.has(key)) return;
+                  transitions.current.add(key);
+                  void (async () => {
+                    if (
+                      chats.get(key)?.busy &&
+                      !(await ask(
+                        "关闭会话会停止当前 Pi 任务。继续？",
+                        "关闭会话",
+                      ))
+                    )
+                      return;
+                    await chats.close(key);
+                    select((all) => {
+                      if (all[current.path] !== selection[current.path])
+                        return all;
+                      return Object.fromEntries(
+                        Object.entries(all).filter(
+                          ([path]) => path !== current.path,
+                        ),
+                      );
+                    });
+                  })()
+                    .catch((reason) => setError(String(reason)))
+                    .finally(() => transitions.current.delete(key));
+                }}
+                onError={setError}
+              />
+            )}
+          {current &&
+            !draftSelection[current.path] &&
+            !selection[current.path] && (
+              <section
+                className="grid h-full place-content-center gap-3 text-center text-muted-foreground"
+                aria-label="项目工作区"
+              >
+                <p>从左侧新建会话或选择已保存的 Pi 会话</p>
+                <Button
+                  variant="outline"
+                  onClick={() => void close(current.path)}
+                >
+                  关闭项目
+                </Button>
+              </section>
+            )}
         </main>
       </div>
       {error && (

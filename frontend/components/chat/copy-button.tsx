@@ -5,6 +5,7 @@ export const CopyReadyContext = createContext(true);
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const ready = useContext(CopyReadyContext);
+  const scope = text.includes("已省略其余内容") ? "复制可见片段" : label;
   const [state, setState] = useState<"idle" | "copied" | "error">("idle");
   useEffect(() => {
     if (state === "idle") return;
@@ -18,8 +19,8 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
         type="button"
         variant="ghost"
         size="icon"
-        aria-label={label}
-        title={state === "copied" ? "已复制" : label}
+        aria-label={scope}
+        title={state === "copied" ? "已复制" : scope}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(text);

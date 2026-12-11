@@ -2,45 +2,36 @@
 
 ## 产品边界
 
-Lure 打开项目时直接进入 Pi RPC 对话并显示当前项目历史，只启动 `pi --mode rpc`，不创建 PTY 或渲染 TUI。每个项目目录最多一个 Pi 子进程，不复制 Pi 的认证、模型调用、Agent、工具执行与会话持久化能力。Rust 保留独立的只读对话列表查询，不修改会话文件。
+打开项目可直接浏览历史或新建本地草稿，不会启动 Pi。用户明确进入已保存会话时，Lure 以原工作目录启动或复用 `pi --mode rpc --session <文件>`。同一项目可以有多个连接，但同一 Pi 会话只能有一个活进程。Lure 不实现 Pi 的认证、上下文、工具执行与会话持久化，不创建 PTY，也不修改 Pi 的会话文件。
 
 ## 模块
 
-- `crates/lure-pi-runtime`：独立于 GUI 的执行边界。登录 shell 环境合成、Pi 定位、RPC 启动与 JSONL 输入输出、后台停止与确认回收使用运行代次、目录租约和 reaper；`SessionIndex` 只读查询指定存储目录内属于 canonical 项目的 v3 会话元数据。
-- `crates/lure-desktop`：Tauri 窗口、IPC、桌面会话注册表、项目 YAML 和系统打开适配。
-  - `bridge`：canonical 目录与运行代次、结构化 RPC Channel、资源回收确认。runtime sink 仅向队列投递，独立转发线程调用 IPC。
-  - `session_queries`：`query_project_sessions(path, storage)` 在后台查询会话列表，无需活动进程；范围不可用返回错误，单文件异常计入 skipped，不提供正文或会话切换。
-  - `chat_commands`、`chat_protocol`、`chat_sessions`：RPC 命令与事件、当前运行代次内的历史查询、停止任务／新建／切换事务与扩展确认。
-  - `project_catalog`、`project_store`：目录唯一性、名称回退、YAML 兼容和独占临时文件原子写入。
-  - `opener`：对话链接的本地路径解析和系统打开白名单。
-- `frontend/lib/chat.ts`：RPC 对话状态、历史查询、切换事务、迟到消息隔离。`components/session-history.tsx` 仅用于对话模式的历史侧栏。
-- `frontend/components/chat`：结构化正文、工具进度、输入和扩展交互。
-- `frontend/components/ui`：shadcn 风格的本地 UI 组件；Radix 负责模态交互和焦点。
-- `frontend/styles.css`：Tailwind CSS 语义色、字体、动态效果与无障碍降级。
+- `crates/lure-pi-runtime`：登录 shell 环境、Pi 定位、会话租约、有界 RPC JSONL 传输、后台停止及确认回收。只读查询会话页，校验规范化 cwd、文件身份与 Pi ID。
+- `crates/lure-desktop`：Tauri IPC、项目目录登记与系统打开。`managed_chat` 持有活连接、工作信号、空闲时钟、待确认请求与运行代次；`session_queries` 在进程之外查询有界历史页；`display` 裁剪正文；`attachments` 管理分片暂存；`image_preview` 有界生成缩略图。
+- `frontend/lib/chat.ts` 和 `managed-chat-bridge.ts`：活动选择、草稿、运行回执与当前视图订阅。`ProjectHistory` 只加载当前项目的一页元数据；对话区只挂载当前可见会话。
 
-## 数据路径
+## 数据路径与预算
 
 ```text
-打开项目 → Pi RPC ↔ Rust JSONL ↔ Tauri 结构化 Channel ↔ React
-历史切换 → change_chat_session → Pi RPC switch_session
-显式查询 → session_queries → SessionIndex → 只读会话列表元数据
+浏览项目 → query_project_sessions → 只读会话页
+新建草稿 → ~/.pi/lure/drafts → 首次提交 → 独立 Pi RPC --session-id → 核对原生文件后加入历史
+进入会话 → 校验引用 → 独立 Pi RPC → get_state 核对身份
+当前正文 → get_messages 或增量事件 → Rust 投影 → poll_chats → 当前视图
 ```
 
-桌面注册表与 canonical 目录独占租约保证同一项目仅有一个 Pi 子进程。JSONL 按 LF/CRLF 分帧，保留跨包 UTF-8 与合法 Unicode 行分隔符。
+JSONL 按 LF/CRLF 分帧，帧最大 16 MiB，另限制 JSON 结构大小。应用最多同时拥有 6 个活连接或待确认回收的子进程。后台不排队正文；前景一次只允许一份正文查询，旧响应排空后按视图代次丢弃。单次拉取和原生待拉取队列各最多 32 条／1 MiB 展示数据，控制事件单独处理。React 只展示最近 100 条／1 MiB，图片不以原始 Base64 进入对话状态。
 
 ## 生命周期
 
-每次启动产生独立桌面运行 id 和 runtime RunId；关闭后忽略旧输出。项目切换和返回首页不回收 RPC 进程。重启或切换代理先关闭并确认回收。输入输出故障不等于退出，退出不等于回收完成。只有 runtime 的 Cleaned 证明资源回收成功；超时保留 canonical 目录隔离。窗口关闭和退出在后台等待回收。
-
-启动和命令、输出队列仍为无界队列；当前不承诺高吞吐下的应用级内存上限。运行时不保证清理所有后代进程。
+每次启动分配不同的 `RunId`。离开视图不取消后台工作；空闲连续 30 秒后才开始回收。只有 runtime 的 `Cleaned` 证明可以复用名额，超时隔离旧连接。重进或发送时恢复原会话，不重播可能已经提交的命令。停止生成与关闭连接分开；关闭项目、切代理或退出按范围等待回收，并在会打断工作时确认。WebView 重载不停止原生连接。运行时不保证清理所有继承资源的后代进程。
 
 ## 安全与存储
 
 - Tauri 能力只赋予本地 main 窗口，未开放 shell 或通用文件系统前端插件。
 - CSP 禁止远端脚本、iframe 和对象；系统链接由 Rust 白名单处理。
-- 项目列表为 `$HOME/.pi/projects.yaml`；不创建 Pi 配置目录。
+- 项目列表为 `$HOME/.pi/projects.yaml`；新会话草稿和未确认的首次提交保存在 `~/.pi/lure/drafts`，不保存正式会话副本。
 - 原子保存之前生成候选集合，失败不登记；损坏 YAML 的既有备份逻辑保留。不支持多应用实例并发编辑项目列表。
-- 列表查询显式接收项目目录与存储目录，默认使用登录 shell 环境解析 Pi 存储路径，不启动 Pi、不持久化索引；当前会话状态以 RPC 为准。
+- 列表查询接收项目目录；Rust 使用登录 shell 环境和已确认配置解析 Pi 存储路径，不启动 Pi、不持久化索引；当前会话状态以 RPC 为准。
 - 窗口位置尺寸由 Tauri 插件写到应用配置目录。
 
 界面、快捷键与协议兼容范围见 [UI 规约](ui-design.md)。
@@ -56,12 +47,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-真实 Pi RPC 冒烟测试：`cargo test -p lure-pi-runtime --test real_pi -- --ignored`。
-
-RPC 单实例进程测试：`cargo test -p lure-desktop repeated_restarts_and_concurrent_starts_never_overlap -- --nocapture`。使用真实 Pi 验证时运行：
+真实 Pi 会话隔离测试使用独立配置与临时历史，仅请求状态和消息，不发模型请求：
 
 ```sh
-LURE_REAL_PI_PATH="$(command -v pi)" cargo test -p lure-desktop real_pi_rpc_never_overlaps -- --ignored --nocapture
+LURE_REAL_PI_PATH="$(command -v pi)" cargo test -p lure-desktop real_pi_restores_independent_sessions_and_wakes_same_identity -- --ignored --nocapture
 ```
 
-该测试在临时项目和独立 agent 配置目录中反复启动 RPC，禁用扩展、skills 和会话保存，只请求状态、不发送模型请求；记录 PID 并验证运行时只有一个进程、回收后为零，同时覆盖目录别名、停止尚未确认和并发启动。
+此测试验证同项目两个已有会话并行、重复进入复用、正常空闲回收后按原 ID 恢复、正文不串线，以及项目关闭确认回收。

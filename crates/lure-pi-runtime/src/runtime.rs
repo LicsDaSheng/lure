@@ -71,6 +71,40 @@ impl PiRuntime {
         session: Option<PathBuf>,
         sink: Arc<dyn RunEventSink>,
     ) -> Result<PiRun, RuntimeError> {
+        self.start(directory, Launch::Legacy(session), sink)
+    }
+
+    /// 恢复一个经过校验的既有会话，按项目与会话 ID 独占运行。
+    /// # Errors
+    /// 运行代次或工作线程分配失败时返回错误。启动核对失败通过事件报告。
+    pub fn restore_rpc(
+        &self,
+        directory: PathBuf,
+        target: crate::SessionTarget,
+        sink: Arc<dyn RunEventSink>,
+    ) -> Result<PiRun, RuntimeError> {
+        self.start(directory, Launch::Restore(target), sink)
+    }
+
+    /// 为首条提交启动隔离的新会话，不把预定 ID 当作持久化凭据。
+    /// # Errors
+    /// 无法分配启动或工作线程时返回错误；ID 已存在等启动故障由事件报告。
+    pub fn create_rpc(
+        &self,
+        directory: PathBuf,
+        id: String,
+        storage: PathBuf,
+        sink: Arc<dyn RunEventSink>,
+    ) -> Result<PiRun, RuntimeError> {
+        self.start(directory, Launch::Fresh { id, storage }, sink)
+    }
+
+    fn start(
+        &self,
+        directory: PathBuf,
+        launch: Launch,
+        sink: Arc<dyn RunEventSink>,
+    ) -> Result<PiRun, RuntimeError> {
         let run = RunId::allocate()?;
         let events = Events {
             run,
@@ -79,7 +113,7 @@ impl PiRuntime {
         };
         let worker_events = events.clone();
         let resolver = self.resolver.clone();
-        let (commands, receiver) = mpsc::channel();
+        let (commands, receiver) = mpsc::sync_channel(8);
         let worker = thread::Builder::new()
             .name(format!("lure-rpc-{run:?}"))
             .spawn(move || {
@@ -90,7 +124,15 @@ impl PiRuntime {
                 if worker_events.is_stopped() {
                     return completion;
                 }
-                let lease = match DirectoryLease::acquire(&directory) {
+                let lease = match match &launch {
+                    Launch::Legacy(_) => DirectoryLease::acquire(&directory),
+                    Launch::Restore(target) => {
+                        DirectoryLease::acquire_session(&directory, Some(target.id()))
+                    }
+                    Launch::Fresh { id, .. } => {
+                        DirectoryLease::acquire_session(&directory, Some(id))
+                    }
+                } {
                     Ok(lease) => lease,
                     Err(error) => {
                         worker_events.send(RunEventKind::StartFailed(error));
@@ -121,11 +163,38 @@ impl PiRuntime {
                         return completion;
                     }
                 };
-                completion.result = runtime.block_on(crate::rpc::run(
-                    plan.rpc_command(session.as_deref()),
-                    &receiver,
-                    &worker_events,
-                ));
+                let command = match launch {
+                    Launch::Restore(target) => {
+                        if let Err(error) = target.verify(&directory) {
+                            worker_events.send(RunEventKind::StartFailed(RuntimeError::Io(
+                                format!("原会话无法恢复：{error}"),
+                            )));
+                            return completion;
+                        }
+                        plan.resume_command(&target)
+                    }
+                    Launch::Fresh { id, storage } => {
+                        match crate::saved_session(&directory, &storage, &id) {
+                            Ok(None) => {}
+                            Ok(Some(_)) => {
+                                worker_events.send(RunEventKind::StartFailed(RuntimeError::Io(
+                                    "新会话 ID 已存在；未发送消息".into(),
+                                )));
+                                return completion;
+                            }
+                            Err(error) => {
+                                worker_events.send(RunEventKind::StartFailed(RuntimeError::Io(
+                                    error.to_string(),
+                                )));
+                                return completion;
+                            }
+                        }
+                        plan.fresh_command(&id, &storage)
+                    }
+                    Launch::Legacy(session) => plan.rpc_command(session.as_deref()),
+                };
+                completion.result =
+                    runtime.block_on(crate::rpc::run(command, &receiver, &worker_events));
                 completion
             })
             .map_err(|error| RuntimeError::WorkerUnavailable(error.to_string()))?;
@@ -137,13 +206,18 @@ impl PiRuntime {
         })
     }
 }
+enum Launch {
+    Legacy(Option<PathBuf>),
+    Restore(crate::SessionTarget),
+    Fresh { id: String, storage: PathBuf },
+}
 pub(crate) enum Command {
-    Rpc(serde_json::Value),
+    Rpc(Vec<u8>),
 }
 /// Owns one attempt until explicitly stopped or dropped. Stop/Drop do not wait.
 pub struct PiRun {
     events: Events,
-    commands: mpsc::Sender<Command>,
+    commands: mpsc::SyncSender<Command>,
     worker: Option<thread::JoinHandle<WorkerCompletion>>,
     cleanup: mpsc::Sender<Cleanup>,
 }
@@ -155,17 +229,27 @@ impl PiRun {
     /// 向 RPC 通道提交 JSON 请求；仅入队，完成结果由 Rpc 事件报告。
     /// # Errors
     /// 拒绝过大的请求或已关闭的命令通道。
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "保留原有运行时 API，入队前释放原始记录"
+    )]
     pub fn send_rpc(&mut self, record: serde_json::Value) -> Result<(), RuntimeError> {
-        if serde_json::to_vec(&record)
-            .map_err(|e| RuntimeError::Io(e.to_string()))?
-            .len()
-            > 16 * 1024 * 1024
-        {
-            return Err(RuntimeError::Io("RPC 请求超过 16 MiB".into()));
+        if self.events.is_stopped() {
+            return Err(RuntimeError::CommandChannelClosed);
         }
+        let mut bytes = serde_json::to_vec(&record).map_err(|e| RuntimeError::Io(e.to_string()))?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(RuntimeError::Io("RPC 请求超过 1 MiB".into()));
+        }
+        bytes.push(b'\n');
         self.commands
-            .send(Command::Rpc(record))
-            .map_err(|_| RuntimeError::CommandChannelClosed)
+            .try_send(Command::Rpc(bytes))
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => {
+                    RuntimeError::Io("Pi 请求队列已满，请稍后重试".into())
+                }
+                mpsc::TrySendError::Disconnected(_) => RuntimeError::CommandChannelClosed,
+            })
     }
     /// Idempotent independent stop signal and transfer of worker ownership to the reaper.
     pub fn request_stop(&mut self) {

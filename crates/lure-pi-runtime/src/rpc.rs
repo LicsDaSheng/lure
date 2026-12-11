@@ -1,4 +1,4 @@
-//! Pi JSONL 通道；使用目录租约、运行代次和确认回收协议。
+//! Pi JSONL 通道；使用会话租约、运行代次和确认回收协议。
 use crate::{
     RunEventKind, RuntimeError,
     runtime::{Command, Events},
@@ -14,28 +14,71 @@ struct Framer {
     bytes: Vec<u8>,
 }
 impl Framer {
-    fn push(&mut self, bytes: &[u8]) -> Result<Vec<serde_json::Value>, RuntimeError> {
-        let mut frames = Vec::new();
-        for byte in bytes {
-            if *byte == b'\n' {
-                if self.bytes.last() == Some(&b'\r') {
-                    self.bytes.pop();
-                }
-                if !self.bytes.is_empty() {
-                    let value = serde_json::from_slice(&self.bytes)
+    fn feed(
+        &mut self,
+        bytes: &[u8],
+        mut receive: impl FnMut(serde_json::Value) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
+        for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let record = piece.strip_suffix(b"\n");
+            let chunk = record.unwrap_or(piece);
+            if self.bytes.len() + chunk.len() > MAX_FRAME {
+                return Err(RuntimeError::Io("Pi RPC 单条消息超过 16 MiB".into()));
+            }
+            self.bytes.extend_from_slice(chunk);
+            if record.is_some() {
+                let frame = self.bytes.strip_suffix(b"\r").unwrap_or(&self.bytes);
+                if !frame.is_empty() {
+                    check_complexity(frame)?;
+                    let value = serde_json::from_slice(frame)
                         .map_err(|_| RuntimeError::Io("Pi RPC 返回了非 JSONL 数据".into()))?;
-                    frames.push(value);
+                    receive(value)?;
                 }
                 self.bytes.clear();
-            } else {
-                if self.bytes.len() >= MAX_FRAME {
-                    return Err(RuntimeError::Io("Pi RPC 单条消息超过 16 MiB".into()));
+                if self.bytes.capacity() > 512 * 1024 {
+                    self.bytes = Vec::new();
                 }
-                self.bytes.push(*byte);
             }
         }
-        Ok(frames)
+        Ok(())
     }
+    #[cfg(test)]
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<serde_json::Value>, RuntimeError> {
+        let mut records = Vec::new();
+        self.feed(bytes, |record| {
+            records.push(record);
+            Ok(())
+        })?;
+        Ok(records)
+    }
+}
+
+// 结构节点预算避免大量极短数组或对象元素在解析时放大堆占用。
+fn check_complexity(frame: &[u8]) -> Result<(), RuntimeError> {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut tokens = 0;
+    for byte in frame {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                quoted = false;
+            }
+        } else if *byte == b'"' {
+            quoted = true;
+        } else if matches!(byte, b'{' | b'[' | b',' | b':') {
+            tokens += 1;
+            if tokens > 256 * 1024 {
+                return Err(RuntimeError::Io(
+                    "Pi RPC 单帧结构过于复杂，无法安全解析".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 async fn read_output(
     mut stdout: impl AsyncRead + Unpin,
@@ -55,12 +98,13 @@ async fn read_output(
                 Err(RuntimeError::Io("Pi RPC 帧意外中断".into()))
             };
         }
-        for record in framer.push(&bytes[..length])? {
+        framer.feed(&bytes[..length], |record| {
             if !record.is_object() || !record["type"].is_string() {
                 return Err(RuntimeError::Io("Pi RPC 记录缺少 type 字段".into()));
             }
             events.send(RunEventKind::Rpc(record));
-        }
+            Ok(())
+        })?;
     }
 }
 /// 仅在 worker 线程的 Tokio runtime 中调用；停止不依赖 stdin 队列排空。
@@ -98,7 +142,7 @@ pub(crate) async fn run(
         return Err(RuntimeError::Io("Pi RPC 缺少 stdin".into()));
     };
     let mut stderr = child.stderr.take();
-    let (writer_tx, mut writer_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let (writer_tx, mut writer_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(2);
     let writer = tokio::spawn(async move {
         while let Some(bytes) = writer_rx.recv().await {
             stdin.write_all(&bytes).await?;
@@ -173,7 +217,7 @@ async fn pump(
     child: &mut tokio::process::Child,
     commands: &mpsc::Receiver<Command>,
     events: &Events,
-    writer_tx: &tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    writer_tx: &tokio::sync::mpsc::Sender<Vec<u8>>,
     tasks: &mut Tasks,
 ) -> Result<std::process::ExitStatus, RuntimeError> {
     let mut tick = tokio::time::interval(STOP_POLL);
@@ -209,12 +253,9 @@ async fn pump(
                 if stopping { continue; }
                 // 限制每轮处理量，输出洪峰或输入洪峰不得阻塞停止信号。
                 for _ in 0..64 {
+                    let Ok(permit) = writer_tx.try_reserve() else { break; };
                     match commands.try_recv() {
-                        Ok(Command::Rpc(value)) => {
-                            let mut bytes = serde_json::to_vec(&value).map_err(|e| RuntimeError::Io(e.to_string()))?;
-                            bytes.push(b'\n');
-                            if writer_tx.send(bytes).is_err() { stopping = true; let _ = child.start_kill(); break; }
-                        }
+                        Ok(Command::Rpc(bytes)) => { permit.send(bytes); }
                         Err(mpsc::TryRecvError::Empty) => break,
                         Err(mpsc::TryRecvError::Disconnected) => { stopping = true; let _ = child.start_kill(); break; }
                     }

@@ -9,18 +9,37 @@ import { ArrowUp, Folder, ImageIcon, Square, X } from "lucide-react";
 import type { DraftImage } from "../../lib/chat";
 import { readImageData } from "../../lib/chat-images";
 import type { ProjectGit } from "../../lib/project-git";
+import { useNearViewport, useThumbnail } from "./image-budget";
 import { GitSummary } from "./git-summary";
 
 function DraftThumbnail({
   file,
+  name,
+  handle,
+  draftId,
+  disabled,
   onRemove,
 }: {
-  file: File;
+  file?: File;
+  name?: string;
+  handle: string;
+  draftId?: string;
+  disabled?: boolean;
   onRemove: () => void;
 }) {
   const [src, setSrc] = useState("");
-  const label = file.name || "剪贴板图片";
+  const box = useRef<HTMLLIElement>(null);
+  const visible = useNearViewport(box);
+  const thumbnail = useThumbnail(
+    "",
+    file ? "" : handle,
+    visible,
+    true,
+    draftId,
+  );
+  const label = name || file?.name || "剪贴板图片";
   useEffect(() => {
+    if (!file) return;
     let mounted = true;
     void readImageData(file)
       .then((url) => {
@@ -32,14 +51,22 @@ function DraftThumbnail({
     };
   }, [file]);
   return (
-    <li className="chat-draft-image" title={label}>
-      {src ? (
-        <img src={src} alt={label} onError={() => setSrc("")} />
+    <li ref={box} className="chat-draft-image" title={label}>
+      {src || thumbnail.src ? (
+        <img
+          src={src || thumbnail.src}
+          alt={label}
+          onError={() => {
+            if (src) setSrc("");
+            else thumbnail.onError();
+          }}
+        />
       ) : (
         <ImageIcon size={20} aria-label={label} />
       )}
       <button
         type="button"
+        disabled={disabled}
         aria-label={`移除 ${label}`}
         title={`移除 ${label}`}
         onClick={onRemove}
@@ -54,6 +81,8 @@ export function ChatComposer({
   draft,
   images = [],
   imageSaving,
+  draftAttachmentId,
+  inputReadOnly,
   imageError,
   onPasteImages,
   onRemoveImage,
@@ -77,6 +106,8 @@ export function ChatComposer({
   draft: string;
   images?: DraftImage[];
   imageSaving?: boolean;
+  draftAttachmentId?: string;
+  inputReadOnly?: boolean;
   imageError?: string;
   onPasteImages: (files: File[]) => void;
   onRemoveImage: (id: string) => void;
@@ -154,6 +185,10 @@ export function ChatComposer({
               <DraftThumbnail
                 key={image.id}
                 file={image.file}
+                name={image.name}
+                handle={image.id}
+                draftId={draftAttachmentId}
+                disabled={inputReadOnly}
                 onRemove={() => {
                   onRemoveImage(image.id);
                   input.current?.focus();
@@ -171,9 +206,11 @@ export function ChatComposer({
           }
           className="chat-composer-input"
           rows={2}
+          readOnly={inputReadOnly}
           value={draft}
           onChange={(event) => onDraft(event.target.value)}
           onPaste={(event) => {
+            if (inputReadOnly) return;
             const clipboard = event.clipboardData;
             const images = Array.from(clipboard.files ?? []).filter((file) =>
               file.type.startsWith("image/"),

@@ -216,7 +216,7 @@ it("历史消息接近可视区才读取图片，解码失败则只显示原文"
   );
   const preview = vi.fn(() => "data:image/png;base64,fixture");
   mockIPC(preview);
-  render(
+  const { unmount } = render(
     <ChatTimeline
       path="/项目"
       items={[{ id: "u", role: "user", text: "旧截图.png" }]}
@@ -236,8 +236,9 @@ it("历史消息接近可视区才读取图片，解码失败则只显示原文"
     project: "/项目",
     file: "旧截图.png",
   });
-  expect(disconnect).toHaveBeenCalled();
   fireEvent.error(image);
   expect(screen.queryByRole("img")).toBeNull();
   expect(screen.getByText("旧截图.png")).toBeTruthy();
+  unmount();
+  expect(disconnect).toHaveBeenCalled();
 });

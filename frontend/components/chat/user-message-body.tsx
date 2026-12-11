@@ -1,29 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { readImagePreview } from "../../lib/bridge";
+import { useMemo, useRef } from "react";
 import { messageImagePaths } from "../../lib/message-image-paths";
+import { useNearViewport, useThumbnail } from "./image-budget";
 
 function MessageImage({ project, file }: { project: string; file: string }) {
-  const [src, setSrc] = useState("");
-  useEffect(() => {
-    let active = true;
-    void readImagePreview(project, file)
-      .then((url) => {
-        if (active) setSrc(url);
-      })
-      .catch(() => {
-        // 缺失、非图片或超限时仍保留消息原文。
-      });
-    return () => {
-      active = false;
-    };
-  }, [project, file]);
+  const { src, onError } = useThumbnail(project, file, true);
   return src ? (
     <img
       className="chat-user-thumbnail"
       src={src}
       alt={file.split(/[\\/]/).at(-1) || file}
       title={file}
-      onError={() => setSrc("")}
+      onError={onError}
     />
   ) : null;
 }
@@ -37,22 +24,8 @@ export function UserMessageBody({
 }) {
   const files = useMemo(() => messageImagePaths(text), [text]);
   const bubble = useRef<HTMLDivElement>(null);
-  const [nearViewport, setNearViewport] = useState(
-    () => typeof IntersectionObserver === "undefined",
-  );
+  const nearViewport = useNearViewport(bubble);
   const hasFiles = files.length > 0;
-  useEffect(() => {
-    if (nearViewport || !hasFiles || !bubble.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting))
-          setNearViewport(true);
-      },
-      { rootMargin: "160px" },
-    );
-    observer.observe(bubble.current);
-    return () => observer.disconnect();
-  }, [hasFiles, nearViewport]);
   return (
     <div ref={bubble} className="chat-user-bubble">
       <p className="whitespace-pre-wrap break-words">{text}</p>

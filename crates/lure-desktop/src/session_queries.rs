@@ -1,44 +1,55 @@
 //! 独立于 Pi 进程的只读会话列表查询；默认使用登录 shell 环境中的 Pi 项目存储。
-use lure_pi_runtime::{SessionIndex, SessionList};
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
-};
+use lure_pi_runtime::{SessionList, session_page};
+use std::path::{Path, PathBuf};
 
-fn query(project: &Path, storage: &Path) -> Result<SessionList, String> {
-    SessionIndex::default()
-        .list(project, storage, &AtomicBool::new(false))
-        .map_err(|error| error.to_string())
+fn query(
+    project: &Path,
+    storage: &Path,
+    cursor: Option<&str>,
+    search: &str,
+) -> Result<SessionList, String> {
+    session_page(project, storage, cursor, search).map_err(|error| error.to_string())
 }
 
 /// 无需活动终端或 RPC 连接；不创建目录、不读取正文供界面使用。
 #[tauri::command]
 pub(crate) async fn query_project_sessions(
     path: PathBuf,
-    storage: Option<PathBuf>,
+    cursor: Option<String>,
+    search: Option<String>,
     desktop: tauri::State<'_, std::sync::Arc<crate::bridge::Desktop>>,
+    drafts: tauri::State<'_, std::sync::Arc<crate::drafts::Drafts>>,
 ) -> Result<SessionList, String> {
-    let explicit = storage.is_some();
-    let storage = match storage {
-        Some(storage) => storage,
-        None => desktop.session_storage(&path).await?,
-    };
+    static SCANS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = SCANS
+        .try_acquire()
+        .map_err(|_| "历史查询繁忙，请稍后刷新")?;
+    let storage = desktop.session_storage(&path).await?;
+    let drafts = drafts.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if explicit {
-            query(&path, &storage)
-        } else {
-            query_default(&path, &storage)
-        }
+        let _permit = permit;
+        let search = search.as_deref().unwrap_or_default();
+        let project = path.canonicalize().map_err(|error| error.to_string())?;
+        let mut list = query_default(&project, &storage, cursor.as_deref(), search)?;
+        let pending = drafts.pending_ids(&project)?;
+        list.sessions
+            .retain(|summary| !pending.contains(&summary.id));
+        Ok(list)
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-fn query_default(project: &Path, storage: &Path) -> Result<SessionList, String> {
+fn query_default(
+    project: &Path,
+    storage: &Path,
+    cursor: Option<&str>,
+    search: &str,
+) -> Result<SessionList, String> {
     match std::fs::metadata(storage) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(SessionList::default()),
         Err(error) => Err(error.to_string()),
-        Ok(_) => query(project, storage),
+        Ok(_) => query(project, storage, cursor, search),
     }
 }
 
@@ -51,7 +62,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let missing = project.path().join("missing");
         assert!(
-            query_default(project.path(), &missing)
+            query_default(project.path(), &missing, None, "")
                 .unwrap()
                 .sessions
                 .is_empty()
@@ -70,7 +81,7 @@ mod tests {
         let file = storage.path().join("history.jsonl");
         let content = format!("{header}\n");
         std::fs::write(&file, &content).unwrap();
-        let result = query(project.path(), storage.path()).unwrap();
+        let result = query(project.path(), storage.path(), None, "").unwrap();
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].id, "history");
         assert_eq!(std::fs::read_to_string(file).unwrap(), content);
@@ -81,7 +92,7 @@ mod tests {
     fn unavailable_storage_is_an_error_not_empty_history() {
         let project = tempfile::tempdir().unwrap();
         let missing = project.path().join("missing");
-        assert!(query(project.path(), &missing).is_err());
+        assert!(query(project.path(), &missing, None, "").is_err());
         assert!(!missing.exists());
     }
 }

@@ -11,6 +11,7 @@ export function ModelPicker({
   error,
   onSelect,
   onRefresh,
+  loadOnOpen = false,
 }: {
   models: PiModel[];
   model: PiModel | null;
@@ -20,6 +21,7 @@ export function ModelPicker({
   error?: string;
   onSelect: (model: PiModel) => void;
   onRefresh: () => void;
+  loadOnOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -27,7 +29,7 @@ export function ModelPicker({
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
-  const blocked = disabled || loading || switching;
+  const blocked = disabled || switching || (loading && !loadOnOpen);
   const expanded = open && !blocked;
   const groups = new Map<string, PiModel[]>();
   for (const entry of models) {
@@ -49,6 +51,7 @@ export function ModelPicker({
       ),
     );
     setOpen(true);
+    if (loadOnOpen && !models.length && !loading) onRefresh();
   };
   const select = (entry: PiModel) => {
     close(true);

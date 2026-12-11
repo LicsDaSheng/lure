@@ -4,6 +4,7 @@ import { projectTurns, type TimelineEntry } from "../../lib/chat-timeline";
 import { Markdown } from "./markdown";
 import { WorkLog } from "./work-log";
 import { UserMessageBody } from "./user-message-body";
+import { NearbyContent } from "./nearby-content";
 import { CopyButton, CopyReadyContext } from "./copy-button";
 const Answer = memo(
   function Answer({
@@ -80,8 +81,10 @@ export function ChatTimeline({
   path,
   onError,
   onRetry,
+  virtualized = false,
 }: {
   items: ChatItem[];
+  virtualized?: boolean;
   path: string;
   onError: (error: string) => void;
   onRetry: (text: string) => void;
@@ -89,33 +92,46 @@ export function ChatTimeline({
   const turns = useMemo(() => projectTurns(items), [items]);
   return (
     <div className="chat-timeline">
-      {turns.map((turn, index) => (
-        <CopyReadyContext.Provider key={turn.id} value={turn.copyReady}>
-          <section className="chat-turn" aria-label={`第 ${index + 1} 轮对话`}>
-            {turn.user && (
-              <UserMessage item={turn.user} path={path} onRetry={onRetry} />
-            )}
-            {turn.entries.map((entry) =>
-              entry.kind === "work" ? (
-                <WorkLog
-                  key={entry.id}
-                  activity={entry.activity}
-                  path={path}
-                  onError={onError}
-                />
-              ) : (
-                <Answer
-                  key={entry.id}
-                  entry={entry}
-                  isFinalAnswer={entry.id === turn.finalAnswerId}
-                  path={path}
-                  onError={onError}
-                />
-              ),
-            )}
-          </section>
-        </CopyReadyContext.Provider>
-      ))}
+      {turns.map((turn, index) => {
+        const user = turn.user && (
+          <UserMessage item={turn.user} path={path} onRetry={onRetry} />
+        );
+        return (
+          <CopyReadyContext.Provider key={turn.id} value={turn.copyReady}>
+            <section
+              className="chat-turn"
+              aria-label={`第 ${index + 1} 轮对话`}
+            >
+              {user &&
+                (virtualized ? <NearbyContent>{user}</NearbyContent> : user)}
+              {turn.entries.map((entry) => {
+                const body =
+                  entry.kind === "work" ? (
+                    <WorkLog
+                      key={entry.id}
+                      activity={entry.activity}
+                      path={path}
+                      onError={onError}
+                    />
+                  ) : (
+                    <Answer
+                      key={entry.id}
+                      entry={entry}
+                      isFinalAnswer={entry.id === turn.finalAnswerId}
+                      path={path}
+                      onError={onError}
+                    />
+                  );
+                return virtualized ? (
+                  <NearbyContent key={entry.id}>{body}</NearbyContent>
+                ) : (
+                  body
+                );
+              })}
+            </section>
+          </CopyReadyContext.Provider>
+        );
+      })}
     </div>
   );
 }

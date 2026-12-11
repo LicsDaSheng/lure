@@ -8,6 +8,11 @@ pub struct ExitStatus {
 /// Process-wide identity of one launch attempt; never a PID or desktop session ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RunId(u64);
+impl std::fmt::Display for RunId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 impl RunId {
     pub(crate) fn allocate() -> Result<Self, RuntimeError> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

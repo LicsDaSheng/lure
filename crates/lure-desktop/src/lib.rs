@@ -1,9 +1,14 @@
 //! Lure 的 Tauri 桌面适配层。Pi 执行由 lure-pi-runtime 管理，对话通过结构化 RPC 呈现。
+mod attachments;
 mod bridge;
 mod chat_commands;
 mod chat_protocol;
+#[cfg(test)]
 mod chat_sessions;
+mod display;
+mod drafts;
 mod image_preview;
+mod managed_chat;
 mod opener;
 mod project_catalog;
 mod project_git;
@@ -100,15 +105,10 @@ fn add_project(
     projects(&catalog)
 }
 #[tauri::command]
-async fn initialize_desktop(desktop: State<'_, Arc<Desktop>>) -> Result<(), BridgeError> {
-    let desktop = desktop.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let result = desktop.shutdown();
-        desktop.resume();
-        result
-    })
-    .await
-    .map_err(|error| BridgeError::Invalid(error.to_string()))?
+#[expect(clippy::needless_pass_by_value, reason = "Tauri 接收状态参数")]
+fn initialize_desktop(store: State<'_, Arc<attachments::Attachments>>) -> Result<(), String> {
+    // 重载丢弃未提交草稿，不停止原生拥有的 Pi 进程。
+    store.discard_unsubmitted()
 }
 #[tauri::command]
 #[expect(
@@ -121,7 +121,7 @@ fn set_proxy_enabled(enabled: bool, desktop: State<'_, Arc<Desktop>>) -> Result<
 #[tauri::command]
 async fn stop_chat(id: String, desktop: State<'_, Arc<Desktop>>) -> Result<(), BridgeError> {
     let desktop = desktop.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || desktop.stop(&id))
+    tauri::async_runtime::spawn_blocking(move || desktop.managed.close(Some(&id), None))
         .await
         .map_err(|error| BridgeError::Invalid(error.to_string()))?
 }
@@ -138,6 +138,7 @@ async fn open_link(target: String, kind: opener::LinkKind, path: PathBuf) -> Res
 ///
 /// # Errors
 /// 返回初始化、路径或窗口构建错误。
+#[expect(clippy::too_many_lines, reason = "Tauri 启动集中登记窗口和命令入口")]
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let desktop = Arc::new(Desktop::new()?);
     let app = tauri::Builder::default()
@@ -159,6 +160,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 app.remove_menu()?;
             }
             let home = app.path().home_dir()?;
+            let data = app.path().app_local_data_dir()?;
+            app.manage(Arc::new(attachments::Attachments::new(&data)?));
+            app.manage(Arc::new(drafts::Drafts::new(&home, &data)?));
             app.manage(Catalog {
                 repository: YamlProjectRepository::new(project_store::projects_file_from_home(
                     &home,
@@ -170,10 +174,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .invoke_handler(tauri::generate_handler![
             session_queries::query_project_sessions,
             project_git::query_project_git,
-            chat_commands::start_chat,
-            chat_commands::send_chat,
-            chat_commands::list_chat_sessions,
-            chat_commands::change_chat_session,
+            chat_commands::open_history_chat,
+            chat_commands::managed_send,
+            chat_commands::poll_chats,
+            chat_commands::touch_chat,
+            chat_commands::close_project_chats,
+            chat_commands::close_chats,
             initialize_desktop,
             list_projects,
             add_project,
@@ -181,7 +187,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             stop_chat,
             open_link,
             image_preview::read_image_preview,
-            image_preview::save_clipboard_image,
+            drafts::list_drafts,
+            drafts::load_draft,
+            drafts::save_draft,
+            drafts::attach_draft_image,
+            drafts::remove_draft_image,
+            drafts::discard_draft,
+            drafts::read_draft_preview,
+            drafts::send_draft,
+            drafts::inspect_draft,
+            attachments::begin_clipboard_image,
+            attachments::read_attachment_preview,
+            attachments::write_clipboard_image,
+            attachments::finish_clipboard_image,
+            attachments::release_clipboard_image,
+            attachments::promote_clipboard_image,
         ])
         .build(tauri::generate_context!())?;
     let exit_allowed = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -199,14 +219,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let handle = handle.clone();
                 let desktop = handle.state::<Arc<Desktop>>().inner().clone();
                 let exit_allowed = exit_allowed.clone();
-                tauri::async_runtime::spawn_blocking(move || match desktop.shutdown() {
-                    Ok(()) => {
-                        exit_allowed.store(true, Ordering::Release);
-                        handle.exit(0);
+                if !desktop.begin_close() {
+                    return;
+                }
+                tauri::async_runtime::spawn_blocking(move || {
+                    if !confirm_shutdown(&handle, &desktop) {
+                        return;
                     }
-                    Err(error) => {
-                        desktop.resume();
-                        let _ = handle.emit("shutdown-error", error.to_string());
+                    match desktop.shutdown() {
+                        Ok(()) => {
+                            exit_allowed.store(true, Ordering::Release);
+                            handle.exit(0);
+                        }
+                        Err(error) => {
+                            desktop.resume();
+                            let _ = handle.emit("shutdown-error", error.to_string());
+                        }
                     }
                 });
             }
@@ -242,14 +270,39 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             return;
         }
         let window = window.clone();
-        tauri::async_runtime::spawn_blocking(move || match desktop.shutdown() {
-            Ok(()) => {
-                let _ = window.destroy();
+        tauri::async_runtime::spawn_blocking(move || {
+            if !confirm_shutdown(window.app_handle(), &desktop) {
+                return;
             }
-            Err(error) => {
-                desktop.resume();
-                let _ = window.emit("shutdown-error", error.to_string());
+            match desktop.shutdown() {
+                Ok(()) => {
+                    let _ = window.destroy();
+                }
+                Err(error) => {
+                    desktop.resume();
+                    let _ = window.emit("shutdown-error", error.to_string());
+                }
             }
         });
     }
+}
+
+fn confirm_shutdown(handle: &tauri::AppHandle, desktop: &Desktop) -> bool {
+    use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons};
+    if !desktop.managed.quiesce() {
+        return true;
+    }
+    let confirmed = handle
+        .dialog()
+        .message("关闭将停止正在工作的 Pi 会话。要继续吗？")
+        .title("停止 Pi 任务")
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "停止并关闭".into(),
+            "取消".into(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        desktop.resume();
+    }
+    confirmed
 }

@@ -7,7 +7,7 @@ import { plainExtensionStatus } from "./extension-status";
 
 export type RpcRecord = Record<string, unknown>;
 export type ChatEvent =
-  | { kind: "started" | "cleaned" }
+  | { kind: "started" | "cleaned" | "sleeping" }
   | { kind: "rpc"; record: RpcRecord; epoch?: number }
   | { kind: "exited"; code: number }
   | { kind: "error" | "warning"; message: string };
@@ -25,6 +25,7 @@ export interface SessionList {
   sessions: SessionSummary[];
   skipped: number;
   currentReference?: string;
+  nextCursor?: string;
 }
 export interface SessionSnapshot {
   epoch?: number;
@@ -38,14 +39,21 @@ export interface ReadingState {
   following: boolean;
 }
 export interface ChatBridge {
+  managed?: boolean;
+  setView?(id?: string): number;
+  touch?(id: string): void;
   start(
     id: string,
     path: string,
     receive: (event: ChatEvent) => void,
+    reference?: string,
   ): Promise<void>;
   send(id: string, command: RpcRecord): Promise<void>;
   stop(id: string): Promise<void>;
   saveImage?(file: File): Promise<string>;
+  stageImage?(file: File): Promise<string>;
+  promoteImage?(id: string): Promise<string>;
+  releaseImage?(id: string): Promise<void>;
   list?(id: string): Promise<SessionList>;
   change?(
     id: string,
@@ -96,10 +104,14 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
   version: number;
   item?: string;
+  view?: number;
 }
 export interface DraftImage {
   id: string;
-  file: File;
+  file?: File;
+  name?: string;
+  mime?: string;
+  size?: number;
   savedPath?: string;
 }
 interface ChatDraft {
@@ -123,7 +135,19 @@ export interface ChatSession extends ChatDraft {
   reading: ReadingState;
   saved: Map<string, ChatDraft & { reading: ReadingState }>;
   id: string;
-  status: "starting" | "loading" | "ready" | "error" | "exited" | "stopping";
+  target?: { project: string; reference: string };
+  draftRevision?: number;
+  submitted?: { revision: number };
+  deliveryUnknown?: boolean;
+  needsSync?: boolean;
+  status:
+    | "sleeping"
+    | "starting"
+    | "loading"
+    | "ready"
+    | "error"
+    | "exited"
+    | "stopping";
   alive: boolean;
   busy: boolean;
   completedTurns: number;
@@ -272,7 +296,76 @@ function historyItems(messages: unknown): ChatItem[] {
       return items;
     }, []);
 }
+const utf8 = new TextEncoder();
+const omitted = "\n…（仅显示片段，已省略其余内容）";
+function clipText(value: string, limit: number) {
+  const bytes = utf8.encode(value);
+  if (bytes.length <= limit) return value;
+  return (
+    new TextDecoder()
+      .decode(bytes.subarray(0, Math.max(0, limit - 64)))
+      .replace(/\uFFFD$/, "") + omitted
+  );
+}
+const sizeCache = new WeakMap<
+  ChatItem,
+  { item: ChatItem; size: number; clipped: boolean }
+>();
+function sized(item: ChatItem) {
+  const cached = sizeCache.get(item);
+  if (cached) return cached;
+  const limit = item.role === "tool" ? 32 * 1024 : 128 * 1024;
+  let left = limit;
+  let clipped = false;
+  const cap = (value: string) => {
+    const shown = left < 64 ? "" : clipText(value, left);
+    if (shown !== value) clipped = true;
+    left -= utf8.encode(shown).length;
+    return shown;
+  };
+  // 助手 Markdown 使用有序块；留空间给这些块后再保留文本副本。
+  const blocks =
+    item.blocks &&
+    Object.fromEntries(
+      Object.entries(item.blocks)
+        .slice(0, 128)
+        .map(([index, block]) => [index, { ...block, text: cap(block.text) }]),
+    );
+  const text = cap(item.text);
+  const thinking = item.thinking ? cap(item.thinking) : undefined;
+  const args = item.args ? cap(item.args) : undefined;
+  const editDiff = item.editDiff ? cap(item.editDiff) : undefined;
+  const projected: ChatItem = clipped
+    ? { ...item, blocks, text, thinking, args, editDiff }
+    : item;
+  const result = { item: projected, size: limit - left, clipped };
+  sizeCache.set(item, result);
+  sizeCache.set(projected, result);
+  return result;
+}
+function boundItems(items: ChatItem[]) {
+  let truncated = false;
+  let bytes = 0;
+  let changed = false;
+  const output: ChatItem[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const projected = sized(items[i]);
+    if (output.length === 100 || bytes + projected.size > 1024 * 1024) {
+      truncated = true;
+      changed = true;
+      break;
+    }
+    bytes += projected.size;
+    truncated ||= projected.clipped;
+    changed ||= projected.item !== items[i];
+    output.push(projected.item);
+  }
+  return { items: changed ? output.reverse() : items, truncated };
+}
 export class ChatSessions {
+  private visible?: string;
+  private staging = false;
+  private viewGeneration = 0;
   private entries = new Map<string, ChatSession>();
   private starting = new Map<string, Promise<void>>();
   private listeners = new Map<string, Set<() => void>>();
@@ -294,6 +387,18 @@ export class ChatSessions {
     };
   }
   private notify(path: string, meta = true, stream = false) {
+    if (this.bridge.managed) {
+      const session = this.entries.get(path);
+      if (session) {
+        if (this.visible !== path) session.items = [];
+        else {
+          const window = boundItems(session.items);
+          session.items = window.items;
+          if (window.truncated)
+            session.notice ||= "仅展示最近内容，已省略部分正文。";
+        }
+      }
+    }
     if (meta) this.changed();
     if (stream) {
       if (!this.frames.has(path))
@@ -311,7 +416,88 @@ export class ChatSessions {
     s.status = "error";
     this.notify(path);
   }
-  async open(path: string) {
+  enter(path: string, target: { project: string; reference: string }) {
+    const wasVisible = this.visible === path;
+    this.visible = path;
+    const session = this.entries.get(path);
+    if (!wasVisible)
+      this.viewGeneration = this.bridge.setView?.(session?.id) ?? 0;
+    if (!session || session.status === "sleeping") {
+      if (session) void this.reopen(path, session);
+      else void this.open(path, target);
+    } else if (session.alive) {
+      this.bridge.touch?.(session.id);
+      if (!wasVisible || session.needsSync || !session.stateLoaded)
+        this.syncVisible(path, session);
+    }
+  }
+  leave(path: string) {
+    if (this.visible !== path) return;
+    this.visible = undefined;
+    this.viewGeneration = this.bridge.setView?.() ?? 0;
+    const session = this.entries.get(path);
+    if (!session) return;
+    session.items = [];
+    session.activeMessage = undefined;
+    session.pendingUser = undefined;
+    session.historyLoaded = false;
+    session.reading = { top: 0, following: true };
+    this.prune(path, session);
+  }
+  private prune(path: string, session: ChatSession) {
+    if (
+      this.visible !== path &&
+      !session.alive &&
+      session.status !== "starting" &&
+      !session.draft &&
+      !session.images.length &&
+      !session.deliveryUnknown
+    )
+      this.entries.delete(path);
+  }
+  resync(path: string) {
+    const session = this.entries.get(path);
+    if (session?.alive && this.visible === path)
+      this.syncVisible(path, session);
+  }
+  private syncVisible(path: string, session: ChatSession) {
+    session.needsSync = false;
+    session.error = undefined;
+    for (const [id, pending] of session.pending)
+      if (pending.type === "get_messages") {
+        clearTimeout(pending.timer);
+        session.pending.delete(id);
+      }
+    session.historyLoaded = false;
+    session.stateLoaded = false;
+    session.status = "loading";
+    this.notify(path);
+    void this.request(path, session, { type: "get_state" });
+    void this.request(path, session, { type: "get_messages" });
+  }
+  private async reopen(path: string, previous: ChatSession) {
+    this.entries.delete(path);
+    const opening = this.open(path, previous.target);
+    const session = this.entries.get(path)!;
+    session.draft = previous.draft;
+    session.draftRevision = previous.draftRevision;
+    session.images = previous.images;
+    session.deliveryUnknown = previous.deliveryUnknown;
+    if (previous.deliveryUnknown)
+      session.steerError = "上次提交送达未确认，请先核对对话，不会自动重发。";
+    await opening;
+    return session;
+  }
+  discardProject(project: string) {
+    for (const [key, session] of this.entries)
+      if (session.target?.project === project) {
+        this.clearPending(session);
+        for (const image of session.images)
+          void this.bridge.releaseImage?.(image.id).catch(() => {});
+        this.entries.delete(key);
+      }
+  }
+  async open(path: string, target?: { project: string; reference: string }) {
     if (this.entries.has(path)) return;
     const s: ChatSession = {
       models: [],
@@ -325,6 +511,7 @@ export class ChatSessions {
       reading: { top: 0, following: true },
       saved: new Map(),
       id: crypto.randomUUID(),
+      target,
       status: "starting",
       alive: false,
       busy: false,
@@ -340,40 +527,69 @@ export class ChatSessions {
       expiry: new Map(),
     };
     this.entries.set(path, s);
+    if (target && this.visible === path)
+      this.viewGeneration = this.bridge.setView?.(s.id) ?? 0;
     this.notify(path);
     try {
-      const starting = this.bridge.start(s.id, path, (event) => {
-        if (this.entries.get(path) !== s) return;
-        if (event.kind === "started") {
-          s.alive = true;
-          s.status = "loading";
-          this.notify(path);
-          void this.request(path, s, { type: "get_state" });
-          void this.request(path, s, { type: "get_messages" });
-          void this.refreshModels(path);
-        } else if (event.kind === "rpc") {
-          if (event.epoch === undefined || event.epoch >= s.epoch)
-            this.receive(path, s, record(event.record));
-        } else if (event.kind === "error") this.fail(path, s, event.message);
-        else if (event.kind === "warning") {
-          s.notice = event.message;
-          this.notify(path, false);
-        } else if (event.kind === "exited") {
-          s.alive = false;
-          s.busy = false;
-          s.status = "exited";
-          s.code = event.code;
-          s.items = s.items.map((item) =>
-            item.streaming
-              ? { ...item, streaming: false, completion: "interrupted" }
-              : item.toolStatus === "running"
-                ? { ...item, toolStatus: "pending" }
-                : item,
-          );
-          this.clearPending(s);
-          this.notify(path);
-        }
-      });
+      const starting = this.bridge.start(
+        s.id,
+        target?.project ?? path,
+        (event) => {
+          if (this.entries.get(path) !== s) return;
+          if (event.kind === "started") {
+            s.alive = true;
+            s.status = "loading";
+            this.notify(path);
+            if (target) {
+              if (this.visible === path) {
+                this.bridge.touch?.(s.id);
+                this.syncVisible(path, s);
+              } else void this.request(path, s, { type: "get_state" });
+            } else {
+              void this.request(path, s, { type: "get_state" });
+              void this.request(path, s, { type: "get_messages" });
+              void this.refreshModels(path);
+            }
+          } else if (event.kind === "rpc") {
+            if (event.epoch === undefined || event.epoch >= s.epoch)
+              this.receive(path, s, record(event.record));
+          } else if (event.kind === "sleeping" || event.kind === "cleaned") {
+            s.alive = false;
+            s.busy = false;
+            if (s.status !== "exited" && s.status !== "error") {
+              s.status = event.kind === "sleeping" ? "sleeping" : "exited";
+              if (event.kind === "cleaned") s.error = "Pi 连接已关闭";
+            }
+            if (target && s.submitted) this.uncertain(s);
+            this.clearPending(s, event.kind === "sleeping");
+            this.prune(path, s);
+            this.notify(path);
+          } else if (event.kind === "error") {
+            if (target && s.submitted) this.uncertain(s);
+            this.fail(path, s, event.message);
+          } else if (event.kind === "warning") {
+            s.notice = event.message;
+            if (target) s.needsSync = true;
+            this.notify(path, false);
+          } else if (event.kind === "exited") {
+            s.alive = false;
+            s.busy = false;
+            s.status = "exited";
+            s.code = event.code;
+            if (target && s.submitted) this.uncertain(s);
+            s.items = s.items.map((item) =>
+              item.streaming
+                ? { ...item, streaming: false, completion: "interrupted" }
+                : item.toolStatus === "running"
+                  ? { ...item, toolStatus: "pending" }
+                  : item,
+            );
+            this.clearPending(s);
+            this.notify(path);
+          }
+        },
+        target?.reference,
+      );
       this.starting.set(s.id, starting);
       await starting;
     } catch (error) {
@@ -390,10 +606,19 @@ export class ChatSessions {
   ) {
     const id = crypto.randomUUID();
     const type = text(command.type);
+    const view =
+      s.target && type === "get_messages" ? this.viewGeneration : undefined;
     const timer = setTimeout(
       () => {
         if (this.entries.get(path) !== s || !s.pending.has(id)) return;
         s.pending.delete(id);
+        if (
+          view !== undefined &&
+          (this.visible !== path || view !== this.viewGeneration)
+        )
+          return;
+        if (s.target && (type === "prompt" || type === "steer"))
+          this.uncertain(s);
         if (type === "steer") {
           this.finishSteer(path, s, "响应超时，接收状态未确认，不会自动重发");
           return;
@@ -420,14 +645,44 @@ export class ChatSessions {
       timer,
       version: s.version,
       item,
+      view,
       modelRevision: s.modelRevision,
     });
     try {
-      await this.bridge.send(s.id, { ...command, id });
+      const { woken: _woken, ...payload } = command;
+      await this.bridge.send(s.id, { ...payload, id });
     } catch (error) {
       clearTimeout(timer);
       const wasPending = s.pending.delete(id);
-      if (this.entries.get(path) !== s || !wasPending) return;
+      if (
+        this.entries.get(path) !== s ||
+        !wasPending ||
+        (view !== undefined &&
+          (this.visible !== path || view !== this.viewGeneration))
+      )
+        return;
+      if (s.target && (type === "prompt" || type === "steer")) {
+        const revision = s.submitted?.revision ?? s.draftRevision ?? 0;
+        s.submitted = undefined;
+        if (
+          !command.woken &&
+          s.status !== "stopping" &&
+          String(error).includes("LURE_NO_WRITE:")
+        ) {
+          await this.wakeAndSend(path, s, text(command.message), revision);
+          return;
+        }
+        s.steering = undefined;
+        if (
+          String(error).includes("LURE_REJECTED:") ||
+          String(error).includes("LURE_NO_WRITE:")
+        ) {
+          if (type === "prompt") s.busy = false;
+          s.steerError = `未能提交：${String(error).replace(/LURE_(?:REJECTED|NO_WRITE): /g, "")}`;
+        } else this.uncertain(s);
+        this.notify(path);
+        return;
+      }
       if (type === "steer") {
         this.finishSteer(path, s, String(error));
         return;
@@ -438,6 +693,23 @@ export class ChatSessions {
       }
       if (item) this.patch(s, item, { delivery: "failed" });
       this.fail(path, s, error);
+    }
+  }
+  private uncertain(session: ChatSession) {
+    session.submitted = undefined;
+    session.deliveryUnknown = true;
+    session.steerError = "送达未确认，请先核对对话，不会自动重发。";
+  }
+  private acknowledge(s: ChatSession, event: RpcRecord) {
+    const submitted = s.submitted;
+    s.submitted = undefined;
+    if (
+      event.success === true &&
+      submitted &&
+      (s.draftRevision ?? 0) === submitted.revision
+    ) {
+      s.draft = "";
+      s.images = [];
     }
   }
   private finishSteer(path: string, s: ChatSession, error?: string) {
@@ -467,6 +739,21 @@ export class ChatSessions {
       if (!pending) return;
       clearTimeout(pending.timer);
       s.pending.delete(id!);
+      if (
+        pending.view !== undefined &&
+        (this.visible !== path || this.viewGeneration !== pending.view)
+      )
+        return;
+      if (s.target && (pending.type === "prompt" || pending.type === "steer")) {
+        this.acknowledge(s, event);
+        s.steering = undefined;
+        if (event.success !== true) {
+          s.steerError = text(event.error) || "Pi 拒绝了请求";
+          if (pending.type === "prompt") s.busy = false;
+        }
+        this.notify(path);
+        return;
+      }
       if (pending.type === "steer") {
         // 正文等待 Pi 的 user 消息事件；确认只代表 Pi 接收了请求。
         this.finishSteer(
@@ -531,8 +818,13 @@ export class ChatSessions {
       }
       if (pending.type === "get_messages") {
         s.historyLoaded = true;
-        if (s.version === pending.version)
+        if (s.target || s.version === pending.version) {
           s.items = historyItems(data.messages);
+          if (!s.items.some((item) => item.id === s.activeMessage))
+            s.activeMessage = undefined;
+        }
+        if (data.truncated === true)
+          s.notice = "仅展示最近内容，已省略更早的正文。";
       }
       if (pending.item) this.patch(s, pending.item, { delivery: "sent" });
       if (pending.type === "prompt") {
@@ -540,7 +832,11 @@ export class ChatSessions {
         // 由消息事件把乐观消息更新为 Pi 返回的正式消息，避免重复展示。
         void this.request(path, s, { type: "get_state" });
       }
-      if (s.stateLoaded && s.historyLoaded && s.status === "loading")
+      if (
+        s.stateLoaded &&
+        (s.historyLoaded || (s.target && this.visible !== path)) &&
+        s.status === "loading"
+      )
         s.status = "ready";
       this.notify(path);
       return;
@@ -605,6 +901,8 @@ export class ChatSessions {
       this.notify(path, false);
       return;
     }
+    if (s.target && this.visible !== path && type !== "extension_ui_request")
+      return;
     if (type === "message_start" || type === "message_end") {
       const message = record(event.message);
       if (message.role === "user") {
@@ -699,7 +997,11 @@ export class ChatSessions {
           },
         ];
       }
-      const item = s.items.find((item) => item.id === s.activeMessage)!;
+      const item = s.items.find((item) => item.id === s.activeMessage);
+      if (!item) {
+        s.activeMessage = undefined;
+        return;
+      }
       const index =
         typeof delta.contentIndex === "number" ? delta.contentIndex : 0;
       const blockType = kind.startsWith("thinking") ? "thinking" : "text";
@@ -1005,6 +1307,26 @@ export class ChatSessions {
   setDraft(path: string, value: string) {
     const s = this.entries.get(path);
     if (s) {
+      if (s.target) {
+        if (
+          value.length > 64 * 1024 ||
+          utf8.encode(value).length > 64 * 1024 ||
+          (!s.draft &&
+            value &&
+            [...this.entries.values()].filter(
+              (entry) => entry.draft || entry.images.length,
+            ).length >= 16)
+        ) {
+          s.steerError =
+            "草稿达到上限（最多 16 份，每份 64 KiB），已保留原内容。";
+          this.notify(path, false);
+          return;
+        }
+        s.draftRevision = (s.draftRevision ?? 0) + 1;
+        s.deliveryUnknown = false;
+        s.steerError = undefined;
+        this.bridge.touch?.(s.id);
+      }
       s.draft = value;
       this.notify(path, false);
     }
@@ -1012,6 +1334,10 @@ export class ChatSessions {
   pasteImages(path: string, files: File[]) {
     const s = this.entries.get(path);
     if (!s) return;
+    if (s.target) {
+      void this.stageImages(path, s, files);
+      return;
+    }
     const images = [...s.images];
     s.imageError = undefined;
     for (const file of files) {
@@ -1032,10 +1358,83 @@ export class ChatSessions {
     if (images.length !== s.images.length) s.images = images;
     this.notify(path, false);
   }
+  private async stageImages(path: string, session: ChatSession, files: File[]) {
+    if (this.staging || !this.bridge.stageImage) {
+      session.imageError = "另一个附件仍在暂存，请稍后重试。";
+      this.notify(path, false);
+      return;
+    }
+    if (
+      !session.draft &&
+      !session.images.length &&
+      [...this.entries.values()].filter(
+        (entry) => entry.draft || entry.images.length,
+      ).length >= 16
+    ) {
+      session.imageError = "草稿已达 16 份，未添加图片。";
+      this.notify(path, false);
+      return;
+    }
+    this.staging = true;
+    this.bridge.touch?.(session.id);
+    session.imageError = undefined;
+    const saving = Symbol();
+    session.imageSaving = saving;
+    this.notify(path, false);
+    try {
+      for (const file of files) {
+        if (session.images.length >= MAX_CHAT_IMAGES)
+          throw new Error("每条消息最多粘贴 8 张图片");
+        if (
+          !CHAT_IMAGE_TYPES.has(file.type) ||
+          !file.size ||
+          file.size > MAX_CHAT_IMAGE_BYTES
+        )
+          throw new Error(
+            "请粘贴 16 MiB 以内的 PNG、JPEG、GIF、WebP 或 BMP 图片",
+          );
+        const id = await this.bridge.stageImage(file);
+        if (
+          this.entries.get(path) !== session ||
+          session.imageSaving !== saving
+        ) {
+          void this.bridge.releaseImage?.(id).catch(() => {});
+          return;
+        }
+        if (
+          !session.draft &&
+          !session.images.length &&
+          [...this.entries.values()].filter(
+            (entry) => entry.draft || entry.images.length,
+          ).length >= 16
+        ) {
+          void this.bridge.releaseImage?.(id).catch(() => {});
+          throw new Error("草稿已达 16 份，未添加图片");
+        }
+        session.images = [
+          ...session.images,
+          { id, name: file.name, size: file.size, mime: file.type },
+        ];
+        session.draftRevision = (session.draftRevision ?? 0) + 1;
+        this.bridge.touch?.(session.id);
+      }
+    } catch (error) {
+      session.imageError = String(error);
+    } finally {
+      this.staging = false;
+      if (session.imageSaving === saving) session.imageSaving = undefined;
+      this.notify(path, false);
+    }
+  }
   removeImage(path: string, id: string) {
     const s = this.entries.get(path);
     if (!s) return;
     s.images = s.images.filter((image) => image.id !== id);
+    if (s.target) {
+      s.draftRevision = (s.draftRevision ?? 0) + 1;
+      this.bridge.touch?.(s.id);
+      void this.bridge.releaseImage?.(id).catch(() => {});
+    }
     s.imageError = undefined;
     this.notify(path, false);
   }
@@ -1044,13 +1443,89 @@ export class ChatSessions {
       !!s?.alive &&
       s.status === "ready" &&
       !s.operation &&
+      !s.submitted &&
       s.steering === undefined &&
       !s.modelSwitching &&
       !s.requests.length
     );
   }
+  private async wakeAndSend(
+    path: string,
+    previous: ChatSession,
+    message: string,
+    revision: number,
+  ) {
+    const deadline = performance.now() + 30_000;
+    const bound = await this.reopen(path, previous);
+    const ready = await new Promise<boolean>((resolve) => {
+      let unsubscribe = () => {};
+      const finish = (value: boolean) => {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(value);
+      };
+      const check = () => {
+        if (
+          this.entries.get(path) !== bound ||
+          ["exited", "error", "stopping"].includes(bound.status)
+        )
+          finish(false);
+        else if (bound.alive && bound.stateLoaded)
+          finish(performance.now() < deadline);
+      };
+      const timer = setTimeout(
+        () => finish(false),
+        Math.max(0, deadline - performance.now()),
+      );
+      unsubscribe = this.subscribe(path, check);
+      check();
+    });
+    if (ready) await this.managedPrompt(path, bound, message, revision, true);
+    else {
+      bound.steerError = "未能在期限内恢复连接，消息未提交。";
+      this.notify(path);
+    }
+  }
+  private async submitManaged(path: string, s: ChatSession) {
+    if (
+      s.imageSaving ||
+      s.submitted ||
+      s.deliveryUnknown ||
+      (!s.draft.trim() && !s.images.length)
+    )
+      return;
+    const { draft, images } = s;
+    const revision = s.draftRevision ?? 0;
+    const isSleeping = s.status === "sleeping";
+    const saving = Symbol();
+    s.imageSaving = saving;
+    s.imageError = undefined;
+    this.notify(path, false);
+    try {
+      const paths = [];
+      for (const image of images) {
+        image.savedPath ??= await this.bridge.promoteImage?.(image.id);
+        if (!image.savedPath) throw new Error("无法保存图片附件");
+        paths.push(image.savedPath);
+        if (this.entries.get(path) !== s || s.imageSaving !== saving) return;
+      }
+      const message = [draft.trim() ? draft : "", paths.join("\n")]
+        .filter(Boolean)
+        .join("\n\n");
+      if (isSleeping || s.status === "sleeping")
+        await this.wakeAndSend(path, s, message, revision);
+      else await this.managedPrompt(path, s, message, revision);
+    } catch (error) {
+      s.imageError = String(error);
+    } finally {
+      if (s.imageSaving === saving) s.imageSaving = undefined;
+      this.notify(path, false);
+    }
+  }
   async submitDraft(path: string) {
     const s = this.entries.get(path);
+    if (s?.target && (s.status === "sleeping" || this.canPrompt(s)))
+      return this.submitManaged(path, s);
     if (!this.canPrompt(s) || s.imageSaving) return;
     const { draft, images, sessionKey } = s;
     if (!images.length) return this.prompt(path, draft);
@@ -1065,7 +1540,8 @@ export class ChatSessions {
     const paths: string[] = [];
     try {
       for (const image of images) {
-        image.savedPath ??= await this.bridge.saveImage?.(image.file);
+        if (image.file)
+          image.savedPath ??= await this.bridge.saveImage?.(image.file);
         if (!image.savedPath) throw new Error("无法保存到本地");
         if (!current() || s.images !== images || s.draft !== draft) return;
         paths.push(image.savedPath);
@@ -1084,9 +1560,25 @@ export class ChatSessions {
       .join("\n\n");
     await this.prompt(path, message, { draft, images });
   }
+  private async managedPrompt(
+    path: string,
+    s: ChatSession,
+    message: string,
+    revision = s.draftRevision ?? 0,
+    woken = false,
+  ) {
+    if (s.submitted || !s.alive || !message.trim()) return;
+    s.submitted = { revision };
+    s.steerError = undefined;
+    const kind = s.busy ? "steer" : "prompt";
+    s.busy = true;
+    this.notify(path);
+    await this.request(path, s, { type: kind, message, woken });
+  }
   async prompt(path: string, message: string, snapshot?: ChatDraft) {
     const s = this.entries.get(path);
     if (!this.canPrompt(s) || s.imageSaving || !message.trim()) return;
+    if (s.target) return this.managedPrompt(path, s, message);
     s.steerError = undefined;
     if (s.busy) {
       s.steering = message;
@@ -1145,28 +1637,32 @@ export class ChatSessions {
       this.fail(path, s, error);
     }
   }
-  private clearPending(s: ChatSession) {
+  private clearPending(s: ChatSession, preserveAttachmentWork = false) {
     for (const pending of s.pending.values()) clearTimeout(pending.timer);
     for (const timer of s.expiry.values()) clearTimeout(timer);
     s.pending.clear();
     s.steering = undefined;
     s.steerDraft = undefined;
-    s.imageSaving = undefined;
-    s.steerError = undefined;
+    if (!preserveAttachmentWork) s.imageSaving = undefined;
+    if (!s.deliveryUnknown) s.steerError = undefined;
     s.modelsLoading = false;
     s.modelSwitching = false;
     s.expiry.clear();
     s.requests = [];
   }
-  async close(path: string) {
+  async close(path: string, preserveDraft = false) {
     const s = this.entries.get(path);
-    if (!s) return;
+    if (!s || s.status === "stopping") return;
     s.status = "stopping";
     this.notify(path);
     try {
       const starting = this.starting.get(s.id);
       if (starting) await starting.catch(() => {});
       await this.bridge.stop(s.id);
+      if (preserveDraft && s.submitted) this.uncertain(s);
+      if (!preserveDraft)
+        for (const image of s.images)
+          void this.bridge.releaseImage?.(image.id).catch(() => {});
       this.clearPending(s);
       clearTimeout(this.frames.get(path));
       this.frames.delete(path);
@@ -1179,6 +1675,11 @@ export class ChatSessions {
   }
   async restart(path: string) {
     const previous = this.entries.get(path);
+    if (previous?.target) {
+      await this.close(path, true);
+      await this.reopen(path, previous);
+      return;
+    }
     await this.close(path);
     await this.open(path);
     const s = this.entries.get(path);

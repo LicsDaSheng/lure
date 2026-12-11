@@ -574,22 +574,57 @@ pub(crate) fn session_storage(
     project: &Path,
 ) -> Result<std::path::PathBuf, String> {
     let home = lookup(vars, "HOME").map(std::path::PathBuf::from);
-    let agent = match lookup(vars, "PI_CODING_AGENT_DIR").filter(|value| !value.is_empty()) {
-        Some(value) => {
-            let path = std::path::PathBuf::from(value);
-            if let Ok(relative) = path.strip_prefix("~") {
-                home.ok_or("无法解析 HOME")?.join(relative)
-            } else if path.is_absolute() {
-                path
-            } else {
-                project.join(path)
-            }
+    let expand = |value: &OsStr| {
+        let path = std::path::PathBuf::from(value);
+        if let Ok(relative) = path.strip_prefix("~") {
+            Ok::<_, String>(home.as_ref().ok_or("无法解析 HOME")?.join(relative))
+        } else if path.is_absolute() {
+            Ok(path)
+        } else {
+            Ok(project.join(path))
         }
-        None => home.ok_or("无法解析 HOME")?.join(".pi/agent"),
     };
+    let agent = match lookup(vars, "PI_CODING_AGENT_DIR").filter(|value| !value.is_empty()) {
+        Some(value) => expand(value.as_os_str())?,
+        None => home.as_ref().ok_or("无法解析 HOME")?.join(".pi/agent"),
+    };
+    if let Some(value) =
+        lookup(vars, "PI_CODING_AGENT_SESSION_DIR").filter(|value| !value.is_empty())
+    {
+        return expand(value.as_os_str());
+    }
+    if session_dir_setting(&project.join(".pi/settings.json"))?.is_some() {
+        return Err("项目配置声明自定义会话目录，无法确认 Pi 的项目授权范围".into());
+    }
+    if let Some(value) = session_dir_setting(&agent.join("settings.json"))? {
+        return expand(OsStr::new(&value));
+    }
     let encoded = project
         .to_string_lossy()
         .trim_start_matches(['/', '\\'])
         .replace(['/', '\\', ':'], "-");
     Ok(agent.join("sessions").join(format!("--{encoded}--")))
+}
+
+fn session_dir_setting(path: &Path) -> Result<Option<String>, String> {
+    use std::io::Read as _;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("无法确认会话存储范围：{error}")),
+    };
+    let mut bytes = Vec::new();
+    file.take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("Pi 设置文件超限，无法确认会话存储范围".into());
+    }
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "无法解析 Pi 设置，无法确认会话存储范围".to_owned())?;
+    match value.get("sessionDir") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(path)) if !path.is_empty() => Ok(Some(path.clone())),
+        _ => Err("Pi 会话目录设置无效".into()),
+    }
 }

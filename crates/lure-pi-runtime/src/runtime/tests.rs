@@ -30,7 +30,7 @@ fn consumer_loss_requests_stop_without_releasing_ownership() {
 #[test]
 fn oversized_rpc_is_rejected_before_enqueue() {
     let (events, _) = event_channel();
-    let (commands, receiver) = mpsc::channel();
+    let (commands, receiver) = mpsc::sync_channel(8);
     let (cleanup, _) = mpsc::channel();
     let mut run = PiRun {
         events,

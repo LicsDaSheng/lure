@@ -1,20 +1,24 @@
 //! 桌面进程注册表与 IPC；正文由 Pi RPC 提供。
+#[cfg(test)]
 use crate::{
     chat_protocol::{ChatCommand, ChatEvent},
     chat_sessions::ChatControl,
 };
-use lure_pi_runtime::{PiRun, PiRuntime, RunEvent, RunEventKind, RunEventSink};
+use lure_pi_runtime::PiRuntime;
+#[cfg(test)]
+use lure_pi_runtime::{PiRun, RunEvent, RunEventKind, RunEventSink};
 use serde::Serialize;
+#[cfg(test)]
 use std::{
     collections::HashMap,
-    path::PathBuf,
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Condvar, Mutex, mpsc},
     time::Duration,
 };
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+};
+#[cfg(test)]
 use tauri::ipc::Channel;
 
 #[derive(Debug, thiserror::Error)]
@@ -31,12 +35,15 @@ impl Serialize for BridgeError {
         serializer.serialize_str(&self.to_string())
     }
 }
+#[cfg(test)]
 type Completion = Arc<(Mutex<bool>, Condvar)>;
+#[cfg(test)]
 struct Sink {
     sender: mpsc::Sender<RunEvent>,
     closed: Arc<AtomicBool>,
     completion: Completion,
 }
+#[cfg(test)]
 impl RunEventSink for Sink {
     fn send(&self, event: RunEvent) -> bool {
         if matches!(event.kind, RunEventKind::Cleaned)
@@ -51,6 +58,7 @@ impl RunEventSink for Sink {
         self.closed.load(Ordering::Acquire)
     }
 }
+#[cfg(test)]
 struct Session {
     run: PiRun,
     directory: PathBuf,
@@ -58,7 +66,9 @@ struct Session {
     control: Arc<ChatControl>,
 }
 pub struct Desktop {
-    runtime: PiRuntime,
+    pub(crate) runtime: PiRuntime,
+    pub(crate) managed: crate::managed_chat::ManagedChats,
+    #[cfg(test)]
     sessions: Mutex<HashMap<String, Session>>,
     closing: AtomicBool,
 }
@@ -73,22 +83,29 @@ impl Desktop {
     pub fn new() -> Result<Self, BridgeError> {
         Ok(Self {
             runtime: PiRuntime::new()?,
+            managed: crate::managed_chat::ManagedChats::new()?,
+            #[cfg(test)]
             sessions: Mutex::default(),
             closing: AtomicBool::new(false),
         })
     }
+    #[cfg(test)]
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, Session>>, BridgeError> {
         self.sessions.lock().map_err(|_| BridgeError::Poisoned)
     }
     /// 仅在全部旧进程回收后修改代理，避免新旧连接使用不同设置。
     pub fn set_proxy_enabled(&self, enabled: bool) -> Result<(), BridgeError> {
-        let sessions = self.lock()?;
-        if !sessions.is_empty() || self.closing.load(Ordering::Acquire) {
+        #[cfg(test)]
+        if !self.lock()?.is_empty() {
             return Err(BridgeError::Invalid("请先等待所有 Pi 进程回收".into()));
         }
-        self.runtime.set_proxy_enabled(enabled);
+        if self.closing.load(Ordering::Acquire) {
+            return Err(BridgeError::Invalid("请先等待所有 Pi 进程回收".into()));
+        }
+        self.managed.apply_proxy(&self.runtime, enabled)?;
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn start_chat(
         &self,
         id: String,
@@ -150,6 +167,7 @@ impl Desktop {
         );
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn send_chat(&self, id: &str, command: ChatCommand) -> Result<(), BridgeError> {
         let mut sessions = self.lock()?;
         let session = sessions
@@ -173,6 +191,7 @@ impl Desktop {
         session.run.send_rpc(record)?;
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn chat_control(
         &self,
         id: &str,
@@ -183,6 +202,7 @@ impl Desktop {
             .ok_or_else(|| BridgeError::Invalid("对话进程已关闭".into()))?;
         Ok((session.control.clone(), session.directory.clone()))
     }
+    #[cfg(test)]
     pub(crate) fn send_session_rpc(
         &self,
         id: &str,
@@ -195,6 +215,7 @@ impl Desktop {
         session.run.send_rpc(record)?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn stop(&self, id: &str) -> Result<(), BridgeError> {
         let completion = {
             let mut sessions = self.lock()?;
@@ -214,23 +235,29 @@ impl Desktop {
     }
     pub fn resume(&self) {
         self.closing.store(false, Ordering::Release);
+        self.managed.resume();
     }
     pub fn shutdown(&self) -> Result<(), BridgeError> {
         self.closing.store(true, Ordering::Release);
-        let ids = {
-            let mut sessions = self.lock()?;
-            for session in sessions.values_mut() {
-                session.control.cancelled.store(true, Ordering::Release);
-                session.run.request_stop();
+        self.managed.close(None, None)?;
+        #[cfg(test)]
+        {
+            let ids = {
+                let mut sessions = self.lock()?;
+                for session in sessions.values_mut() {
+                    session.control.cancelled.store(true, Ordering::Release);
+                    session.run.request_stop();
+                }
+                sessions.keys().cloned().collect::<Vec<_>>()
+            };
+            for id in ids {
+                self.stop(&id)?;
             }
-            sessions.keys().cloned().collect::<Vec<_>>()
-        };
-        for id in ids {
-            self.stop(&id)?;
         }
         Ok(())
     }
 }
+#[cfg(test)]
 fn send_event(channel: &Channel<ChatEvent>, event: RunEventKind, control: &ChatControl) -> bool {
     let event = match event {
         RunEventKind::Started => ChatEvent::Started,
@@ -262,6 +289,7 @@ fn send_event(channel: &Channel<ChatEvent>, event: RunEventKind, control: &ChatC
     };
     channel.send(event).is_ok()
 }
+#[cfg(test)]
 fn wait_for_cleanup(completion: &Completion) -> Result<(), BridgeError> {
     let done = completion.0.lock().map_err(|_| BridgeError::Poisoned)?;
     let (done, _) = completion

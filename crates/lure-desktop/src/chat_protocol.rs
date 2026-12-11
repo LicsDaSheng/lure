@@ -11,6 +11,8 @@ pub(crate) enum ChatEvent {
     Exited { code: u32 },
     Error { message: String },
     Cleaned,
+    Sleeping,
+    Warning { message: String },
 }
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]

@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.21"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 lure-pi-runtime = { path = "../lure-pi-runtime" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
@@ -22,6 +23,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 open = "5"
+uuid = { version = "1", features = ["v4"] }
 
 [lints]
 workspace = true
