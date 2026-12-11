@@ -14,7 +14,7 @@
 
 ```text
 浏览项目 → query_project_sessions → 只读会话页
-新建草稿 → ~/.pi/lure/drafts → 首次提交 → 独立 Pi RPC --session-id → 核对原生文件后加入历史
+新建草稿 → Lure 草稿目录 → 首次提交 → 独立 Pi RPC --session-id → 核对原生文件后加入历史
 进入会话 → 校验引用 → 独立 Pi RPC → get_state 核对身份
 当前正文 → get_messages 或增量事件 → Rust 投影 → poll_chats → 当前视图
 ```
@@ -29,7 +29,7 @@ JSONL 按 LF/CRLF 分帧，帧最大 16 MiB，另限制 JSON 结构大小。应�
 
 - Tauri 能力只赋予本地 main 窗口，未开放 shell 或通用文件系统前端插件。
 - CSP 禁止远端脚本、iframe 和对象；系统链接由 Rust 白名单处理。
-- 项目列表为 `$HOME/.pi/projects.yaml`；新会话草稿和未确认的首次提交保存在 `~/.pi/lure/drafts`，不保存正式会话副本。
+- 项目列表为 `$HOME/.pi/projects.yaml`。草稿和未确认的首次提交保存在 `~/.pi/lure/drafts`；Tauri 开发模式使用 `~/.pi/lure-dev/drafts` 和独立的草稿锁，附件使用 Tauri 本地数据目录的 `development` 子目录。两种模式都不保存正式会话副本，也不改变 Pi 原生会话路径。
 - 原子保存之前生成候选集合，失败不登记；损坏 YAML 的既有备份逻辑保留。不支持多应用实例并发编辑项目列表。
 - 列表查询接收项目目录；Rust 使用登录 shell 环境和已确认配置解析 Pi 存储路径，不启动 Pi、不持久化索引；当前会话状态以 RPC 为准。
 - 窗口位置尺寸由 Tauri 插件写到应用配置目录。

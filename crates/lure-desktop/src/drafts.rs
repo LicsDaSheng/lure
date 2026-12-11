@@ -59,6 +59,14 @@ pub(crate) struct Drafts {
     gate: Mutex<()>,
     _owner: fs::File,
 }
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DraftsOpenError {
+    #[error("草稿目录正在使用，请退出其他 Lure 实例后重试")]
+    InUse,
+    #[error("无法打开草稿目录：{0}")]
+    Io(#[from] std::io::Error),
+}
+
 fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
@@ -88,16 +96,16 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 impl Drafts {
-    pub(crate) fn new(home: &Path, app_data: &Path) -> std::io::Result<Self> {
+    pub(crate) fn new(home: &Path, app_data: &Path) -> Result<Self, DraftsOpenError> {
         let pi = home.join(".pi");
         fs::create_dir_all(&pi)?;
-        let lure = pi.join("lure");
+        let lure = pi.join(if tauri::is_dev() { "lure-dev" } else { "lure" });
         private_dir(&lure)?;
         let root = lure.join("drafts");
         private_dir(&root)?;
         let lock = lure.join("drafts.lock");
         if fs::symlink_metadata(&lock).is_ok_and(|meta| !meta.is_file()) {
-            return Err(std::io::Error::other("草稿锁不是普通文件"));
+            return Err(std::io::Error::other("草稿锁不是普通文件").into());
         }
         let owner = fs::OpenOptions::new()
             .create(true)
@@ -105,7 +113,11 @@ impl Drafts {
             .write(true)
             .read(true)
             .open(lock)?;
-        owner.try_lock()?;
+        match owner.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Err(DraftsOpenError::InUse),
+            Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
         Ok(Self {
             root,
             sent: app_data.join("chat-images"),

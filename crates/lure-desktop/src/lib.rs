@@ -159,16 +159,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if should_remove_native_menu(std::env::consts::OS) {
                 app.remove_menu()?;
             }
-            let home = app.path().home_dir()?;
-            let data = app.path().app_local_data_dir()?;
-            app.manage(Arc::new(attachments::Attachments::new(&data)?));
-            app.manage(Arc::new(drafts::Drafts::new(&home, &data)?));
-            app.manage(Catalog {
-                repository: YamlProjectRepository::new(project_store::projects_file_from_home(
-                    &home,
-                )),
-                lock: Mutex::new(()),
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -203,6 +193,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             attachments::promote_clipboard_image,
         ])
         .build(tauri::generate_context!())?;
+    // 在进入事件循环前初始化存储；Tauri 会将 setup 错误转成 panic。
+    let home = app.path().home_dir()?;
+    let data = app.path().app_local_data_dir()?;
+    let data = if tauri::is_dev() {
+        data.join("development")
+    } else {
+        data
+    };
+    app.manage(Arc::new(drafts::Drafts::new(&home, &data)?));
+    app.manage(Arc::new(attachments::Attachments::new(&data)?));
+    app.manage(Catalog {
+        repository: YamlProjectRepository::new(project_store::projects_file_from_home(&home)),
+        lock: Mutex::new(()),
+    });
     let exit_allowed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     app.run(move |handle, event| {
         use std::sync::atomic::Ordering;
