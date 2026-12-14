@@ -116,6 +116,12 @@ export function ChatPane({
     !session || session.status === "starting" || session.status === "loading";
   const ready = session?.status === "ready";
   const busy = session?.busy === true;
+  const sleeping = session?.status === "sleeping";
+  const restoringSettings = loading && !!session?.loadSettingsWhenReady;
+  const openThinkingSettings = useCallback(
+    (refresh?: boolean) => sessions.openThinkingSettings(key, refresh),
+    [key, sessions],
+  );
   const git = useProjectGit(path, active, session?.completedTurns ?? 0);
   return (
     <PreviewEnabled.Provider value={active && session?.status !== "sleeping"}>
@@ -182,7 +188,7 @@ export function ChatPane({
               >
                 {session?.status === "sleeping" && (
                   <p className="mb-3 text-xs text-muted-foreground">
-                    已休眠，重新进入或发送消息可恢复原会话。
+                    已休眠，重新进入、打开模型选择器或发送消息可恢复原会话。
                   </p>
                 )}
                 {ready && !session?.items.length && (
@@ -287,6 +293,7 @@ export function ChatPane({
                     !session?.deliveryUnknown &&
                     !session?.operation &&
                     !session?.modelSwitching &&
+                    !session?.thinking.switching &&
                     session?.steering === undefined &&
                     !session?.requests.length
                   }
@@ -294,20 +301,29 @@ export function ChatPane({
                   alive={!!session?.alive && !session?.operation}
                   modelPicker={
                     <ModelPicker
-                      loadOnOpen={!!reference}
                       models={session?.models ?? []}
                       model={session?.model ?? null}
-                      loading={session?.modelsLoading ?? false}
-                      switching={session?.modelSwitching ?? false}
+                      truncated={session?.modelsTruncated}
+                      thinking={session?.thinking}
+                      loading={restoringSettings || !!session?.modelsLoading}
+                      switching={!!session?.modelSwitching}
+                      sleeping={sleeping}
                       disabled={
-                        !ready ||
+                        (!ready && !sleeping && !restoringSettings) ||
                         busy ||
+                        !!session?.submitted ||
+                        session?.steering !== undefined ||
                         !!session?.operation ||
                         !!session?.requests.length
                       }
                       error={session?.modelError}
                       onSelect={(model) => void sessions.setModel(key, model)}
-                      onRefresh={() => void sessions.refreshModels(key)}
+                      onThinking={(level) =>
+                        void sessions.setThinkingLevel(key, level)
+                      }
+                      onOpen={() => sessions.openModelSettings(key)}
+                      onOpenThinking={openThinkingSettings}
+                      onRefresh={() => sessions.openModelSettings(key, true)}
                     />
                   }
                   onDraft={(value) => sessions.setDraft(key, value)}

@@ -33,7 +33,10 @@ beforeEach(() => {
     value: { writeText: vi.fn(async () => {}) },
   });
 });
-function setup() {
+function setup(
+  getState: () => Record<string, unknown> = () => ({ isStreaming: false }),
+  reference?: string,
+) {
   let receive!: (event: ChatEvent) => void;
   const bridge: ChatBridge = {
     start: vi.fn(async (_id, _path, callback) => {
@@ -49,7 +52,7 @@ function setup() {
             id: command.id,
             command: "get_state",
             success: true,
-            data: { isStreaming: false },
+            data: getState(),
           },
         });
       if (command.type === "get_messages")
@@ -71,6 +74,7 @@ function setup() {
   const props = {
     path: "/a",
     projectName: "测试项目",
+    reference,
     active: true,
     sessions,
     onClose: vi.fn(),
@@ -1040,7 +1044,7 @@ it("读取图片保留可折叠的工具标题，默认直接展示图片，不�
   expect(screen.queryByText("输出")).toBeNull();
   await s.sessions.close("/a");
 });
-it("输入区通过当前 RPC 进程选择模型，成功后更新且不重启", async () => {
+it("模型切换等待 Pi 回执，成功后才进入强度步骤且不重启", async () => {
   const s = setup();
   const a = { provider: "one", id: "same", name: "模型 A" };
   const b = { provider: "two", id: "same", name: "模型 B" };
@@ -1071,10 +1075,21 @@ it("输入区通过当前 RPC 进程选择模型，成功后更新且不重启",
   expect(trigger.disabled).toBe(true);
   expect(screen.getByText("切换中…")).toBeTruthy();
   expect(trigger.textContent).not.toContain("模型 B");
+  expect(screen.queryByRole("dialog", { name: "推理强度" })).toBeNull();
+  expect(s.bridge.send).not.toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "get_available_thinking_levels" }),
+  );
   s.receive({
     kind: "rpc",
     record: { type: "response", command: "set_model", success: true, data: b },
   });
+  expect(screen.getByRole("dialog", { name: "推理强度" })).toBeTruthy();
+  expect(screen.queryByRole("listbox", { name: "可用模型" })).toBeNull();
+  expect(s.bridge.send).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "get_available_thinking_levels" }),
+  );
   expect(trigger.textContent).toContain("模型 B");
   expect(trigger.disabled).toBe(false);
   expect(s.bridge.start).toHaveBeenCalledOnce();
@@ -1082,6 +1097,142 @@ it("输入区通过当前 RPC 进程选择模型，成功后更新且不重启",
   await act(async () => {
     await s.sessions.close("/a");
   });
+});
+
+it("首轮结束后可选择当前模型并预选强度，完成后才向 Pi 提交", async () => {
+  const state = {
+    isStreaming: false,
+    model: { provider: "one", id: "a", name: "模型 A" },
+    thinkingLevel: "low",
+  };
+  const s = setup(() => state, "saved");
+  const trigger = screen.getByRole<HTMLButtonElement>("button", {
+    name: "对话模型",
+  });
+  s.receive({ kind: "rpc", record: { type: "agent_start" } });
+  expect(trigger.disabled).toBe(true);
+  s.receive({ kind: "rpc", record: { type: "agent_end" } });
+  expect(trigger.disabled).toBe(false);
+  fireEvent.click(trigger);
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      command: "get_available_models",
+      success: true,
+      data: { models: [state.model] },
+    },
+  });
+  expect(screen.queryByRole("slider", { name: "推理强度" })).toBeNull();
+  expect(s.bridge.send).not.toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "get_available_thinking_levels" }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "模型 A" }));
+  expect(s.bridge.send).not.toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "set_model" }),
+  );
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      command: "get_available_thinking_levels",
+      success: true,
+      data: { levels: ["low", "high"] },
+    },
+  });
+  const slider = screen.getByRole<HTMLInputElement>("slider", {
+    name: "推理强度",
+  });
+  expect(slider.getAttribute("aria-valuetext")).toBe("低");
+  expect(slider.max).toBe("1");
+  fireEvent.change(slider, { target: { value: "1" } });
+  expect(slider.getAttribute("aria-valuetext")).toBe("高");
+  expect(s.bridge.send).not.toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "set_thinking_level" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "完成" }));
+  expect(s.bridge.send).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "set_thinking_level", level: "high" }),
+  );
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "发送给 Pi 的消息",
+  });
+  fireEvent.change(input, { target: { value: "保留的草稿" } });
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "发送" }).disabled,
+  ).toBe(true);
+  expect(input.value).toBe("保留的草稿");
+  state.thinkingLevel = "high";
+  s.receive({
+    kind: "rpc",
+    record: { type: "response", command: "set_thinking_level", success: true },
+  });
+  expect(trigger.textContent).toContain("推理 · 高");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "发送" }).disabled,
+  ).toBe(false);
+  await act(() => s.sessions.close('["/a","saved"]'));
+});
+
+it("Pi 拒绝切换模型时留在模型列表，不查询错误模型的推理强度", async () => {
+  const s = setup();
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      command: "get_available_models",
+      success: true,
+      data: { models: [{ provider: "one", id: "b", name: "模型 B" }] },
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "对话模型" }));
+  fireEvent.click(screen.getByRole("option", { name: "模型 B" }));
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      command: "set_model",
+      success: false,
+      error: "模型已不可用",
+    },
+  });
+  expect(screen.getByRole("alert").textContent).toContain("模型已不可用");
+  expect(screen.getByRole("option", { name: "模型 B" })).toBeTruthy();
+  expect(s.bridge.send).not.toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "get_available_thinking_levels" }),
+  );
+  await act(() => s.sessions.close("/a"));
+});
+
+it("休眠会话可从模型入口恢复并加载选择项，不发消息", async () => {
+  const s = setup(undefined, "saved");
+  s.receive({ kind: "sleeping" });
+  const trigger = screen.getByRole<HTMLButtonElement>("button", {
+    name: "对话模型",
+  });
+  expect(trigger.disabled).toBe(false);
+  fireEvent.click(trigger);
+  s.receive({
+    kind: "rpc",
+    record: {
+      type: "response",
+      command: "get_available_models",
+      success: true,
+      data: { models: [{ provider: "one", id: "a", name: "模型 A" }] },
+    },
+  });
+  expect(screen.getByRole("option", { name: "模型 A" })).toBeTruthy();
+  expect(s.bridge.start).toHaveBeenCalledTimes(2);
+  expect(s.bridge.send).not.toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ type: "prompt" }),
+  );
+  await act(() => s.sessions.close('["/a","saved"]'));
 });
 
 it("粘贴图片显示缩略图，单独发送图片时 RPC 只收到真实路径", async () => {

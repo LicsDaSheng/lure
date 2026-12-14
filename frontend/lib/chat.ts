@@ -96,15 +96,38 @@ function parseModel(value: unknown): PiModel | null {
   const m = record(value);
   return text(m.provider) && text(m.id) ? (m as PiModel) : null;
 }
-const modelCommand = (type: string) =>
-  type === "get_available_models" || type === "set_model";
-interface Pending {
-  modelRevision: number;
+export const thinkingLabels = {
+  off: "关闭",
+  minimal: "极低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+} as const;
+export type ThinkingLevel = keyof typeof thinkingLabels;
+const parseThinking = (value: unknown): ThinkingLevel | undefined =>
+  typeof value === "string" && Object.hasOwn(thinkingLabels, value)
+    ? (value as ThinkingLevel)
+    : undefined;
+export interface ThinkingSettings {
+  level?: ThinkingLevel;
+  levels?: ThinkingLevel[];
+  loading?: boolean;
+  switching?: boolean;
+  error?: string;
+}
+interface RequestOptions {
+  item?: string;
+  confirmThinking?: ThinkingLevel;
+}
+interface Pending extends RequestOptions {
+  settingsRevision: number;
   type: string;
   timer: ReturnType<typeof setTimeout>;
   version: number;
-  item?: string;
   view?: number;
+  requestedThinking?: ThinkingLevel;
 }
 export interface DraftImage {
   id: string;
@@ -120,11 +143,14 @@ interface ChatDraft {
 }
 export interface ChatSession extends ChatDraft {
   models: PiModel[];
+  modelsTruncated: boolean;
   model: PiModel | null;
   modelsLoading: boolean;
   modelSwitching: boolean;
   modelError?: string;
-  modelRevision: number;
+  thinking: ThinkingSettings;
+  settingsRevision: number;
+  loadSettingsWhenReady?: boolean;
   epoch: number;
   sessionKey: string;
   sessionName?: string;
@@ -475,9 +501,13 @@ export class ChatSessions {
     void this.request(path, session, { type: "get_state" });
     void this.request(path, session, { type: "get_messages" });
   }
-  private async reopen(path: string, previous: ChatSession) {
+  private async reopen(
+    path: string,
+    previous: ChatSession,
+    loadSettingsWhenReady = false,
+  ) {
     this.entries.delete(path);
-    const opening = this.open(path, previous.target);
+    const opening = this.open(path, previous.target, loadSettingsWhenReady);
     const session = this.entries.get(path)!;
     session.draft = previous.draft;
     session.draftRevision = previous.draftRevision;
@@ -488,14 +518,21 @@ export class ChatSessions {
     await opening;
     return session;
   }
-  async open(path: string, target?: { project: string; reference: string }) {
+  async open(
+    path: string,
+    target?: { project: string; reference: string },
+    loadSettingsWhenReady = false,
+  ) {
     if (this.entries.has(path)) return;
     const s: ChatSession = {
       models: [],
+      modelsTruncated: false,
       model: null,
       modelsLoading: false,
       modelSwitching: false,
-      modelRevision: 0,
+      thinking: {},
+      settingsRevision: 0,
+      loadSettingsWhenReady,
       epoch: 0,
       sessionKey: "",
       historyLoading: false,
@@ -593,7 +630,7 @@ export class ChatSessions {
     path: string,
     s: ChatSession,
     command: RpcRecord,
-    item?: string,
+    options: RequestOptions = {},
   ) {
     const id = crypto.randomUUID();
     const type = text(command.type);
@@ -601,7 +638,8 @@ export class ChatSessions {
       s.target && type === "get_messages" ? this.viewGeneration : undefined;
     const timer = setTimeout(
       () => {
-        if (this.entries.get(path) !== s || !s.pending.has(id)) return;
+        const pending = s.pending.get(id);
+        if (this.entries.get(path) !== s || !pending) return;
         s.pending.delete(id);
         if (
           view !== undefined &&
@@ -614,15 +652,15 @@ export class ChatSessions {
           this.finishSteer(path, s, "响应超时，接收状态未确认，不会自动重发");
           return;
         }
-        if (modelCommand(type)) {
-          this.modelFailure(
+        if (
+          this.settingsFailure(
             path,
             s,
-            type,
-            "模型请求响应超时，可重试或重新连接确认状态",
-          );
+            pending,
+            "设置请求响应超时，可刷新或重新连接确认状态",
+          )
+        )
           return;
-        }
         this.fail(
           path,
           s,
@@ -635,19 +673,24 @@ export class ChatSessions {
       type,
       timer,
       version: s.version,
-      item,
+      ...options,
       view,
-      modelRevision: s.modelRevision,
+      settingsRevision: s.settingsRevision,
+      requestedThinking:
+        type === "set_thinking_level"
+          ? parseThinking(command.level)
+          : undefined,
     });
     try {
       const { woken: _woken, ...payload } = command;
       await this.bridge.send(s.id, { ...payload, id });
     } catch (error) {
       clearTimeout(timer);
-      const wasPending = s.pending.delete(id);
+      const pending = s.pending.get(id);
+      s.pending.delete(id);
       if (
         this.entries.get(path) !== s ||
-        !wasPending ||
+        !pending ||
         (view !== undefined &&
           (this.visible !== path || view !== this.viewGeneration))
       )
@@ -678,11 +721,8 @@ export class ChatSessions {
         this.finishSteer(path, s, String(error));
         return;
       }
-      if (modelCommand(type)) {
-        this.modelFailure(path, s, type, String(error));
-        return;
-      }
-      if (item) this.patch(s, item, { delivery: "failed" });
+      if (this.settingsFailure(path, s, pending, String(error))) return;
+      if (pending.item) this.patch(s, pending.item, { delivery: "failed" });
       this.fail(path, s, error);
     }
   }
@@ -757,19 +797,32 @@ export class ChatSessions {
         return;
       }
       if (event.success !== true) {
-        if (modelCommand(pending.type)) {
-          this.modelFailure(
+        if (
+          this.settingsFailure(
             path,
             s,
-            pending.type,
-            text(event.error) || "Pi 拒绝了模型请求",
-          );
+            pending,
+            text(event.error) || "Pi 拒绝了设置请求",
+          )
+        )
           return;
-        }
         if (pending.item && pending.version === s.version)
           this.patch(s, pending.item, { delivery: "failed" });
         // 请求拒绝不代表 Pi 进程退出；保留停止与恢复入口。
         this.fail(path, s, text(event.error) || "Pi 拒绝了请求");
+        return;
+      }
+      const data = record(event.data);
+      if (pending.confirmThinking) {
+        if (pending.settingsRevision !== s.settingsRevision) return;
+        const actual = parseThinking(data.thinkingLevel);
+        s.thinking.switching = false;
+        s.thinking.error =
+          actual === pending.confirmThinking
+            ? undefined
+            : "Pi 未确认所选推理强度，请检查当前档位";
+        if (actual) s.thinking.level = actual;
+        this.notify(path, false);
         return;
       }
       if (
@@ -777,35 +830,81 @@ export class ChatSessions {
         (pending.type === "get_state" || pending.type === "get_messages")
       )
         return;
-      const data = record(event.data);
       if (pending.type === "get_available_models") {
         s.modelsLoading = false;
         s.models = Array.isArray(data.models)
           ? data.models.map(parseModel).filter((m): m is PiModel => m !== null)
           : [];
+        s.modelsTruncated = data.truncated === true;
       }
       if (pending.type === "set_model") {
-        s.modelSwitching = false;
         const model = parseModel(data);
         if (!model) {
-          this.modelFailure(
+          this.settingsFailure(
             path,
             s,
-            pending.type,
+            pending,
             "Pi 返回的模型无效，请重新查询",
           );
           return;
         }
+        s.modelSwitching = false;
         s.model = model;
+        s.thinking = {};
+        void this.request(path, s, { type: "get_state" });
+      }
+      if (pending.type === "get_available_thinking_levels") {
+        if (pending.settingsRevision !== s.settingsRevision) return;
+        s.thinking.loading = false;
+        if (!Array.isArray(data.levels)) {
+          this.settingsFailure(path, s, pending, "Pi 返回的推理强度列表无效");
+          return;
+        }
+        s.thinking.levels = [
+          ...new Set(
+            data.levels
+              .map(parseThinking)
+              .filter((level) => level !== undefined),
+          ),
+        ];
+      }
+      if (pending.type === "set_thinking_level") {
+        // Pi 的切换回执不带实际档位，也可能把所选档位降到该模型支持的值。
+        void this.request(
+          path,
+          s,
+          { type: "get_state" },
+          { confirmThinking: pending.requestedThinking },
+        );
+        return;
       }
       if (pending.type === "get_state") {
-        if (pending.modelRevision === s.modelRevision && !s.modelSwitching)
-          s.model = parseModel(data.model);
+        if (
+          pending.settingsRevision === s.settingsRevision &&
+          !s.modelSwitching &&
+          !s.thinking.switching
+        ) {
+          if ("model" in data) {
+            const model = parseModel(data.model);
+            if (
+              model?.provider !== s.model?.provider ||
+              model?.id !== s.model?.id
+            ) {
+              s.thinking = {};
+              s.settingsRevision++;
+            }
+            s.model = model;
+          }
+          s.thinking.level = parseThinking(data.thinkingLevel);
+        }
         s.stateLoaded = true;
         this.applyIdentity(s, data);
         void this.refreshHistory(path);
-        if (s.version === pending.version)
-          s.busy = data.isStreaming === true || data.isCompacting === true;
+        s.busy =
+          data.isStreaming === true ||
+          data.isCompacting === true ||
+          (typeof data.pendingMessageCount === "number" &&
+            data.pendingMessageCount > 0);
       }
       if (pending.type === "get_messages") {
         s.historyLoaded = true;
@@ -830,6 +929,10 @@ export class ChatSessions {
       )
         s.status = "ready";
       this.notify(path);
+      if (s.status === "ready" && s.loadSettingsWhenReady) {
+        s.loadSettingsWhenReady = false;
+        this.openModelSettings(path);
+      }
       return;
     }
     if (type === "agent_start") {
@@ -1193,7 +1296,8 @@ export class ChatSessions {
     s.steerError = undefined;
     s.modelsLoading = false;
     s.modelSwitching = false;
-    s.modelRevision++;
+    s.thinking = {};
+    s.settingsRevision++;
     s.status = "loading";
     s.error = undefined;
     this.notify(path);
@@ -1203,6 +1307,7 @@ export class ChatSessions {
         return;
       s.epoch = result.epoch ?? s.epoch;
       s.model = parseModel(result.state.model);
+      s.thinking.level = parseThinking(result.state.thinkingLevel);
       if (result.cancelled) {
         s.status = result.error ? "error" : previousStatus;
         s.error = result.error || previousError;
@@ -1242,16 +1347,87 @@ export class ChatSessions {
       }
     }
   }
-  private modelFailure(
+  private settingsFailure(
     path: string,
     s: ChatSession,
-    type: string,
+    pending: Pending,
     error: string,
   ) {
-    if (type === "set_model") s.modelSwitching = false;
-    else s.modelsLoading = false;
-    s.modelError = error;
+    if (
+      pending.type === "get_available_models" ||
+      pending.type === "set_model"
+    ) {
+      if (pending.type === "set_model") s.modelSwitching = false;
+      else s.modelsLoading = false;
+      s.modelError = error;
+    } else if (
+      pending.type === "get_available_thinking_levels" ||
+      pending.type === "set_thinking_level" ||
+      pending.confirmThinking
+    ) {
+      if (pending.settingsRevision !== s.settingsRevision) return true;
+      if (pending.type === "get_available_thinking_levels")
+        s.thinking.loading = false;
+      else s.thinking.switching = false;
+      s.thinking.error = pending.confirmThinking
+        ? `推理强度未确认：${error}`
+        : error;
+    } else {
+      return false;
+    }
     this.notify(path, false);
+    return true;
+  }
+  openModelSettings(path: string, refresh = false) {
+    const s = this.entries.get(path);
+    if (!s) return;
+    if (s.status === "sleeping") {
+      void this.reopen(path, s, true);
+    } else if (s.status === "starting" || s.status === "loading") {
+      s.loadSettingsWhenReady = true;
+    } else if (s.alive && s.status === "ready") {
+      this.bridge.touch?.(s.id);
+      if (refresh || !s.models.length) void this.refreshModels(path);
+    }
+  }
+  openThinkingSettings(path: string, refresh = false) {
+    const s = this.entries.get(path);
+    if (!this.canChangeSettings(s) || s.thinking.loading) return;
+    this.bridge.touch?.(s.id);
+    if (refresh) void this.request(path, s, { type: "get_state" });
+    if (!refresh && s.thinking.levels) return;
+    s.thinking.loading = true;
+    s.thinking.error = undefined;
+    this.notify(path, false);
+    void this.request(path, s, { type: "get_available_thinking_levels" });
+  }
+  private canChangeSettings(s: ChatSession | undefined): s is ChatSession {
+    return (
+      !!s?.alive &&
+      s.status === "ready" &&
+      !s.busy &&
+      !s.operation &&
+      !s.requests.length &&
+      !s.submitted &&
+      s.steering === undefined &&
+      !s.modelSwitching &&
+      !s.thinking.switching
+    );
+  }
+  async setThinkingLevel(path: string, level: ThinkingLevel) {
+    const s = this.entries.get(path);
+    if (
+      !this.canChangeSettings(s) ||
+      s.thinking.loading ||
+      !s.thinking.levels?.includes(level) ||
+      s.thinking.level === level
+    )
+      return;
+    s.thinking.switching = true;
+    s.thinking.error = undefined;
+    s.settingsRevision++;
+    this.notify(path, false);
+    await this.request(path, s, { type: "set_thinking_level", level });
   }
   async refreshModels(path: string) {
     const s = this.entries.get(path);
@@ -1270,16 +1446,7 @@ export class ChatSessions {
   }
   async setModel(path: string, model: PiModel) {
     const s = this.entries.get(path);
-    if (
-      !s?.alive ||
-      s.status !== "ready" ||
-      s.busy ||
-      s.operation ||
-      s.requests.length ||
-      s.modelSwitching ||
-      s.modelsLoading
-    )
-      return;
+    if (!this.canChangeSettings(s) || s.modelsLoading) return;
     if (
       !s.models.some((m) => m.provider === model.provider && m.id === model.id)
     )
@@ -1287,7 +1454,8 @@ export class ChatSessions {
     if (s.model?.provider === model.provider && s.model.id === model.id) return;
     s.modelSwitching = true;
     s.modelError = undefined;
-    s.modelRevision++;
+    s.thinking.loading = false;
+    s.settingsRevision++;
     this.notify(path, false);
     await this.request(path, s, {
       type: "set_model",
@@ -1437,6 +1605,7 @@ export class ChatSessions {
       !s.submitted &&
       s.steering === undefined &&
       !s.modelSwitching &&
+      !s.thinking.switching &&
       !s.requests.length
     );
   }
@@ -1558,7 +1727,14 @@ export class ChatSessions {
     revision = s.draftRevision ?? 0,
     woken = false,
   ) {
-    if (s.submitted || !s.alive || !message.trim()) return;
+    if (
+      s.submitted ||
+      !s.alive ||
+      s.modelSwitching ||
+      s.thinking.switching ||
+      !message.trim()
+    )
+      return;
     s.submitted = { revision };
     s.steerError = undefined;
     const kind = s.busy ? "steer" : "prompt";
@@ -1596,7 +1772,7 @@ export class ChatSessions {
     s.version++;
     s.error = undefined;
     this.notify(path);
-    await this.request(path, s, { type: "prompt", message }, id);
+    await this.request(path, s, { type: "prompt", message }, { item: id });
   }
   async abort(path: string) {
     const s = this.entries.get(path);
@@ -1638,6 +1814,8 @@ export class ChatSessions {
     if (!s.deliveryUnknown) s.steerError = undefined;
     s.modelsLoading = false;
     s.modelSwitching = false;
+    s.thinking.loading = false;
+    s.thinking.switching = false;
     s.expiry.clear();
     s.requests = [];
   }

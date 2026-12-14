@@ -25,6 +25,14 @@ fn invalid(message: impl Into<String>) -> BridgeError {
     BridgeError::Invalid(message.into())
 }
 
+fn model_setting(kind: &str) -> bool {
+    matches!(kind, "set_model" | "set_thinking_level")
+}
+
+fn submits_message(kind: &str) -> bool {
+    matches!(kind, "prompt" | "steer")
+}
+
 #[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -804,7 +812,7 @@ impl ManagedChats {
             return Err(invalid("隔离会话不执行可能改变 Pi 会话身份的斜杠命令"));
         }
         // 文件核对在注册表锁外进行；随后按同一 RunId 重新检查是否开始回收。
-        if matches!(kind.as_str(), "prompt" | "steer" | "set_model") {
+        if submits_message(&kind) || model_setting(&kind) {
             let (target, project) = {
                 let registry = self.lock()?;
                 let run = registry
@@ -862,9 +870,22 @@ impl ManagedChats {
         if run.pending.len() >= 16 || run.pending.contains_key(&request) {
             return Err(invalid("待确认命令过多或标识重复"));
         }
-        if matches!(kind.as_str(), "prompt" | "steer") && !run.work.known {
-            run.needs_probe = true;
-            return Err(invalid("正在确认 Pi 工作状态，消息未写入，请稍后重试"));
+        let pending_setting = run.pending.values().any(|(kind, _)| model_setting(kind));
+        if model_setting(&kind)
+            && (run.work.busy()
+                || pending_setting
+                || run.pending.values().any(|(kind, _)| submits_message(kind)))
+        {
+            return Err(invalid("请等待 Pi 空闲后再切换模型或推理强度"));
+        }
+        if submits_message(&kind) {
+            if pending_setting {
+                return Err(invalid("正在切换模型或推理强度，消息未写入"));
+            }
+            if !run.work.known {
+                run.needs_probe = true;
+                return Err(invalid("正在确认 Pi 工作状态，消息未写入，请稍后重试"));
+            }
         }
         run.process.send_rpc(record)?;
         if kind == "prompt" {
@@ -1148,16 +1169,9 @@ impl RunEventSink for Sink {
                         | "auto_retry_end"
                 ) || kind == "response" && !snapshot
                 {
-                    if let Some(fields) = record.as_object_mut() {
-                        fields.remove("messages");
-                    }
-                    if serde_json::to_vec(&record).map_or(true, |value| value.len() > 64 * 1024) {
-                        if is_response {
-                            record = json!({"type":"response","command":record["command"],"id":record["id"],"success":false,"error":"Pi 控制响应超过 64 KiB"});
-                        } else {
-                            run.fail("Pi 控制事件超限".into());
-                            return true;
-                        }
+                    if !display::control(&mut record) {
+                        run.fail("Pi 控制事件超限".into());
+                        return true;
                     }
                     run.push(ChatEvent::Rpc { record, epoch: 0 });
                 } else if snapshot {

@@ -23,7 +23,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 const trigger = () => screen.getByRole("button", { name: "对话模型" });
-it("点击胶囊入口展开列表，按供应商分组且仅标记当前模型，选择后收起但不提前更新", () => {
+it("点击入口只展开供应商和模型列表，不提前展示推理强度", () => {
   const view = render(<ModelPicker {...props} />);
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(trigger().textContent).toContain("模型 A");
@@ -36,9 +36,9 @@ it("点击胶囊入口展开列表，按供应商分组且仅标记当前模型�
       .getByRole("option", { name: "模型 A" })
       .getAttribute("aria-selected"),
   ).toBe("true");
+  expect(screen.queryByRole("dialog", { name: "推理强度" })).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: "模型 B" }));
   expect(props.onSelect).toHaveBeenCalledWith(b);
-  expect(screen.queryByRole("listbox")).toBeNull();
   expect(trigger().textContent).toContain("模型 A");
   view.rerender(<ModelPicker {...props} model={b} />);
   expect(trigger().textContent).toContain("模型 B");
@@ -66,12 +66,27 @@ it("键盘展开、方向键选择、Enter 确认，Escape 关闭并恢复入口
   fireEvent.keyDown(list, { key: "ArrowDown" });
   fireEvent.keyDown(list, { key: "Enter" });
   expect(props.onSelect).toHaveBeenCalledWith(b);
-  expect(document.activeElement).toBe(trigger());
-  fireEvent.click(trigger());
   fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(document.activeElement).toBe(trigger());
 });
+it("固定强度的模型不显示滑杆，可返回模型选择或完成", () => {
+  render(
+    <ModelPicker {...props} thinking={{ levels: ["off"], level: "off" }} />,
+  );
+  fireEvent.click(trigger());
+  fireEvent.click(screen.getByRole("option", { name: "模型 A" }));
+  expect(screen.getByText(/关闭.*不可切换/)).toBeTruthy();
+  expect(screen.queryByRole("slider")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "返回模型选择" }));
+  expect(document.activeElement).toBe(screen.getByRole("listbox"));
+  fireEvent.click(screen.getByRole("option", { name: "模型 A" }));
+  fireEvent.click(screen.getByRole("button", { name: "完成" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger());
+  expect(props.onSelect).not.toHaveBeenCalled();
+});
+
 it("点击外部或焦点移出关闭，不触发模型切换", () => {
   render(
     <>

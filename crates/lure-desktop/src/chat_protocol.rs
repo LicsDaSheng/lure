@@ -14,6 +14,18 @@ pub(crate) enum ChatEvent {
     Sleeping,
     Warning { message: String },
 }
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ThinkingLevel {
+    Off,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum ChatCommand {
@@ -39,6 +51,13 @@ pub(crate) enum ChatCommand {
         provider: String,
         #[serde(rename = "modelId")]
         model_id: String,
+    },
+    GetAvailableThinkingLevels {
+        id: String,
+    },
+    SetThinkingLevel {
+        id: String,
+        level: ThinkingLevel,
     },
     GetMessages {
         id: String,
@@ -67,6 +86,12 @@ impl ChatCommand {
                     return Err(BridgeError::Invalid("模型供应商和标识不能为空".into()));
                 }
                 json!({"type":"set_model","id":id,"provider":provider,"modelId":model_id})
+            }
+            Self::GetAvailableThinkingLevels { id } => {
+                json!({"type":"get_available_thinking_levels","id":id})
+            }
+            Self::SetThinkingLevel { id, level } => {
+                json!({"type":"set_thinking_level","id":id,"level":level})
             }
             Self::GetMessages { id } => json!({"type":"get_messages","id":id}),
             Self::ExtensionUiResponse {
@@ -143,6 +168,23 @@ mod tests {
         assert!(
             serde_json::from_value::<ChatCommand>(
                 json!({"type":"set_model","id":"x","provider":"one"}),
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn thinking_commands_allow_only_pi_rpc_levels() {
+        for value in [
+            json!({"type":"get_available_thinking_levels","id":"levels-1"}),
+            json!({"type":"set_thinking_level","id":"level-1","level":"xhigh"}),
+            json!({"type":"set_thinking_level","id":"level-2","level":"max"}),
+        ] {
+            let command: ChatCommand = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(command.into_record().unwrap(), value);
+        }
+        assert!(
+            serde_json::from_value::<ChatCommand>(
+                json!({"type":"set_thinking_level","id":"x","level":"unknown"})
             )
             .is_err()
         );

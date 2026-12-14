@@ -244,7 +244,9 @@ export function App() {
       if (
         event.key === "Escape" &&
         active &&
-        !focused?.closest("[data-chat-input], [data-chat-git-tooltip-open]")
+        !focused?.closest(
+          "[data-chat-input], [data-chat-git-tooltip-open], [data-chat-model-open]",
+        )
       )
         focusWorkspace();
     };
