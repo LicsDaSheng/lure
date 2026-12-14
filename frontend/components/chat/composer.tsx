@@ -96,10 +96,12 @@ export function ChatComposer({
   onStop,
   modelPicker,
   notice,
+  quotaStatus,
   git,
   steerError,
 }: {
   notice?: string;
+  quotaStatus?: string;
   git?: ProjectGit;
   steerError?: string;
   modelPicker?: ReactNode;
@@ -152,13 +154,22 @@ export function ChatComposer({
         <div className="chat-composer-git">
           <GitSummary git={git} />
         </div>
-        {notice && (
-          <span
-            role="status"
+        {(quotaStatus || notice) && (
+          <div
+            role={quotaStatus ? undefined : "status"}
             className="chat-composer-notice min-w-0 text-right break-words"
           >
-            {notice}
-          </span>
+            {quotaStatus && (
+              <div
+                role="group"
+                aria-label="订阅剩余额度与重置时间"
+                title="订阅剩余额度与重置时间"
+              >
+                {quotaStatus}
+              </div>
+            )}
+            {quotaStatus && notice ? <div role="status">{notice}</div> : notice}
+          </div>
         )}
       </div>
       {steerError && (

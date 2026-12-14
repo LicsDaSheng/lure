@@ -36,9 +36,11 @@ beforeEach(() => {
 function setup(
   getState: () => Record<string, unknown> = () => ({ isStreaming: false }),
   reference?: string,
+  options?: { managed?: boolean; getMessages?: () => Record<string, unknown> },
 ) {
   let receive!: (event: ChatEvent) => void;
   const bridge: ChatBridge = {
+    managed: options?.managed,
     start: vi.fn(async (_id, _path, callback) => {
       receive = callback;
       callback({ kind: "started" });
@@ -63,7 +65,7 @@ function setup(
             id: command.id,
             command: "get_messages",
             success: true,
-            data: { messages: [] },
+            data: options?.getMessages?.() ?? { messages: [] },
           },
         });
     }),
@@ -100,6 +102,44 @@ it("正文与输入区使用居中的宽屏自适应容器", () => {
     expect(region?.classList.contains("w-full")).toBe(true);
     expect(region?.classList.contains("mx-auto")).toBe(true);
   }
+});
+it("历史超限只在正文顶部标记，不在输入区显示省略提示", () => {
+  let truncated = true;
+  const s = setup(undefined, "history", {
+    getMessages: () => ({
+      messages: [{ role: "user", content: "最近一条消息", timestamp: 1 }],
+      truncated,
+    }),
+  });
+  const context = screen.getByRole("group", { name: "当前项目与状态" });
+  expect(within(context).queryByText(/仅展示最近内容/)).toBeNull();
+  const marker = screen.getByRole("separator", { name: "部分正文未显示" });
+  expect(marker.closest(".chat-viewport")).toBe(
+    screen.getByText("最近一条消息").closest(".chat-viewport"),
+  );
+  truncated = false;
+  act(() => s.sessions.resync(JSON.stringify(["/a", "history"])));
+  expect(
+    screen.queryByRole("separator", { name: "部分正文未显示" }),
+  ).toBeNull();
+});
+it("客户端正文窗口达到上限时，也只显示正文边界", () => {
+  setup(undefined, "history", {
+    managed: true,
+    getMessages: () => ({
+      messages: Array.from({ length: 101 }, (_, index) => ({
+        role: "user",
+        content: `消息 ${index}`,
+        timestamp: index,
+      })),
+    }),
+  });
+  expect(screen.queryByText(/仅展示最近内容/)).toBeNull();
+  expect(
+    screen.getByRole("separator", { name: "部分正文未显示" }),
+  ).toBeDefined();
+  expect(screen.queryByText("消息 0")).toBeNull();
+  expect(screen.getByText("消息 100")).toBeDefined();
 });
 it("就绪后发送消息，组合输入不提交；工具和流式回复可见", async () => {
   const s = setup();
@@ -625,6 +665,47 @@ it("输入框上方同一行左侧显示项目、右侧显示额度，不显示�
   expect(s.container.textContent).not.toContain("Enter 发送");
   expect(s.container.textContent).not.toContain("Shift+Enter 换行");
   await s.sessions.close("/a");
+});
+
+it("当前会话显示订阅剩余额度和重置时间，不覆盖 Pi 的工作提示", () => {
+  const s = setup(
+    () => ({
+      isStreaming: false,
+      model: { provider: "openai-codex", id: "fixture" },
+    }),
+    "quota",
+  );
+  const context = screen.getByRole("group", { name: "当前项目与状态" });
+  const status = "Codex 5小时[75% - 2小时] 周[51% - 周五 09:00]";
+  s.receive({
+    kind: "quotaStatus",
+    text: status.replace("75%", "\x1b[33m75%\x1b[39m"),
+  });
+  expect(within(context).getByText(status)).toBeDefined();
+  s.receive({ kind: "rpc", record: { type: "auto_compaction_start" } });
+  expect(within(context).getByText(status)).toBeDefined();
+  expect(within(context).getByRole("status").textContent).toContain(
+    "整理上下文",
+  );
+  s.receive({ kind: "quotaStatus", text: null });
+  expect(within(context).queryByText(status)).toBeNull();
+});
+
+it("切换供应商后不显示迟到的 Codex 额度", () => {
+  let provider = "openai-codex";
+  const s = setup(
+    () => ({ isStreaming: false, model: { provider, id: "fixture" } }),
+    "quota",
+  );
+  const text = "Codex 5小时[75% - 2小时]";
+  s.receive({ kind: "quotaStatus", text });
+  expect(screen.getByText(text)).toBeDefined();
+  provider = "anthropic";
+  act(() => s.sessions.resync(JSON.stringify(["/a", "quota"])));
+  expect(screen.queryByText(text)).toBeNull();
+  const late = "Codex 5小时[74% - 2小时]";
+  s.receive({ kind: "quotaStatus", text: late });
+  expect(screen.queryByText(late)).toBeNull();
 });
 
 it("Git 胶囊用方括号显示冲突和上游，用圆括号显示变更", async () => {

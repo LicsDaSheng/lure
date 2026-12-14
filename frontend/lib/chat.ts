@@ -9,6 +9,7 @@ export type RpcRecord = Record<string, unknown>;
 export type ChatEvent =
   | { kind: "started" | "cleaned" | "sleeping" }
   | { kind: "rpc"; record: RpcRecord; epoch?: number }
+  | { kind: "quotaStatus"; text: string | null }
   | { kind: "exited"; code: number }
   | { kind: "error" | "warning"; message: string };
 export interface SessionSummary {
@@ -180,12 +181,14 @@ export interface ChatSession extends ChatDraft {
   steering?: string;
   steerError?: string;
   items: ChatItem[];
+  displayLimited?: boolean;
   requests: UiRequest[];
   steerDraft?: ChatDraft;
   imageError?: string;
   imageSaving?: symbol;
   error?: string;
   notice?: string;
+  quotaStatus?: string;
   code?: number;
   stateLoaded: boolean;
   historyLoaded: boolean;
@@ -416,12 +419,13 @@ export class ChatSessions {
     if (this.bridge.managed) {
       const session = this.entries.get(path);
       if (session) {
-        if (this.visible !== path) session.items = [];
-        else {
+        if (this.visible !== path) {
+          session.items = [];
+          session.displayLimited = undefined;
+        } else {
           const window = boundItems(session.items);
           session.items = window.items;
-          if (window.truncated)
-            session.notice ||= "仅展示最近内容，已省略部分正文。";
+          if (window.truncated) session.displayLimited = true;
         }
       }
     }
@@ -444,6 +448,10 @@ export class ChatSessions {
   }
   enter(path: string, target: { project: string; reference: string }) {
     const wasVisible = this.visible === path;
+    if (!wasVisible && this.visible) {
+      const previous = this.entries.get(this.visible);
+      if (previous) previous.quotaStatus = undefined;
+    }
     this.visible = path;
     const session = this.entries.get(path);
     if (!wasVisible)
@@ -464,6 +472,8 @@ export class ChatSessions {
     const session = this.entries.get(path);
     if (!session) return;
     session.items = [];
+    session.displayLimited = undefined;
+    session.quotaStatus = undefined;
     session.activeMessage = undefined;
     session.pendingUser = undefined;
     session.historyLoaded = false;
@@ -581,9 +591,18 @@ export class ChatSessions {
           } else if (event.kind === "rpc") {
             if (event.epoch === undefined || event.epoch >= s.epoch)
               this.receive(path, s, record(event.record));
+          } else if (event.kind === "quotaStatus") {
+            if (!target || this.visible !== path || !s.alive) return;
+            const status =
+              plainExtensionStatus(event.text ?? "").trim() || undefined;
+            if (s.quotaStatus !== status) {
+              s.quotaStatus = status;
+              this.notify(path, false);
+            }
           } else if (event.kind === "sleeping" || event.kind === "cleaned") {
             s.alive = false;
             s.busy = false;
+            s.quotaStatus = undefined;
             if (s.status !== "exited" && s.status !== "error") {
               s.status = event.kind === "sleeping" ? "sleeping" : "exited";
               if (event.kind === "cleaned") s.error = "Pi 连接已关闭";
@@ -602,6 +621,7 @@ export class ChatSessions {
           } else if (event.kind === "exited") {
             s.alive = false;
             s.busy = false;
+            s.quotaStatus = undefined;
             s.status = "exited";
             s.code = event.code;
             if (target && s.submitted) this.uncertain(s);
@@ -910,11 +930,10 @@ export class ChatSessions {
         s.historyLoaded = true;
         if (s.target || s.version === pending.version) {
           s.items = historyItems(data.messages);
+          s.displayLimited = data.truncated === true;
           if (!s.items.some((item) => item.id === s.activeMessage))
             s.activeMessage = undefined;
         }
-        if (data.truncated === true)
-          s.notice = "仅展示最近内容，已省略更早的正文。";
       }
       if (pending.item) this.patch(s, pending.item, { delivery: "sent" });
       if (pending.type === "prompt") {
@@ -1311,7 +1330,10 @@ export class ChatSessions {
       if (result.cancelled) {
         s.status = result.error ? "error" : previousStatus;
         s.error = result.error || previousError;
-        if (result.messages !== null) s.items = historyItems(result.messages);
+        if (result.messages !== null) {
+          s.items = historyItems(result.messages);
+          s.displayLimited = undefined;
+        }
         s.busy =
           result.state.isStreaming === true ||
           result.state.isCompacting === true;
@@ -1319,6 +1341,7 @@ export class ChatSessions {
       } else {
         this.applyIdentity(s, result.state);
         s.items = historyItems(result.messages);
+        s.displayLimited = undefined;
         s.activeMessage = undefined;
         s.pendingUser = undefined;
         s.busy =

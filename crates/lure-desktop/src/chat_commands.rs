@@ -65,7 +65,7 @@ pub(crate) fn poll_chats(
     view: Option<(String, u64)>,
     desktop: State<'_, Arc<Desktop>>,
 ) -> Result<Poll, BridgeError> {
-    desktop.managed.poll(view)
+    desktop.managed.poll(&desktop.runtime, view)
 }
 
 #[tauri::command]

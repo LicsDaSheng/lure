@@ -82,6 +82,60 @@ impl PiLaunchPlan {
             .arg(storage);
         command
     }
+    pub(crate) fn codex_quota_command(self, model: &str) -> Option<tokio::process::Command> {
+        if model.is_empty()
+            || model.len() > 256
+            || model.starts_with('-')
+            || model.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let env_path = |name: &str| {
+            self.environment
+                .iter()
+                .find(|(key, value)| key == name && !value.is_empty())
+                .map(|(_, value)| PathBuf::from(value))
+        };
+        let home = || {
+            env_path("HOME")
+                .or_else(|| env_path("USERPROFILE"))
+                .filter(|path| path.is_absolute())
+        };
+        let agent = match env_path("PI_CODING_AGENT_DIR") {
+            Some(path) if path.is_absolute() => path,
+            Some(path) => home()?.join(path.strip_prefix("~").ok()?),
+            None => home()?.join(".pi").join("agent"),
+        }
+        .canonicalize()
+        .ok()?;
+        // 仅使用全局 Pi 配置中已安装的额度扩展，不搜索项目或跟随扩展目录外的链接。
+        let extension = agent.join("extensions").join("codex-quota.ts");
+        if extension.canonicalize().ok()? != extension || !extension.is_file() {
+            return None;
+        }
+        let mut command = self.rpc_command(None);
+        command
+            .current_dir(&agent)
+            .arg("--agent-dir")
+            .arg(&agent)
+            .args([
+                "--no-session",
+                "--no-extensions",
+                "--no-tools",
+                "--no-mcp",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-themes",
+                "--offline",
+                "--provider",
+                "openai-codex",
+                "--model",
+                model,
+                "--extension",
+            ])
+            .arg(extension);
+        Some(command)
+    }
     pub(crate) fn rpc_command(self, session: Option<&Path>) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(self.executable);
         command
@@ -125,6 +179,50 @@ fn is_executable_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quota_query_loads_only_the_user_extension_without_opening_a_session() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        let agent = root.path().join("agent");
+        std::fs::create_dir_all(project.join(".pi/extensions")).unwrap();
+        std::fs::create_dir_all(agent.join("extensions")).unwrap();
+        std::fs::write(project.join(".pi/extensions/codex-quota.ts"), "").unwrap();
+        let plan = || {
+            PiLaunchPlan::from_environment(
+                &project.canonicalize().unwrap(),
+                vec![("PI_CODING_AGENT_DIR".into(), agent.clone().into_os_string())],
+                None,
+            )
+            .unwrap()
+        };
+        assert!(plan().codex_quota_command("gpt-fixture").is_none());
+        let extension = agent.join("extensions/codex-quota.ts");
+        std::fs::write(&extension, "").unwrap();
+        let command = plan().codex_quota_command("gpt-fixture").unwrap();
+        assert_eq!(
+            command.as_std().get_current_dir(),
+            Some(agent.canonicalize().unwrap().as_path())
+        );
+        let args = command.as_std().get_args().collect::<Vec<_>>();
+        assert!(args.contains(&OsStr::new("--no-session")));
+        assert!(args.contains(&OsStr::new("--no-extensions")));
+        assert!(!args.contains(&OsStr::new("--session")));
+        assert!(args.windows(2).any(|pair| pair
+            == [
+                OsStr::new("--extension"),
+                extension.canonicalize().unwrap().as_os_str()
+            ]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--provider", "openai-codex"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--model", "gpt-fixture"])
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn rpc_uses_final_path_and_explicit_override_without_terminal_capabilities() {

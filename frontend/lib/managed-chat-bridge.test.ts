@@ -42,13 +42,31 @@ it("旧视图代次的迟到正文不投递，控制回执仍归属原会话", a
     },
   ];
   let events: unknown[] = [];
+  let quotaStatus: string | null = "乙 51%";
+  let releaseOldView: (() => void) | undefined;
   mockIPC((command, payload) => {
     if (command === "open_history_chat")
       return (payload as { reference: string }).reference === "a" ? "1" : "2";
     if (command === "poll_chats") {
+      const view = (payload as { view?: [string, number] }).view;
+      if (view?.[0] === "1")
+        return new Promise((resolve) => {
+          releaseOldView = () =>
+            resolve({
+              active,
+              events: [],
+              snapshotBusy: false,
+              quotaStatus: "甲 75%",
+            });
+        });
       const batch = events;
       events = [];
-      return { active, events: batch, snapshotBusy: false };
+      return {
+        active,
+        events: batch,
+        snapshotBusy: false,
+        quotaStatus,
+      };
     }
     throw new Error(`意外请求：${command}`);
   });
@@ -56,6 +74,10 @@ it("旧视图代次的迟到正文不投递，控制回执仍归属原会话", a
   await client.bridge.start("a", "/项目", first, "a");
   await client.bridge.start("b", "/项目", second, "b");
   const old = client.bridge.setView!("a");
+  const stop = client.watch(observer, (error) => {
+    throw error;
+  });
+  await vi.waitFor(() => expect(releaseOldView).toBeDefined());
   const current = client.bridge.setView!("b");
   const stale = { kind: "rpc", epoch: old, record: { type: "message_update" } };
   const receipt = {
@@ -73,14 +95,27 @@ it("旧视图代次的迟到正文不投递，控制回执仍归属原会话", a
     ["1", receipt],
     ["2", visible],
   ];
-  const stop = client.watch(observer, (error) => {
-    throw error;
-  });
+  releaseOldView!();
   try {
     await vi.waitFor(() => expect(second).toHaveBeenCalledWith(visible));
+    expect(second).toHaveBeenCalledWith({
+      kind: "quotaStatus",
+      text: "乙 51%",
+    });
     expect(first).toHaveBeenCalledWith(receipt);
     expect(first).not.toHaveBeenCalledWith(stale);
+    expect(first).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "quotaStatus" }),
+    );
+    expect(second).not.toHaveBeenCalledWith({
+      kind: "quotaStatus",
+      text: "甲 75%",
+    });
     expect(observer).toHaveBeenCalledWith(active);
+    quotaStatus = null;
+    await vi.waitFor(() =>
+      expect(second).toHaveBeenCalledWith({ kind: "quotaStatus", text: null }),
+    );
   } finally {
     stop();
   }

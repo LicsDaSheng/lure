@@ -1,4 +1,6 @@
 //! 按 Pi 会话管理启动、工作状态、展示订阅与确认回收。
+mod quota_status;
+
 use crate::{
     bridge::BridgeError,
     chat_protocol::{ChatCommand, ChatEvent},
@@ -126,6 +128,7 @@ struct Run {
     ready: bool,
     stop: Option<Stop>,
     work: Work,
+    codex_model: Option<String>,
     pending: HashMap<String, (String, Instant)>,
     probe: Option<Instant>,
     needs_probe: bool,
@@ -185,6 +188,7 @@ impl Run {
             return;
         }
         first.reported = path;
+        self.codex_model = codex_model(&data["model"]);
         match self
             .process
             .send_rpc(json!({"type":"prompt","id":FIRST_PROMPT,"message":first.submission.prompt}))
@@ -294,6 +298,7 @@ impl Run {
             {
                 self.title = name.chars().take(160).collect();
             }
+            self.codex_model = codex_model(&data["model"]);
         }
         if id == HANDSHAKE {
             if command != "get_state"
@@ -330,6 +335,9 @@ impl Run {
         }
         if command == "prompt" {
             self.needs_probe = true;
+        }
+        if command == "set_model" && record["success"] == true {
+            self.codex_model = codex_model(&record["data"]);
         }
         false
     }
@@ -386,6 +394,14 @@ impl Run {
     }
 }
 
+fn codex_model(model: &Value) -> Option<String> {
+    (model["provider"] == "openai-codex")
+        .then(|| model["id"].as_str())
+        .flatten()
+        .filter(|id| !id.is_empty() && id.len() <= 256)
+        .map(str::to_owned)
+}
+
 struct Stamped(u64, ChatEvent);
 impl Stamped {
     fn new(event: ChatEvent) -> Self {
@@ -403,6 +419,7 @@ struct Registry {
     runs: HashMap<String, Run>,
     closed: VecDeque<(String, Stamped)>,
     view: Option<(String, u64)>,
+    quota: quota_status::QuotaStatus,
     // 每实例只发出一个正文查询；视图切走也等旧响应排空。
     snapshot: Option<(String, String, u64, Instant)>,
     display: VecDeque<(Stamped, usize)>,
@@ -414,6 +431,22 @@ struct Registry {
     closing: bool,
 }
 impl Registry {
+    fn quota_uses_last_slot(&self) -> bool {
+        self.runs.len() == LIMIT - 1 && self.quota.pending(None, None)
+    }
+    fn quota_view(&self) -> Option<quota_status::View> {
+        let (owner, generation) = self.view.as_ref()?;
+        let run = self.runs.get(owner)?;
+        if self.closing || !run.ready || run.stop.is_some() {
+            return None;
+        }
+        Some(quota_status::View {
+            owner: owner.clone(),
+            generation: *generation,
+            project: run.project.clone(),
+            model: run.codex_model.clone()?,
+        })
+    }
     fn clear_display(&mut self) {
         self.display.clear();
         self.display_bytes = 0;
@@ -498,6 +531,7 @@ pub(crate) struct ActiveRun {
 pub(crate) struct Poll {
     active: Vec<ActiveRun>,
     snapshot_busy: bool,
+    quota_status: Option<String>,
     events: Vec<(String, ChatEvent)>,
 }
 
@@ -547,6 +581,7 @@ impl ManagedChats {
                         }
                         registry.snapshot = None;
                     }
+                    registry.quota.expire(now);
                     let mut due = Vec::new();
                     let mut confirming = Vec::new();
                     for (id, run) in &mut registry.runs {
@@ -659,22 +694,7 @@ impl ManagedChats {
         // 只投影一段可选标题；不持锁读文件，读取失败也不影响会话恢复。
         let title = target.display_title(&project).unwrap_or_default();
         let mut registry = self.lock()?;
-        if registry.closing || registry.intents.get(&intent.id) != Some(&project) {
-            return Err(invalid("启动已取消：项目或应用已关闭"));
-        }
-        let existing = registry
-            .runs
-            .iter()
-            .find(|(_, run)| run.project == project && run.session_id() == target.id());
-        if let Some((id, run)) = existing {
-            if run.stop.is_none() {
-                if run.reference != reference {
-                    return Err(invalid("该会话的文件身份已改变"));
-                }
-                return Ok(id.clone());
-            }
-            let id = id.clone();
-            registry = self.wait(registry, |registry| registry.runs.contains_key(&id))?;
+        loop {
             if registry.closing || registry.intents.get(&intent.id) != Some(&project) {
                 return Err(invalid("启动已取消：项目或应用已关闭"));
             }
@@ -683,15 +703,23 @@ impl ManagedChats {
                 .iter()
                 .find(|(_, run)| run.project == project && run.session_id() == target.id())
             {
-                return if run.stop.is_none() && run.reference == reference {
-                    Ok(id.clone())
-                } else {
-                    Err(invalid("该会话正在回收或文件身份已改变"))
-                };
+                if run.stop.is_none() {
+                    if run.reference != reference {
+                        return Err(invalid("该会话的文件身份已改变"));
+                    }
+                    return Ok(id.clone());
+                }
+                let id = id.clone();
+                registry = self.wait(registry, |registry| registry.runs.contains_key(&id))?;
+                continue;
             }
-        }
-        if registry.runs.len() >= LIMIT || registry.closed.len() > 256 {
-            return Err(invalid("Pi 连接已达上限（6 个），请关闭一个会话后重试"));
+            if registry.runs.len() >= LIMIT || registry.closed.len() > 256 {
+                return Err(invalid("Pi 连接已达上限（6 个），请关闭一个会话后重试"));
+            }
+            if !registry.quota_uses_last_slot() {
+                break;
+            }
+            registry = self.reclaim_quota_slot(registry)?;
         }
         let sink = Arc::new(Sink(Arc::downgrade(&self.shared)));
         let run = runtime.restore_rpc(project.clone(), target.clone(), sink)?;
@@ -709,6 +737,7 @@ impl ManagedChats {
                 ready: false,
                 stop: None,
                 work: Work::default(),
+                codex_model: None,
                 pending: HashMap::new(),
                 probe: None,
                 needs_probe: false,
@@ -740,18 +769,24 @@ impl ManagedChats {
         store: Arc<crate::drafts::Drafts>,
     ) -> Result<(), BridgeError> {
         let mut registry = self.lock()?;
-        if registry.closing || registry.intents.get(&intent.id) != Some(&project) {
-            return Err(invalid("启动已取消：项目或应用已关闭"));
-        }
-        if registry.runs.len() >= LIMIT || registry.closed.len() > 256 {
-            return Err(invalid("Pi 连接已达上限"));
-        }
-        if registry.runs.values().any(|run| {
-            run.project == project
-                && (run.session_id() == submission.pi_id
-                    || run.first.as_ref().is_some_and(|first| first.draft == draft))
-        }) {
-            return Err(invalid("草稿已在启动中"));
+        loop {
+            if registry.closing || registry.intents.get(&intent.id) != Some(&project) {
+                return Err(invalid("启动已取消：项目或应用已关闭"));
+            }
+            if registry.runs.len() >= LIMIT || registry.closed.len() > 256 {
+                return Err(invalid("Pi 连接已达上限"));
+            }
+            if registry.runs.values().any(|run| {
+                run.project == project
+                    && (run.session_id() == submission.pi_id
+                        || run.first.as_ref().is_some_and(|first| first.draft == draft))
+            }) {
+                return Err(invalid("草稿已在启动中"));
+            }
+            if !registry.quota_uses_last_slot() {
+                break;
+            }
+            registry = self.reclaim_quota_slot(registry)?;
         }
         let sink = Arc::new(Sink(Arc::downgrade(&self.shared)));
         let now = Instant::now();
@@ -782,6 +817,7 @@ impl ManagedChats {
                 ready: false,
                 stop: None,
                 work: Work::default(),
+                codex_model: None,
                 pending: HashMap::new(),
                 probe: None,
                 needs_probe: false,
@@ -908,8 +944,8 @@ impl ManagedChats {
         Ok(())
     }
     #[cfg(all(test, unix))]
-    pub(crate) fn test_terminal_messages(&self) -> Vec<String> {
-        self.poll(None)
+    pub(crate) fn test_terminal_messages(&self, runtime: &PiRuntime) -> Vec<String> {
+        self.poll(runtime, None)
             .unwrap()
             .events
             .into_iter()
@@ -919,11 +955,25 @@ impl ManagedChats {
             })
             .collect()
     }
-    pub(crate) fn poll(&self, view: Option<(String, u64)>) -> Result<Poll, BridgeError> {
+    pub(crate) fn poll(
+        &self,
+        runtime: &PiRuntime,
+        view: Option<(String, u64)>,
+    ) -> Result<Poll, BridgeError> {
         let mut registry = self.lock()?;
         if registry.view != view {
             registry.view = view;
             registry.clear_display();
+        }
+        let quota_view = registry.quota_view();
+        registry.quota.set_view(quota_view);
+        if registry.runs.len() < LIMIT && registry.intents.is_empty() {
+            registry.quota.start(|view| {
+                let sink = Arc::new(Sink(Arc::downgrade(&self.shared)));
+                runtime
+                    .start_codex_quota(view.project.clone(), view.model.clone(), sink)
+                    .ok()
+            });
         }
         let mut events = registry.closed.drain(..).collect::<Vec<_>>();
         let mut active = Vec::new();
@@ -967,7 +1017,16 @@ impl ManagedChats {
                     .collect()
             },
             snapshot_busy: registry.snapshot.is_some(),
+            quota_status: registry.quota.text().map(str::to_owned),
         })
+    }
+    fn reclaim_quota_slot<'a>(
+        &self,
+        mut registry: std::sync::MutexGuard<'a, Registry>,
+    ) -> Result<std::sync::MutexGuard<'a, Registry>, BridgeError> {
+        // 对话优先使用进程名额，辅助查询也必须确认回收后才能让出名额。
+        registry.quota.yield_slot();
+        self.wait(registry, |registry| registry.quota.pending(None, None))
     }
     fn wait<'a>(
         &self,
@@ -985,6 +1044,7 @@ impl ManagedChats {
                 .iter()
                 .filter(|(_, run)| run.stop.is_some())
                 .map(|(_, run)| run.session_id())
+                .chain(guard.quota.reaping().then_some("订阅额度查询"))
                 .collect::<Vec<_>>()
                 .join("、");
             return Err(invalid(format!("回收未确认：{ids}")));
@@ -1013,8 +1073,12 @@ impl ManagedChats {
                 run.stopping(Stop::Manual);
             }
         }
+        if registry.quota.pending(id, project) {
+            registry.quota.stop();
+        }
         let result = self.wait(registry, |registry| {
             registry.runs.iter().any(|(key, run)| matches(key, run))
+                || registry.quota.pending(id, project)
         });
         match result {
             Ok(mut registry) => {
@@ -1037,7 +1101,7 @@ impl ManagedChats {
         enabled: bool,
     ) -> Result<(), BridgeError> {
         let mut registry = self.lock()?;
-        if !registry.runs.is_empty() {
+        if !registry.runs.is_empty() || registry.quota.pending(None, None) {
             return Err(invalid("请先等待所有 Pi 进程回收"));
         }
         runtime.set_proxy_enabled(enabled);
@@ -1073,12 +1137,23 @@ impl RunEventSink for Sink {
         let Some(shared) = self.0.upgrade() else {
             return false;
         };
-        let id = event.run.to_string();
         let Ok(mut registry) = shared.0.lock() else {
             return false;
         };
-        if matches!(event.kind, RunEventKind::Cleaned) {
+        let cleaned = matches!(event.kind, RunEventKind::Cleaned);
+        if registry.quota.owns(event.run) {
+            registry.quota.observe(event.kind);
+            if cleaned {
+                shared.1.notify_all();
+            }
+            return true;
+        }
+        let id = event.run.to_string();
+        if cleaned {
             if let Some(mut run) = registry.runs.remove(&id) {
+                if registry.quota.pending(Some(&id), None) {
+                    registry.quota.stop();
+                }
                 if registry
                     .snapshot
                     .as_ref()
@@ -1310,11 +1385,24 @@ mod integration {
             let real = std::env::var_os("LURE_REAL_PI_PATH").expect("设置 LURE_REAL_PI_PATH");
             let root = tempfile::tempdir().unwrap();
             let executable = root.path().join("fixture-pi");
-            fs::write(&executable, "#!/bin/sh\nexec \"$LURE_REAL_PI_PATH\" --agent-dir \"$LURE_MANAGED_AGENT\" --offline --no-mcp \"$@\"\n").unwrap();
+            let agent = root.path().join("agent");
+            fs::create_dir_all(agent.join("extensions")).unwrap();
+            fs::write(
+                agent.join("extensions/codex-quota.ts"),
+                r#"export default function (pi) {
+                  pi.on("session_start", (_event, ctx) => {
+                    if (ctx.sessionManager.getSessionFile()) throw new Error("状态扩展进入了可写会话");
+                    ctx.ui.setStatus("codex-quota", "Codex 5小时[75% - 2小时] 周[51% - 周五 09:00]");
+                  });
+                }"#,
+            )
+            .unwrap();
+            fs::write(&executable, "#!/bin/sh\nexec \"$LURE_REAL_PI_PATH\" --offline --no-mcp --provider openai-codex --model gpt-5.3-codex \"$@\"\n").unwrap();
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
             let output = Command::new(std::env::current_exe().unwrap()).args(["--exact", "managed_chat::integration::real_pi_restores_independent_sessions_and_wakes_same_identity", "--ignored", "--nocapture"])
                 .env("LURE_MANAGED_TEST_CHILD", "1").env("LURE_REAL_PI_PATH", real)
-                .env("LURE_MANAGED_AGENT", root.path().join("agent")).env("LURE_PI_PATH", executable).output().unwrap();
+                .env_remove("SHELL").env("PI_CODING_AGENT_DIR", agent)
+                .env("LURE_PI_PATH", executable).output().unwrap();
             assert!(
                 output.status.success(),
                 "{}\n{}",
@@ -1327,7 +1415,7 @@ mod integration {
         let project = root.path().canonicalize().unwrap();
         let storage = project.join("history");
         fs::create_dir(&storage).unwrap();
-        for id in ["A", "B"] {
+        for id in ["A", "B", "C", "D", "E", "F"] {
             let header = json!({"type":"session","version":3,"id":id,"cwd":project,"timestamp":"2026-01-01T00:00:00.000Z"});
             let message = json!({"type":"message","id":"001","parentId":null,"timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":format!("历史 {id}"),"timestamp":0}});
             fs::write(
@@ -1364,7 +1452,7 @@ mod integration {
         let snapshot = |id: &String, expected: &str, generation| {
             let view = || Some((id.clone(), generation));
             wait_for(|| {
-                let poll = managed.poll(view()).unwrap();
+                let poll = managed.poll(&runtime, view()).unwrap();
                 for (_, event) in poll.events {
                     if let ChatEvent::Error { message } = event {
                         panic!("{message}");
@@ -1387,7 +1475,7 @@ mod integration {
                 .unwrap();
             wait_for(|| {
                 managed
-                    .poll(view())
+                    .poll(&runtime, view())
                     .unwrap()
                     .events
                     .into_iter()
@@ -1404,9 +1492,21 @@ mod integration {
                     })
             });
         };
+        let quota_visible = |id: &str, generation| {
+            wait_for(|| {
+                let poll = managed
+                    .poll(&runtime, Some((id.to_owned(), generation)))
+                    .unwrap();
+                (poll.quota_status.as_deref()
+                    == Some("Codex 5小时[75% - 2小时] 周[51% - 周五 09:00]"))
+                .then_some(())
+            });
+        };
         snapshot(&a, "历史 A", 1);
+        quota_visible(&a, 1);
         snapshot(&b, "历史 B", 2);
-        let poll = managed.poll(None).unwrap();
+        let poll = managed.poll(&runtime, None).unwrap();
+        assert!(poll.quota_status.is_none());
         let first = poll.active.iter().find(|run| run.id == a).unwrap();
         assert_eq!(first.title, "历史 A");
         assert!(!first.is_draft);
@@ -1415,7 +1515,7 @@ mod integration {
         managed.lock().unwrap().runs.get_mut(&a).unwrap().work.idle =
             Instant::now().checked_sub(IDLE);
         wait_for(|| {
-            let poll = managed.poll(None).unwrap();
+            let poll = managed.poll(&runtime, None).unwrap();
             assert!(poll.active.iter().any(|run| run.id == b && run.ready));
             poll.events
                 .into_iter()
@@ -1425,8 +1525,25 @@ mod integration {
         let reconnected = open("A");
         assert_ne!(a, reconnected);
         snapshot(&reconnected, "历史 A", 3);
+        quota_visible(&reconnected, 3);
+        for id in ["C", "D", "E"] {
+            open(id);
+        }
+        assert_eq!(open("A"), reconnected);
+        assert!(
+            managed.lock().unwrap().quota.pending(None, None),
+            "复用会话不应抢占额度进程"
+        );
+        let last = open("F");
+        assert!(
+            !managed.lock().unwrap().quota.pending(None, None),
+            "新会话优先获得最后一个进程名额"
+        );
+        managed.close(Some(&last), None).unwrap();
+        quota_visible(&reconnected, 3);
         managed.close(None, Some(&project)).unwrap();
-        assert!(managed.poll(None).unwrap().active.is_empty());
-        assert_eq!(fs::read_dir(storage).unwrap().count(), 2);
+        assert!(!managed.lock().unwrap().quota.pending(None, None));
+        assert!(managed.poll(&runtime, None).unwrap().active.is_empty());
+        assert_eq!(fs::read_dir(storage).unwrap().count(), 6);
     }
 }

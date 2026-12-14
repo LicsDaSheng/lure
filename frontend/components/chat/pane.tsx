@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowDown, RotateCcw } from "lucide-react";
+import { ArrowDown, Ellipsis, RotateCcw } from "lucide-react";
 import type { ChatSessions } from "../../lib/chat";
 import { sessionTitle } from "../../lib/workspace";
 import { useProjectGit } from "../../lib/use-project-git";
@@ -198,6 +198,18 @@ export function ChatPane({
                     </p>
                   </div>
                 )}
+                {!loading && session?.displayLimited && (
+                  <div
+                    role="separator"
+                    aria-label="部分正文未显示"
+                    title="部分正文未显示"
+                    className="mb-3 flex items-center gap-2 text-muted-foreground"
+                  >
+                    <span className="h-px flex-1 bg-border" />
+                    <Ellipsis size={16} aria-hidden="true" />
+                    <span className="h-px flex-1 bg-border" />
+                  </div>
+                )}
                 {!loading && (
                   <ChatTimeline
                     key={session?.sessionKey}
@@ -277,6 +289,11 @@ export function ChatPane({
                 <ChatComposer
                   path={path}
                   notice={session?.notice}
+                  quotaStatus={
+                    active && session?.model?.provider === "openai-codex"
+                      ? session.quotaStatus
+                      : undefined
+                  }
                   git={git}
                   steerError={session?.steerError}
                   active={active}

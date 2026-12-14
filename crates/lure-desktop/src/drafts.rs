@@ -915,7 +915,7 @@ mod real_tests {
             assert!(
                 Instant::now() < deadline,
                 "首条提交未确认落盘：{:?}",
-                desktop.managed.test_terminal_messages()
+                desktop.managed.test_terminal_messages(&desktop.runtime)
             );
             std::thread::sleep(Duration::from_millis(40));
         }
@@ -924,7 +924,8 @@ mod real_tests {
             .unwrap()
             .unwrap();
         let reference = target.reference();
-        let runs = serde_json::to_value(desktop.managed.poll(None).unwrap()).unwrap();
+        let runs =
+            serde_json::to_value(desktop.managed.poll(&desktop.runtime, None).unwrap()).unwrap();
         assert_eq!(runs["active"][0]["reference"], reference);
         assert_eq!(runs["active"][0]["title"], "synthetic first task");
         assert_eq!(runs["active"][0]["isDraft"], false);

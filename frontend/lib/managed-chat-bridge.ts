@@ -14,6 +14,7 @@ type Poll = {
   active: ActiveRun[];
   events: [string, ChatEvent][];
   snapshotBusy: boolean;
+  quotaStatus: string | null;
 };
 
 export function queryHistory(path: string, cursor?: string) {
@@ -32,6 +33,7 @@ export function createManagedBridge() {
   let visible: string | undefined;
   let generation = 0;
   let snapshotBusy = false;
+  let quotaStatus: string | null = null;
   let active: ActiveRun[] = [];
   let inFlight: Promise<void> | undefined;
   let registered: [string, number] | undefined;
@@ -69,6 +71,18 @@ export function createManagedBridge() {
               continue;
             terminal ||= event.kind === "sleeping" || event.kind === "cleaned";
             binding.receive(event);
+          }
+          const status = result.quotaStatus ?? null;
+          if (
+            status !== quotaStatus &&
+            run?.ready &&
+            view?.[0] === binding.id &&
+            view[1] === generation &&
+            visible === client &&
+            bindings.get(client) === binding
+          ) {
+            quotaStatus = status;
+            binding.receive({ kind: "quotaStatus", text: status });
           }
           if (!run && bindings.get(client) === binding) {
             bindings.delete(client);
@@ -119,6 +133,7 @@ export function createManagedBridge() {
     },
     setView(client) {
       visible = client;
+      quotaStatus = null;
       return ++generation;
     },
     touch(client) {

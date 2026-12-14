@@ -6,7 +6,7 @@ use crate::{
     reaper::{self, Cleanup, WorkerCompletion},
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -99,6 +99,18 @@ impl PiRuntime {
         self.start(directory, Launch::Fresh { id, storage }, sink)
     }
 
+    /// 使用全局 Pi 额度扩展启动不保存历史的状态进程，调用方负责限制并发与回收。
+    /// # Errors
+    /// 工作线程或运行代次分配失败时返回错误；缺少扩展或启动失败由事件报告。
+    pub fn start_codex_quota(
+        &self,
+        directory: PathBuf,
+        model: String,
+        sink: Arc<dyn RunEventSink>,
+    ) -> Result<PiRun, RuntimeError> {
+        self.start(directory, Launch::CodexQuota(model), sink)
+    }
+
     fn start(
         &self,
         directory: PathBuf,
@@ -124,23 +136,25 @@ impl PiRuntime {
                 if worker_events.is_stopped() {
                     return completion;
                 }
-                let lease = match match &launch {
-                    Launch::Legacy(_) => DirectoryLease::acquire(&directory),
+                let lease = match &launch {
+                    Launch::Legacy(_) => DirectoryLease::acquire(&directory).map(Some),
                     Launch::Restore(target) => {
-                        DirectoryLease::acquire_session(&directory, Some(target.id()))
+                        DirectoryLease::acquire_session(&directory, Some(target.id())).map(Some)
                     }
                     Launch::Fresh { id, .. } => {
-                        DirectoryLease::acquire_session(&directory, Some(id))
+                        DirectoryLease::acquire_session(&directory, Some(id)).map(Some)
                     }
-                } {
+                    Launch::CodexQuota(_) => Ok(None),
+                };
+                let lease = match lease {
                     Ok(lease) => lease,
                     Err(error) => {
                         worker_events.send(RunEventKind::StartFailed(error));
                         return completion;
                     }
                 };
-                let directory = lease.path.clone();
-                completion.lease = Some(lease);
+                let directory = lease.as_ref().map_or(directory, |lease| lease.path.clone());
+                completion.lease = lease;
                 let plan = match PiLaunchPlan::prepare(&directory, &resolver) {
                     Ok(plan) => plan,
                     Err(error) => {
@@ -163,35 +177,12 @@ impl PiRuntime {
                         return completion;
                     }
                 };
-                let command = match launch {
-                    Launch::Restore(target) => {
-                        if let Err(error) = target.verify(&directory) {
-                            worker_events.send(RunEventKind::StartFailed(RuntimeError::Io(
-                                format!("原会话无法恢复：{error}"),
-                            )));
-                            return completion;
-                        }
-                        plan.resume_command(&target)
+                let command = match launch.into_command(plan, &directory) {
+                    Ok(command) => command,
+                    Err(error) => {
+                        worker_events.send(RunEventKind::StartFailed(error));
+                        return completion;
                     }
-                    Launch::Fresh { id, storage } => {
-                        match crate::saved_session(&directory, &storage, &id) {
-                            Ok(None) => {}
-                            Ok(Some(_)) => {
-                                worker_events.send(RunEventKind::StartFailed(RuntimeError::Io(
-                                    "新会话 ID 已存在；未发送消息".into(),
-                                )));
-                                return completion;
-                            }
-                            Err(error) => {
-                                worker_events.send(RunEventKind::StartFailed(RuntimeError::Io(
-                                    error.to_string(),
-                                )));
-                                return completion;
-                            }
-                        }
-                        plan.fresh_command(&id, &storage)
-                    }
-                    Launch::Legacy(session) => plan.rpc_command(session.as_deref()),
                 };
                 completion.result =
                     runtime.block_on(crate::rpc::run(command, &receiver, &worker_events));
@@ -210,6 +201,36 @@ enum Launch {
     Legacy(Option<PathBuf>),
     Restore(crate::SessionTarget),
     Fresh { id: String, storage: PathBuf },
+    CodexQuota(String),
+}
+impl Launch {
+    fn into_command(
+        self,
+        plan: PiLaunchPlan,
+        directory: &Path,
+    ) -> Result<tokio::process::Command, RuntimeError> {
+        match self {
+            Self::Legacy(session) => Ok(plan.rpc_command(session.as_deref())),
+            Self::Restore(target) => {
+                target
+                    .verify(directory)
+                    .map_err(|error| RuntimeError::Io(format!("原会话无法恢复：{error}")))?;
+                Ok(plan.resume_command(&target))
+            }
+            Self::Fresh { id, storage } => {
+                if crate::saved_session(directory, &storage, &id)
+                    .map_err(|error| RuntimeError::Io(error.to_string()))?
+                    .is_some()
+                {
+                    return Err(RuntimeError::Io("新会话 ID 已存在；未发送消息".into()));
+                }
+                Ok(plan.fresh_command(&id, &storage))
+            }
+            Self::CodexQuota(model) => plan
+                .codex_quota_command(&model)
+                .ok_or_else(|| RuntimeError::Io("Pi 订阅状态扩展不可用".into())),
+        }
+    }
 }
 pub(crate) enum Command {
     Rpc(Vec<u8>),
