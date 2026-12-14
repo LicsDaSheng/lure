@@ -176,7 +176,7 @@ export function ModelPicker({
             : loading
               ? "加载模型…"
               : model
-                ? `${model.name || model.id}${thinkingLabel ? ` · 推理 · ${thinkingLabel}` : ""}`
+                ? `${model.name || model.id}${thinkingLabel ? ` · ${thinkingLabel}` : ""}`
                 : "未设置模型"}
         </span>
         <ChevronDown

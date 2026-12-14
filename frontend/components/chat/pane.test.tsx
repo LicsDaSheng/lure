@@ -1171,7 +1171,7 @@ it("首轮结束后可选择当前模型并预选强度，完成后才向 Pi 提
     kind: "rpc",
     record: { type: "response", command: "set_thinking_level", success: true },
   });
-  expect(trigger.textContent).toContain("推理 · 高");
+  expect(trigger.textContent).toBe("模型 A · 高");
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "发送" }).disabled,
   ).toBe(false);
