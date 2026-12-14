@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { MessageSquare } from "lucide-react";
 import { ChatComposer } from "./composer";
+import { ConversationHeader } from "./conversation-header";
 import { Button } from "../ui/button";
 import type { ChatBridge } from "../../lib/chat";
 import {
@@ -35,6 +35,7 @@ export function DraftPane({
   projectName,
   bridge,
   disabled,
+  onBack,
   onChanged,
   onConfirmed,
 }: {
@@ -43,6 +44,7 @@ export function DraftPane({
   projectName: string;
   bridge: ChatBridge;
   disabled: boolean;
+  onBack: () => void;
   onChanged: () => void;
   onConfirmed: (reference: string) => void;
 }) {
@@ -234,10 +236,13 @@ export function DraftPane({
       aria-hidden="false"
       className="chat-workspace absolute inset-0 flex min-w-0 flex-col"
     >
-      <div className="flex h-10 shrink-0 items-center gap-2 px-5 text-xs text-muted-foreground">
-        <MessageSquare size={14} />
-        <span>新建会话 · 草稿</span>
-      </div>
+      <ConversationHeader
+        title="新建会话"
+        project={projectName}
+        path={path}
+        status={pending ? "待核对" : "草稿"}
+        onBack={onBack}
+      />
       <div className="grid min-h-0 flex-1 place-items-center px-6 text-center">
         <div>
           <p className="text-xl font-medium">要在{projectName}中构建什么？</p>

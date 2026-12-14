@@ -3,7 +3,6 @@
 
   --background: #f5f5f9;
   --titlebar: #f0f0f5;
-  --activity-bar: #f2f2f7;
   --sidebar: #fafafc;
   --content: #ffffff;
   --card: #ffffff;
@@ -39,7 +38,6 @@
   --success: #157538;
   --success-muted: #e7f4eb;
   --info: #096e89;
-  --info-muted: #e4f3f7;
   --warning: #856400;
   --error: #c32020;
   --thinking: #7c3aed;
@@ -57,7 +55,6 @@
   --syntax-constant: #c2410c;
   --syntax-operator: #be185d;
 
-
   --window-control-foreground: #241c32;
   --window-close: #ff6059;
   --window-minimize: #ffbd2e;
@@ -69,7 +66,6 @@
 
   --background: #191b29;
   --titlebar: #1e2030;
-  --activity-bar: #161824;
   --sidebar: #191b29;
   --content: #1c1e2c;
   --card: #1e2030;
@@ -105,7 +101,6 @@
   --success: #50fa7b;
   --success-muted: #21372e;
   --info: #8be9fd;
-  --info-muted: #233741;
   --warning: #f1fa8c;
   --error: #ff6b6b;
   --thinking: #bd93f9;
@@ -122,5 +117,4 @@
   --syntax-comment: #8896bd;
   --syntax-constant: #ffb86c;
   --syntax-operator: #ff79c6;
-
 }

@@ -156,7 +156,7 @@ it("就绪后发送消息，组合输入不提交；工具和流式回复可见"
     expect.objectContaining({ type: "abort" }),
   );
   s.receive({ kind: "rpc", record: { type: "agent_end" } });
-  fireEvent.click(screen.getByRole("button", { name: "关闭对话并返回首页" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭会话" }));
   expect(s.props.onClose).toHaveBeenCalledOnce();
   await s.sessions.close("/a");
 });

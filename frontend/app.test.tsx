@@ -9,6 +9,21 @@ import {
   within,
 } from "@testing-library/react";
 import { App } from "./app";
+import type { ActiveRun } from "./lib/managed-chat-bridge";
+
+function savedSession(path: string, name = "已保存对话", id = "saved") {
+  return {
+    id,
+    reference: `${path}:${id}`,
+    cwd: path,
+    name,
+    summary: "",
+    created: "",
+    modified: 0,
+    messageCount: 0,
+  };
+}
+
 const fixtures = vi.hoisted(() => ({
   projects: [
     { name: "Alpha", path: "/a" },
@@ -18,6 +33,8 @@ const fixtures = vi.hoisted(() => ({
   history: vi.fn(),
   chatStart: vi.fn(),
   chatStop: vi.fn(),
+  initialRuns: vi.fn<() => ActiveRun[]>(),
+  watchRuns: vi.fn<(callback: (runs: ActiveRun[]) => void) => void>(),
   listDrafts: vi.fn(),
   loadDraft: vi.fn(),
   saveDraft: vi.fn(),
@@ -53,13 +70,18 @@ vi.mock("./lib/managed-chat-bridge", () => ({
   queryHistory: fixtures.history,
   closeChats: fixtures.closeAll,
   createManagedBridge: () => {
-    let update = (_: { project: string; busy: boolean }[]) => {};
-    const active = new Map<string, { project: string; busy: boolean }>();
+    let update = (_: ActiveRun[]) => {};
+    const active = new Map(fixtures.initialRuns().map((run) => [run.id, run]));
     const receive = new Map<string, (event: any) => void>();
     const publish = () => update([...active.values()]);
     return {
       watch(callback: typeof update) {
         update = callback;
+        fixtures.watchRuns((runs) => {
+          active.clear();
+          for (const run of runs) active.set(run.id, run);
+          publish();
+        });
         publish();
         return () => {};
       },
@@ -81,15 +103,34 @@ vi.mock("./lib/managed-chat-bridge", () => ({
                 active.delete(id);
               else if (
                 event.kind === "rpc" &&
-                event.record.type === "agent_start"
-              )
-                active.set(id, { project: path, busy: true });
+                ["agent_start", "agent_settled"].includes(event.record.type)
+              ) {
+                const run = active.get(id);
+                if (run)
+                  active.set(id, {
+                    ...run,
+                    busy: event.record.type === "agent_start",
+                  });
+              }
               publish();
               sink(event);
             },
             reference,
           );
-          active.set(id, { project: path, busy: false });
+          if (
+            ![...active.values()].some(
+              (run) => run.project === path && run.reference === reference,
+            )
+          )
+            active.set(id, {
+              id,
+              project: path,
+              reference,
+              busy: false,
+              ready: true,
+              isDraft: false,
+              title: "已保存对话",
+            });
           publish();
           sink({ kind: "started" });
         },
@@ -166,22 +207,12 @@ beforeEach(() => {
   fixtures.discardDraft.mockReset().mockResolvedValue(undefined);
   fixtures.chatStart.mockReset().mockResolvedValue(undefined);
   fixtures.chatStop.mockReset().mockResolvedValue(undefined);
+  fixtures.initialRuns.mockReturnValue([]);
   fixtures.closeAll.mockReset().mockResolvedValue(undefined);
   fixtures.proxy.mockResolvedValue(undefined);
   fixtures.list.mockResolvedValue(fixtures.projects);
   fixtures.history.mockImplementation(async (path: string) => ({
-    sessions: [
-      {
-        id: "saved",
-        reference: `${path}:saved`,
-        cwd: path,
-        name: "已保存对话",
-        summary: "",
-        created: "",
-        modified: 0,
-        messageCount: 0,
-      },
-    ],
+    sessions: [savedSession(path)],
     skipped: 0,
   }));
   fixtures.add.mockResolvedValue([
@@ -198,6 +229,12 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
+const projectButton = (name: string) => screen.findByRole("button", { name });
+async function openProject(name: string) {
+  fireEvent.click(await projectButton(name));
+}
+const main = () => within(screen.getByRole("main"));
+
 async function enterSaved() {
   fireEvent.click(
     await screen.findByRole("button", { name: "进入 已保存对话" }),
@@ -207,8 +244,8 @@ async function enterSaved() {
 
 it("Escape 先关闭 Git 详情，再将焦点还给输入框", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
+  await projectButton("Alpha");
+  await openProject("Alpha");
   await enterSaved();
   await screen.findByText("No Git repo");
   const status = screen.getByRole("group", { name: "Git status" });
@@ -225,7 +262,7 @@ it("Escape 先关闭 Git 详情，再将焦点还给输入框", async () => {
 
 it("代理默认关闭，切换时回收全部进程后设置代理", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
   expect(
     screen
       .getByRole("button", { name: "开启代理" })
@@ -246,13 +283,7 @@ it("回收失败时保持代理关闭且不覆盖原连接", async () => {
   fixtures.chatStart.mockResolvedValue(undefined);
   fixtures.closeAll.mockRejectedValue(new Error("回收失败"));
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
-      "Alpha",
-    ),
-  );
+  await openProject("Alpha");
   await enterSaved();
   await waitFor(() => expect(fixtures.chatStart).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole("button", { name: "开启代理" }));
@@ -278,10 +309,7 @@ it("切换代理先回收所有会话，且不自动重建后台连接", async (
   });
   render(<App />);
   for (const name of ["Alpha", "Beta"]) {
-    fireEvent.click(screen.getByRole("button", { name: "项目首页" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: `打开项目 ${name}` }),
-    );
+    await openProject(name);
     await enterSaved();
   }
   fireEvent.click(screen.getByRole("button", { name: "开启代理" }));
@@ -290,29 +318,24 @@ it("切换代理先回收所有会话，且不自动重建后台连接", async (
   );
 });
 
-it("切换项目和返回首页立即卸载正文但不停止后台进程", async () => {
+it("返回项目释放正文，不停止连接；重进同一会话时复用", async () => {
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   await enterSaved();
   const old = screen.getByRole("region", { name: "Pi 对话" });
-  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "项目列表导航" })).getByText(
-      "Beta",
-    ),
-  );
+  const start = main().getByRole("button", { name: "返回项目 Alpha" });
+  fireEvent.click(start);
   expect(document.body.contains(old)).toBe(false);
-  expect(screen.queryByRole("region", { name: "Pi 对话" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Lure" }));
-  expect(screen.getByRole("group", { name: "项目视图" })).toBeDefined();
+  expect(main().getByRole("heading", { name: "Alpha" })).toBeDefined();
+  await enterSaved();
+  expect(screen.getByRole("region", { name: "Pi 对话" })).not.toBe(old);
+  expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
   expect(fixtures.chatStop).not.toHaveBeenCalled();
 });
 
-it("M-e 仅对运行中项目编号，返回时重新挂载正文并复用进程", async () => {
+it("M-e 仅对运行中项目编号，定位项目不隐式进入上次会话", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
   expect(fireEvent.keyDown(window, { key: "e", metaKey: true })).toBe(false);
   const panel = screen.getByRole("dialog", { name: "切换项目" });
   expect(panel.querySelectorAll("kbd")).toHaveLength(0);
@@ -331,18 +354,23 @@ it("M-e 仅对运行中项目编号，返回时重新挂载正文并复用进程
   expect(screen.queryByRole("region", { name: "Pi 对话" })).toBeNull();
   fireEvent.keyDown(window, { key: "e", metaKey: true });
   fireEvent.keyDown(document.activeElement!, { key: "1" });
+  expect(main().getByRole("heading", { name: "Alpha" })).toBeDefined();
+  expect(main().queryByRole("region", { name: "Pi 对话" })).toBeNull();
+  await enterSaved();
   expect(screen.getByRole("region", { name: "Pi 对话" })).not.toBe(old);
   expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
   expect(fixtures.chatStop).not.toHaveBeenCalled();
 });
 
-it("分组内按登记顺序，不受首页名称排序影响", async () => {
+it("侧栏和快捷切换器在分组内按登记顺序展示项目", async () => {
   fixtures.list.mockResolvedValueOnce([...fixtures.projects].reverse());
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.change(screen.getByRole("combobox", { name: "项目排序" }), {
-    target: { value: "name" },
-  });
+  await projectButton("Alpha");
+  expect(
+    within(screen.getByRole("list", { name: "项目列表" }))
+      .getAllByRole("button", { expanded: false })
+      .map((row) => row.textContent),
+  ).toEqual(["Beta", "Alpha"]);
   fireEvent.keyDown(window, { key: "e", metaKey: true });
   expect(
     within(screen.getByRole("dialog", { name: "切换项目" })).getAllByRole(
@@ -356,7 +384,7 @@ it("分组内按登记顺序，不受首页名称排序影响", async () => {
 
 it("编号仅在列表展开时生效，组合输入与修饰数字不切换项目", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
   expect(fireEvent.keyDown(window, { key: "1" })).toBe(true);
   expect(
     fireEvent.keyDown(window, { key: "e", metaKey: true, isComposing: true }),
@@ -379,33 +407,59 @@ it("编号仅在列表展开时生效，组合输入与修饰数字不切换项�
   expect(fireEvent.keyDown(window, { key: "1" })).toBe(true);
 });
 
-it("项目名称表单打开时不拦截 M-e 或数字输入", async () => {
+it("目录选择只打开一次，期间不接管桌面快捷键，取消不登记", async () => {
+  let cancel!: (path: null) => void;
+  fixtures.open.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        cancel = resolve;
+      }),
+  );
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
-  const input = await screen.findByRole("textbox", { name: "项目名称" });
-  expect(fireEvent.keyDown(input, { key: "e", metaKey: true })).toBe(true);
-  expect(fireEvent.keyDown(input, { key: "1" })).toBe(true);
-  expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
+  await projectButton("Alpha");
+  const add = screen.getByRole<HTMLButtonElement>("button", {
+    name: "添加项目",
+  });
+  fireEvent.click(add);
+  fireEvent.click(add);
+  expect(fixtures.open).toHaveBeenCalledTimes(1);
+  expect(fireEvent.keyDown(window, { key: "e", metaKey: true })).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => cancel(null));
+  expect(add.disabled).toBe(false);
+  expect(fixtures.add).not.toHaveBeenCalled();
 });
-it("原生目录选择后保存名称，首页创建不自动启动", async () => {
+
+it("首次仅需选择目录即可进入项目，随后可直接输入，不启动 Pi", async () => {
+  fixtures.list.mockResolvedValueOnce([]);
+  fixtures.add.mockResolvedValueOnce([{ name: "Gamma", path: "/c" }]);
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
-  const input = await screen.findByRole("textbox", { name: "项目名称" });
-  fireEvent.change(input, { target: { value: "Gamma" } });
-  fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
-  await waitFor(() => expect(fixtures.add).toHaveBeenCalledWith("/c", "Gamma"));
-  expect(screen.queryByRole("region", { name: "Pi 对话" })).toBeNull();
+  expect(screen.getAllByRole("main")).toHaveLength(1);
+  const chooser = await main().findByRole("button", { name: "选择项目目录" });
+  fireEvent.click(chooser);
+  await main().findByRole("heading", { name: "Gamma" });
+  expect(fixtures.add).toHaveBeenCalledExactlyOnceWith("/c", "");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Gamma", expanded: true }),
+  ).toBeDefined();
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
+  fireEvent.click(main().getByRole("button", { name: "新建会话" }));
+  const input = await main().findByRole("textbox", {
+    name: "发送给 Pi 的消息",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
 });
+
 it.each([
   ["Ctrl+B", { ctrlKey: true }],
   ["Command+B", { metaKey: true }],
-])("%s 不被拦截，也不打开项目列表", async (_shortcut, modifiers) => {
+])("%s 不被拦截，也不打开项目切换弹框", async (_shortcut, modifiers) => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
   expect(fireEvent.keyDown(window, { key: "b", ...modifiers })).toBe(true);
-  expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
 });
 
 it("主题仅提供深浅色，默认浅色且不响应系统变化，手动选择会持久化", async () => {
@@ -436,7 +490,7 @@ it("主题仅提供深浅色，默认浅色且不响应系统变化，手动选�
   expect(root.dataset.theme).toBe("light");
   setSystemDark(false);
   expect(root.dataset.theme).toBe("light");
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
 });
 it.each(["system", "invalid"])("旧主题设置 %s 回退为浅色", async (value) => {
   localStorage.setItem("lure.theme", value);
@@ -444,30 +498,45 @@ it.each(["system", "invalid"])("旧主题设置 %s 回退为浅色", async (valu
   render(<App />);
   expect(document.documentElement.dataset.theme).toBe("light");
   expect(screen.getByRole("button", { name: "切换为深色" })).toBeDefined();
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
 });
-it("读取失败可重试，目录选择取消不创建", async () => {
+it("项目读取失败显示就地重试，不把错误当成首次使用", async () => {
   fixtures.list.mockRejectedValueOnce(new Error("列表读取失败"));
-  fixtures.open.mockResolvedValueOnce(null);
   render(<App />);
   expect((await screen.findByRole("alert")).textContent).toContain(
     "列表读取失败",
   );
+  expect(main().queryByRole("button", { name: "选择项目目录" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重新读取项目" }));
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
-  await waitFor(() => expect(fixtures.open).toHaveBeenCalled());
-  expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "未打开" }));
-  expect(screen.getByRole("heading", { name: "Alpha" })).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "运行中" }));
-  expect(screen.getByText("没有符合筛选条件的项目")).toBeDefined();
+  await projectButton("Alpha");
+  expect(main().getByRole("heading", { name: "选择一个项目" })).toBeDefined();
 });
+
+it("登记失败不切走当前会话，可重试同一目录而无需再次打开选择器", async () => {
+  fixtures.add.mockRejectedValueOnce(new Error("无法保存项目"));
+  render(<App />);
+  await openProject("Alpha");
+  await enterSaved();
+  const pane = main().getByRole("region", { name: "Pi 对话" });
+  fireEvent.click(screen.getByRole("button", { name: "添加项目" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "无法保存项目",
+  );
+  expect(main().getByRole("region", { name: "Pi 对话" })).toBe(pane);
+  expect(screen.queryByRole("button", { name: "Gamma" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试添加" }));
+  await main().findByRole("heading", { name: "Gamma" });
+  expect(fixtures.open).toHaveBeenCalledTimes(1);
+  expect(fixtures.add.mock.calls).toEqual([
+    ["/c", ""],
+    ["/c", ""],
+  ]);
+  expect(fixtures.chatStop).not.toHaveBeenCalled();
+});
+
 it("项目历史离线可读，关闭会话后仍留在项目历史", async () => {
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   await screen.findByRole("button", { name: "进入 已保存对话" });
   expect(fixtures.chatStart).not.toHaveBeenCalled();
   await enterSaved();
@@ -477,172 +546,359 @@ it("项目历史离线可读，关闭会话后仍留在项目历史", async () =
   expect(fixtures.chatStart).toHaveBeenCalledTimes(2);
 });
 
-it("状态筛选不改变侧栏，重置后恢复全部项目", async () => {
+it("只有一个工作台：项目仅在侧栏列出，展开项目就能开始或恢复", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  fireEvent.click(screen.getByRole("button", { name: "运行中" }));
-  expect(screen.getByText("没有符合筛选条件的项目")).toBeDefined();
-  const navigation = screen.getByRole("navigation", { name: "项目列表导航" });
-  expect(within(navigation).getByText("Alpha")).toBeDefined();
-  expect(within(navigation).getByText("Beta")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
-  expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2);
-});
-
-it("列表视图和名称排序打开项目历史", async () => {
-  fixtures.list.mockResolvedValueOnce([...fixtures.projects].reverse());
-  render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  expect(
-    screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-  ).toEqual(["Beta", "Alpha"]);
-  fireEvent.change(screen.getByRole("combobox", { name: "项目排序" }), {
-    target: { value: "name" },
+  const alpha = await projectButton("Alpha");
+  expect(main().getByRole("heading", { name: "选择一个项目" })).toBeDefined();
+  expect(main().queryByText("Alpha")).toBeNull();
+  expect(screen.queryByRole("button", { name: "项目首页" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "网格视图" })).toBeNull();
+  fireEvent.click(alpha);
+  expect(main().getByRole("heading", { name: "Alpha" })).toBeDefined();
+  expect(main().getByRole("button", { name: "新建会话" })).toBeDefined();
+  await within(alpha.closest("li")!).findByRole("button", {
+    name: "进入 已保存对话",
   });
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
+});
+
+it("仅有一个登记项目时直接显示该项目，无需先选择，也不启动 Pi", async () => {
+  fixtures.list.mockResolvedValueOnce([fixtures.projects[0]]);
+  render(<App />);
+  await main().findByRole("heading", { name: "Alpha" });
   expect(
-    screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-  ).toEqual(["Alpha", "Beta"]);
-  fireEvent.click(screen.getByRole("button", { name: "列表视图" }));
-  expect(
-    screen
-      .getByRole("button", { name: "列表视图" })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
-  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByRole("region", { name: "项目工作区" })).toBeDefined();
+    screen.getByRole("button", { name: "Alpha", expanded: true }),
+  ).toBeDefined();
+  await screen.findByRole("button", { name: "进入 已保存对话" });
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
 });
 
-it("悬浮项目列表默认收起，Escape 收起并把焦点还给入口", async () => {
+it("在项目行可直接新建目标项目的草稿，不需要先展开或停止原会话", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  const toggle = screen.getByRole("button", { name: "切换侧栏" });
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.getByRole("button", { name: "项目首页" })).toBeDefined();
-  fireEvent.click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  const navigation = screen.getByRole("navigation", { name: "项目列表导航" });
-  const project = within(navigation).getByText("Alpha");
-  project.closest("button")!.focus();
-  fireEvent.keyDown(project, { key: "Escape" });
-  expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(document.activeElement).toBe(toggle);
-});
-
-it("悬浮列表为当前和后台运行的项目显示文字徽标，并随进程状态更新", async () => {
-  const projects = [...fixtures.projects, { name: "Gamma", path: "/c" }];
-  fixtures.list.mockResolvedValueOnce(projects);
-  fixtures.chatStart.mockImplementation(async (_id, _path, receive) => {
-    receive({ kind: "started" });
-  });
-  render(<App />);
-  for (const name of ["Beta", "Alpha"]) {
-    fireEvent.click(screen.getByRole("button", { name: "项目首页" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: `打开项目 ${name}` }),
-    );
-    await enterSaved();
-    await waitFor(() =>
-      expect(fixtures.chatStart).toHaveBeenCalledWith(
-        expect.anything(),
-        name === "Alpha" ? "/a" : "/b",
-        expect.any(Function),
-        expect.stringContaining("saved"),
-      ),
-    );
-  }
-
-  fireEvent.click(screen.getByRole("button", { name: "切换侧栏" }));
-  const navigation = screen.getByRole("navigation", { name: "项目列表导航" });
-  const [current, background, closed] =
-    within(navigation).getAllByRole("button");
-  expect(current.getAttribute("aria-current")).toBe("page");
-  expect(background.hasAttribute("aria-current")).toBe(false);
-  expect(within(current).getByText("运行中")).toBeDefined();
-  expect(within(background).getByText("运行中")).toBeDefined();
-  expect(closed.textContent).toBe("Gamma");
-  expect(
-    within(navigation).getByRole("button", {
-      name: "Gamma",
-      description: "未打开",
-    }),
-  ).toBe(closed);
-
-  const receive = fixtures.chatStart.mock.calls[0][2];
-  act(() => receive({ kind: "rpc", record: { type: "agent_start" } }));
-  expect(within(background).getByText("工作中")).toBeDefined();
-  act(() => receive({ kind: "exited", code: 1 }));
-  expect(background.textContent).toBe("Beta");
-  expect(within(current).getByText("运行中")).toBeDefined();
-});
-
-it("悬停项目按钮展开列表，移入浮层保持展开，离开后收起", async () => {
-  render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  const trigger = screen.getByRole("button", { name: "切换侧栏" });
-  fireEvent.mouseEnter(trigger);
-  const panel = screen.getByRole("complementary", { name: "项目导航" });
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
-  fireEvent.click(trigger, { detail: 1 });
-  expect(screen.getByRole("complementary", { name: "项目导航" })).toBe(panel);
-  fireEvent.mouseLeave(trigger, { relatedTarget: panel });
-  fireEvent.mouseEnter(panel, { relatedTarget: trigger });
-  expect(screen.getByRole("complementary", { name: "项目导航" })).toBe(panel);
-  fireEvent.mouseLeave(panel, { relatedTarget: document.body });
-  expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-});
-
-it("键盘打开列表后可移入条目，焦点离开浮层时收起", async () => {
-  render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  const trigger = screen.getByRole("button", { name: "切换侧栏" });
-  act(() => trigger.focus());
-  fireEvent.click(trigger, { detail: 0 });
-  const panel = screen.getByRole("complementary", { name: "项目导航" });
-  const firstProject = within(panel).getByRole("button", { name: /Alpha/ });
-  act(() => firstProject.focus());
-  fireEvent.mouseLeave(panel, { relatedTarget: document.body });
-  expect(screen.getByRole("complementary", { name: "项目导航" })).toBe(panel);
-  act(() => screen.getByRole("button", { name: "项目首页" }).focus());
-  expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
-});
-
-it("从悬浮列表选项目后收起浮层并打开项目历史", async () => {
-  render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  fireEvent.mouseEnter(screen.getByRole("button", { name: "切换侧栏" }));
-  const panel = screen.getByRole("complementary", { name: "项目导航" });
-  fireEvent.click(within(panel).getByRole("button", { name: /Alpha/ }));
-  expect(screen.queryByRole("complementary", { name: "项目导航" })).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByRole("region", { name: "项目工作区" })).toBeDefined();
-});
-
-it("工作区创建项目后展示新项目历史，原进程不停止", async () => {
-  render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  expect(screen.queryByText(/对话模式/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "打开项目 Alpha" }));
+  await openProject("Alpha");
   await enterSaved();
-  const original = screen.getByRole("region", { name: "Pi 对话" });
-  fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
-  await screen.findByRole("textbox", { name: "项目名称" });
-  fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
-  await screen.findByRole("region", { name: "项目工作区" });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(document.body.contains(original)).toBe(false);
+  await projectButton("Beta");
+  fireEvent.click(screen.getByRole("button", { name: "在 Beta 新建会话" }));
+  const pane = await main().findByRole("region", { name: "新建会话草稿" });
+  expect(
+    within(pane).getByRole("button", { name: "返回项目 Beta" }),
+  ).toBeDefined();
+  expect(fixtures.loadDraft).toHaveBeenCalledWith("/b", expect.any(String));
+  expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
   expect(fixtures.chatStop).not.toHaveBeenCalled();
 });
 
-it("RPC 回收失败时保留工作区和历史，不返回首页或创建新进程", async () => {
+it("会话侧栏上方是执行列表，下方项目按需展开并可收起", async () => {
+  fixtures.history.mockImplementation(async (path: string) => ({
+    sessions: [savedSession(path, path === "/a" ? "甲的历史" : "乙的历史")],
+    skipped: 0,
+  }));
+  render(<App />);
+  const sidebar = screen.getByRole("complementary", { name: "会话列表" });
+  expect(
+    within(sidebar)
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent),
+  ).toEqual(["会话", "正在执行", "项目"]);
+  expect(within(sidebar).getByText("暂无正在执行的会话")).toBeDefined();
+  const projects = await within(sidebar).findByRole("list", {
+    name: "项目列表",
+  });
+  const alpha = within(projects).getByRole("button", {
+    name: "Alpha",
+    expanded: false,
+  });
+  const beta = within(projects).getByRole("button", {
+    name: "Beta",
+    expanded: false,
+  });
+  expect(fixtures.history).not.toHaveBeenCalled();
+  expect(fixtures.listDrafts).not.toHaveBeenCalled();
+
+  fireEvent.click(alpha);
+  expect(alpha.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    await within(alpha.closest("li")!).findByRole("button", {
+      name: "进入 甲的历史",
+    }),
+  ).toBeDefined();
+  expect(within(sidebar).queryByRole("searchbox")).toBeNull();
+  expect(fixtures.history).toHaveBeenCalledExactlyOnceWith("/a", undefined);
+  fireEvent.click(beta);
+  expect(alpha.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    within(projects).queryByRole("button", { name: "进入 甲的历史" }),
+  ).toBeNull();
+  expect(
+    await within(beta.closest("li")!).findByRole("button", {
+      name: "进入 乙的历史",
+    }),
+  ).toBeDefined();
+  fireEvent.click(beta);
+  expect(beta.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    within(projects).queryByRole("button", { name: "进入 乙的历史" }),
+  ).toBeNull();
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
+});
+
+it("查看另一项目历史不切换当前对话；选择历史后才进入对应项目", async () => {
+  render(<App />);
+  await openProject("Alpha");
+  await enterSaved();
+  const pane = screen.getByRole("region", { name: "Pi 对话" });
+  const beta = screen.getByRole("button", { name: "Beta", expanded: false });
+  fireEvent.click(beta);
+  const row = await within(beta.closest("li")!).findByRole("button", {
+    name: "进入 已保存对话",
+  });
+  expect(screen.getByRole("region", { name: "Pi 对话" })).toBe(pane);
+  expect(
+    within(pane).getByRole("button", { name: "返回项目 Alpha" }),
+  ).toBeDefined();
+  expect(
+    within(pane).getByRole("heading", { name: "已保存对话" }),
+  ).toBeDefined();
+  expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(fixtures.chatStart).toHaveBeenLastCalledWith(
+      expect.any(String),
+      "/b",
+      expect.any(Function),
+      "/b:saved",
+    ),
+  );
+  expect(document.body.contains(pane)).toBe(false);
+  expect(fixtures.chatStop).not.toHaveBeenCalled();
+});
+
+it("执行列表展示跨项目的全部忙碌会话，排除空闲连接，并按目标引用进入", async () => {
+  const runs: ActiveRun[] = [
+    {
+      id: "1",
+      project: "/a",
+      reference: "/a:first",
+      title: "甲的第一项任务",
+      busy: true,
+      ready: true,
+      isDraft: false,
+    },
+    {
+      id: "2",
+      project: "/a",
+      reference: "/a:second",
+      title: "甲的第二项任务",
+      busy: true,
+      ready: true,
+      isDraft: false,
+    },
+    {
+      id: "3",
+      project: "/b",
+      reference: "/b:third",
+      title: "乙的任务",
+      busy: true,
+      ready: true,
+      isDraft: false,
+    },
+    {
+      id: "4",
+      project: "/b",
+      reference: "/b:idle",
+      title: "乙的空闲会话",
+      busy: false,
+      ready: true,
+      isDraft: false,
+    },
+  ];
+  fixtures.initialRuns.mockReturnValue(runs);
+  render(<App />);
+  await projectButton("Beta");
+  const execution = within(screen.getByRole("region", { name: "正在执行" }));
+  expect(
+    execution.getAllByRole("button").map((row) => row.textContent),
+  ).toEqual(["甲的第一项任务Alpha", "甲的第二项任务Alpha", "乙的任务Beta"]);
+  expect(fixtures.history).not.toHaveBeenCalled();
+  fireEvent.click(execution.getByRole("button", { name: "乙的任务 Beta" }));
+  await waitFor(() =>
+    expect(fixtures.chatStart).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      "/b",
+      expect.any(Function),
+      "/b:third",
+    ),
+  );
+  expect(
+    execution.getByRole("button", { name: "乙的任务 Beta", current: true }),
+  ).toBeDefined();
+
+  const publish = fixtures.watchRuns.mock.lastCall![0];
+  act(() => publish([{ ...runs[0], busy: false }, runs[1], runs[3]]));
+  expect(
+    execution.getAllByRole("button").map((row) => row.textContent),
+  ).toEqual(["甲的第二项任务Alpha"]);
+  expect(screen.getByRole("region", { name: "Pi 对话" })).toBeDefined();
+  expect(fixtures.chatStop).not.toHaveBeenCalled();
+});
+
+it("项目列表读取失败仍能从执行列表进入无标题的后台会话", async () => {
+  fixtures.list.mockRejectedValueOnce(new Error("列表读取失败"));
+  fixtures.initialRuns.mockReturnValue([
+    {
+      id: "1",
+      project: "/workspace/Alpha",
+      reference: "running",
+      title: "",
+      busy: true,
+      ready: true,
+      isDraft: false,
+    },
+  ]);
+  render(<App />);
+  const execution = within(screen.getByRole("region", { name: "正在执行" }));
+  await screen.findByRole("alert");
+  fireEvent.click(execution.getByRole("button", { name: "未命名对话 Alpha" }));
+  await screen.findByRole("region", { name: "Pi 对话" });
+  expect(fixtures.chatStart).toHaveBeenCalledExactlyOnceWith(
+    expect.any(String),
+    "/workspace/Alpha",
+    expect.any(Function),
+    "running",
+  );
+});
+
+it("首次提交未确认时从执行列表回到原草稿，确认后刷新所展开的历史", async () => {
+  const first: ActiveRun = {
+    id: "1",
+    project: "/a",
+    reference: "first-draft",
+    title: "首次任务",
+    busy: true,
+    ready: false,
+    isDraft: true,
+  };
+  fixtures.initialRuns.mockReturnValue([first]);
+  fixtures.history.mockResolvedValue({ sessions: [], skipped: 0 });
+  fixtures.loadDraft.mockResolvedValue({
+    id: first.reference,
+    version: 1,
+    text: "首次任务",
+    images: [],
+    status: "pending",
+  });
+  render(<App />);
+  await projectButton("Alpha");
+  const execution = within(screen.getByRole("region", { name: "正在执行" }));
+  fireEvent.click(execution.getByRole("button", { name: "首次任务 Alpha" }));
+  await screen.findByDisplayValue("首次任务");
+  expect(fixtures.loadDraft).toHaveBeenCalledWith("/a", "first-draft");
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
+  await screen.findByText("当前项目暂无历史对话");
+  fireEvent.click(main().getByRole("button", { name: "返回项目 Alpha" }));
+
+  const confirmed = savedSession("/a", "首次任务", "confirmed");
+  fixtures.history.mockResolvedValue({ sessions: [confirmed], skipped: 0 });
+  const publish = fixtures.watchRuns.mock.lastCall![0];
+  act(() =>
+    publish([
+      { ...first, isDraft: false, ready: true, reference: confirmed.reference },
+    ]),
+  );
+  await within(
+    screen.getByRole("region", { name: "Alpha 的历史对话" }),
+  ).findByRole("button", { name: "进入 首次任务" });
+  fireEvent.click(execution.getByRole("button", { name: "首次任务 Alpha" }));
+  await waitFor(() =>
+    expect(fixtures.chatStart).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      "/a",
+      expect.any(Function),
+      confirmed.reference,
+    ),
+  );
+});
+
+it("切换展开项目时忽略旧查询；在同一项目下支持翻页、刷新和重试", async () => {
+  let finishOld!: (result: unknown) => void;
+  fixtures.history.mockImplementation((path: string, cursor?: string) => {
+    if (path === "/a")
+      return new Promise((resolve) => {
+        finishOld = resolve;
+      });
+    return Promise.resolve(
+      cursor
+        ? { sessions: [savedSession(path, "较早历史")], skipped: 0 }
+        : {
+            sessions: [savedSession(path, "最近历史")],
+            skipped: 0,
+            nextCursor: "older",
+          },
+    );
+  });
+  render(<App />);
+  const projects = within(
+    screen.getByRole("complementary", { name: "会话列表" }),
+  );
+  fireEvent.click(await projects.findByRole("button", { name: "Alpha" }));
+  await waitFor(() =>
+    expect(fixtures.history).toHaveBeenCalledWith("/a", undefined),
+  );
+  fireEvent.click(projects.getByRole("button", { name: "Beta" }));
+  const history = within(
+    screen.getByRole("region", { name: "Beta 的历史对话" }),
+  );
+  await history.findByRole("button", { name: "进入 最近历史" });
+  await act(async () =>
+    finishOld({ sessions: [savedSession("/a", "过期历史")], skipped: 0 }),
+  );
+  expect(projects.queryByRole("button", { name: "进入 过期历史" })).toBeNull();
+  fireEvent.click(history.getByRole("button", { name: "下一页" }));
+  await history.findByRole("button", { name: "进入 较早历史" });
+  expect(fixtures.history).toHaveBeenLastCalledWith("/b", "older");
+  fireEvent.click(history.getByRole("button", { name: "上一页" }));
+  await history.findByRole("button", { name: "进入 最近历史" });
+  fixtures.history.mockRejectedValueOnce(new Error("暂时无法读取"));
+  fireEvent.click(history.getByRole("button", { name: "刷新历史对话" }));
+  expect((await history.findByRole("alert")).textContent).toContain(
+    "暂时无法读取",
+  );
+  expect(history.getByRole("button", { name: "进入 最近历史" })).toBeDefined();
+  expect(fixtures.history).toHaveBeenLastCalledWith("/b", undefined);
+  fixtures.history.mockResolvedValueOnce({ sessions: [], skipped: 0 });
+  fireEvent.click(history.getByRole("button", { name: "重试读取历史" }));
+  expect(await history.findByText("当前项目暂无历史对话")).toBeDefined();
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
+});
+
+it("F6 从对话输入聚焦侧栏，Escape 返回输入而不收起项目", async () => {
+  render(<App />);
+  await openProject("Alpha");
+  await enterSaved();
+  const input = screen.getByRole("textbox", { name: "发送给 Pi 的消息" });
+  act(() => input.focus());
+  fireEvent.keyDown(input, { key: "F6" });
+  const alpha = screen.getByRole("button", { name: "Alpha", expanded: true });
+  expect(document.activeElement).toBe(alpha);
+  fireEvent.keyDown(alpha, { key: "Escape" });
+  expect(document.activeElement).toBe(input);
+  expect(alpha.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("已登记的原目录直接回到对应项目，不重复写入也不重启 Pi", async () => {
+  fixtures.open.mockResolvedValueOnce("/a");
+  render(<App />);
+  await projectButton("Alpha");
+  fireEvent.click(screen.getByRole("button", { name: "添加项目" }));
+  await main().findByRole("heading", { name: "Alpha" });
+  expect(fixtures.add).not.toHaveBeenCalled();
+  expect(fixtures.chatStart).not.toHaveBeenCalled();
+});
+
+it("RPC 回收失败时保留工作区和历史，不创建新进程", async () => {
   fixtures.chatStop.mockRejectedValueOnce(new Error("RPC 回收未确认"));
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   await enterSaved();
   const pane = screen.getByRole("region", { name: "Pi 对话" });
   fireEvent.click(screen.getByRole("button", { name: "关闭会话" }));
@@ -653,7 +909,7 @@ it("RPC 回收失败时保留工作区和历史，不返回首页或创建新进
   ).toBe(true);
   expect(screen.getByRole("region", { name: "Pi 对话" })).toBe(pane);
   expect(
-    screen.getByRole("complementary", { name: "当前项目历史对话" }),
+    screen.getByRole("region", { name: "Alpha 的历史对话" }),
   ).toBeDefined();
   expect(fixtures.chatStart).toHaveBeenCalledTimes(1);
 });
@@ -667,9 +923,7 @@ it("关闭等待 RPC 回收且禁止重复操作，确认后才可重新打开",
       }),
   );
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   await enterSaved();
   const pane = screen.getByRole("region", { name: "Pi 对话" });
   for (let i = 0; i < 5; i++)
@@ -684,9 +938,7 @@ it("关闭等待 RPC 回收且禁止重复操作，确认后才可重新打开",
 
 it("主题切换保留 RPC 工作区和进程", async () => {
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   await enterSaved();
   const pane = screen.getByRole("region", { name: "Pi 对话" });
   selectTheme("dark");
@@ -700,15 +952,13 @@ it("主题切换保留 RPC 工作区和进程", async () => {
 
 it("M-e 弹框独立于侧栏，鼠标移出不关闭，悬停选中后 Enter 打开", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
   fireEvent.keyDown(window, { key: "e", metaKey: true });
   const dialog = screen.getByRole("dialog", { name: "切换项目" });
   expect(document.querySelector(".app-main")?.contains(dialog)).toBe(false);
-  expect(
-    screen
-      .getByRole("button", { name: "切换侧栏", hidden: true })
-      .getAttribute("aria-expanded"),
-  ).toBe("false");
+  expect(document.querySelector(".session-sidebar")?.contains(dialog)).toBe(
+    false,
+  );
   const beta = within(dialog).getByRole("button", { name: /Beta/ });
   fireEvent.mouseMove(beta);
   expect(beta.getAttribute("aria-pressed")).toBe("true");
@@ -722,7 +972,7 @@ it("M-e 弹框独立于侧栏，鼠标移出不关闭，悬停选中后 Enter �
 
 it("项目弹框上下键移动选中项，Enter 打开，重新唤出选中当前项目", async () => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
   fireEvent.keyDown(window, { key: "e", metaKey: true });
   const dialog = screen.getByRole("dialog", { name: "切换项目" });
   const alpha = within(dialog).getByRole("button", { name: /Alpha/ });
@@ -750,7 +1000,7 @@ it.each([
   { metaKey: true, shiftKey: true },
 ])("项目切换仅响应 M-e，不拦截其他修饰组合 %j", async (modifier) => {
   render(<App />);
-  await screen.findByRole("heading", { name: "Alpha" });
+  await projectButton("Alpha");
   expect(fireEvent.keyDown(window, { key: "e", ...modifier })).toBe(true);
   expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
   fireEvent.keyDown(window, { key: "e", metaKey: true });
@@ -761,11 +1011,9 @@ it.each([
 
 it("首次打开不启动 RPC，并提供新建会话入口", async () => {
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   expect(
-    screen.getByRole("complementary", { name: "当前项目历史对话" }),
+    screen.getByRole("region", { name: "Alpha 的历史对话" }),
   ).toBeDefined();
   await screen.findByRole("button", { name: "进入 已保存对话" });
   expect(fixtures.chatStart).not.toHaveBeenCalled();
@@ -788,9 +1036,7 @@ it("同项目可切换两条独立会话，草稿不串线且原进程不停", a
     skipped: 0,
   });
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   fireEvent.click(await screen.findByRole("button", { name: "进入 A" }));
   const first = screen.getByRole("textbox", { name: "发送给 Pi 的消息" });
   fireEvent.change(first, { target: { value: "A 的草稿" } });
@@ -828,9 +1074,7 @@ it("新建会话只打开草稿，首次提交前保存输入并且连点只提�
       }),
   );
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
   await screen.findByRole("region", { name: "新建会话草稿" });
   expect(fixtures.chatStart).not.toHaveBeenCalled();
@@ -872,9 +1116,7 @@ it("重新打开项目可以进入持久化草稿，送达待核对时不自动�
     status: "pending",
   });
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   fireEvent.click(
     await screen.findByRole("button", { name: "未确认内容 送达待核对" }),
   );
@@ -892,9 +1134,7 @@ it("加载草稿状态失败时可重试，加载成功后恢复输入", async (
     images: [],
   });
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
   const retry = await screen.findByRole("button", { name: "重试加载" });
   const input = screen.getByRole("textbox", { name: "发送给 Pi 的消息" });
@@ -914,9 +1154,7 @@ it("加载草稿状态失败时可重试，加载成功后恢复输入", async (
 
 it("项目工作区不提供关闭项目，仍可关闭当前会话", async () => {
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   expect(screen.queryByRole("button", { name: "关闭项目" })).toBeNull();
   await enterSaved();
   expect(screen.queryByRole("button", { name: "关闭项目" })).toBeNull();
@@ -948,9 +1186,7 @@ it("从侧栏放弃正在编辑的草稿，等待写入结束后删除最新版�
     fixtures.listDrafts.mockResolvedValue([]);
   });
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   const row = (
     await screen.findByRole("button", { name: /草稿甲 本地草稿/ })
   ).closest("li")!;
@@ -987,9 +1223,7 @@ it("可放弃未打开的草稿，不打断当前会话；送达待核对草稿�
     fixtures.listDrafts.mockResolvedValue([pending]);
   });
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   await enterSaved();
   const pane = screen.getByRole("region", { name: "Pi 对话" });
   expect(
@@ -1023,9 +1257,7 @@ it("放弃草稿失败时保留草稿条目与当前输入，可重试", async (
   });
   fixtures.discardDraft.mockRejectedValueOnce(new Error("磁盘不可写"));
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "打开项目 Alpha" }),
-  );
+  await openProject("Alpha");
   fireEvent.click(
     await screen.findByRole("button", { name: "草稿甲 本地草稿" }),
   );

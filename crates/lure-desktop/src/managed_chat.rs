@@ -111,6 +111,7 @@ struct Run {
     process: PiRun,
     project: PathBuf,
     reference: String,
+    title: String,
     target: Option<SessionTarget>,
     first: Option<FirstPrompt>,
     created: Instant,
@@ -277,6 +278,13 @@ impl Run {
             {
                 self.fail("Pi 实际会话身份或工作状态与恢复目标不符".into());
                 return true;
+            }
+            if let Some(name) = data["sessionName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
+                self.title = name.chars().take(160).collect();
             }
         }
         if id == HANDSHAKE {
@@ -474,6 +482,8 @@ pub(crate) struct ActiveRun {
     busy: bool,
     ready: bool,
     reference: String,
+    title: String,
+    is_draft: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -638,6 +648,8 @@ impl ManagedChats {
         reference: String,
         target: SessionTarget,
     ) -> Result<String, BridgeError> {
+        // 只投影一段可选标题；不持锁读文件，读取失败也不影响会话恢复。
+        let title = target.display_title(&project).unwrap_or_default();
         let mut registry = self.lock()?;
         if registry.closing || registry.intents.get(&intent.id) != Some(&project) {
             return Err(invalid("启动已取消：项目或应用已关闭"));
@@ -684,6 +696,7 @@ impl ManagedChats {
                 target: Some(target),
                 first: None,
                 reference,
+                title,
                 created: Instant::now(),
                 ready: false,
                 stop: None,
@@ -746,6 +759,7 @@ impl ManagedChats {
                 process,
                 project,
                 reference: draft.to_owned(),
+                title: submission.title.clone(),
                 target: None,
                 first: Some(FirstPrompt {
                     draft: draft.to_owned(),
@@ -897,9 +911,11 @@ impl ManagedChats {
             active.push(ActiveRun {
                 id: id.clone(),
                 project: run.project.clone(),
-                busy: run.first.is_some() || (run.ready && run.work.busy()),
+                busy: run.stop.is_none() && (run.first.is_some() || (run.ready && run.work.busy())),
                 ready: run.ready && run.stop.is_none(),
                 reference: run.reference.clone(),
+                title: run.title.clone(),
+                is_draft: run.first.is_some(),
             });
         }
         if let Some((view, _)) = registry.view.clone() {
@@ -1308,7 +1324,7 @@ mod integration {
         }
         let runtime = PiRuntime::new().unwrap();
         let managed = ManagedChats::new().unwrap();
-        let page = lure_pi_runtime::session_page(&project, &storage, None, "").unwrap();
+        let page = lure_pi_runtime::session_page(&project, &storage, None).unwrap();
         let open = |name| {
             let reference = &page
                 .sessions
@@ -1376,6 +1392,11 @@ mod integration {
         };
         snapshot(&a, "历史 A", 1);
         snapshot(&b, "历史 B", 2);
+        let poll = managed.poll(None).unwrap();
+        let first = poll.active.iter().find(|run| run.id == a).unwrap();
+        assert_eq!(first.title, "历史 A");
+        assert!(!first.is_draft);
+        assert!(!first.busy);
         // 回拨单调时间锚点，不用真实等待 30 秒；回收与进程退出仍是真实的。
         managed.lock().unwrap().runs.get_mut(&a).unwrap().work.idle =
             Instant::now().checked_sub(IDLE);

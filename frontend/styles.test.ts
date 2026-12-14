@@ -43,7 +43,6 @@ describe("主题色板", () => {
         "muted-foreground": [
           "background",
           "titlebar",
-          "activity-bar",
           "sidebar",
           "selected",
           "input",
@@ -56,9 +55,9 @@ describe("主题色板", () => {
         placeholder: ["input"],
         "primary-foreground": ["primary", "primary-hover"],
         primary: ["selected", "accent"],
-        link: ["content", "hover"],
+        link: ["content", "hover", "sidebar", "accent"],
         "chat-user-text": ["chat-user-bg"],
-        error: ["content", "popover", "hover"],
+        error: ["content", "popover", "hover", "sidebar"],
         success: ["content", "success-muted", "hover"],
         info: ["content", "hover"],
         warning: ["content", "hover", "popover"],
@@ -89,17 +88,16 @@ describe("主题色板", () => {
     },
   );
 
-  it("顶栏和导航使用各自的纯色表面，主面板以细线分隔", () => {
-    expect(block(".app-rail")).toContain("background: var(--activity-bar);");
+  it("标题栏和工作台使用独立纯色，两区以细线分隔", () => {
     expect(block(".app-toolbar")).toContain("background: var(--titlebar);");
+    expect(block(".app-toolbar")).toContain(
+      "border-bottom: 1px solid var(--divider);",
+    );
     expect(block(".app-shell")).toContain("background: var(--background);");
-    expect(block(".app-rail")).not.toContain("border-right:");
-    expect(block(".app-body")).toContain(
-      "border-top: 1px solid var(--divider);",
+    expect(block(".session-sidebar")).toContain(
+      "border-inline-end: 1px solid var(--border);",
     );
-    expect(block(".app-body")).toContain(
-      "border-left: 1px solid var(--divider);",
-    );
+    expect(block(".app-main")).toContain("background: var(--content);");
     expect(css).not.toMatch(/gradient\(|backdrop-filter:|workspace-waves\.svg/);
   });
 });
@@ -130,39 +128,26 @@ describe("应用窗口圆角", () => {
   });
 });
 
-it("主内容区以左上圆角嵌入导航框架，深浅主题不覆盖框架颜色", () => {
-  expect(block(".app-body")).toContain("border-radius: 24px 0 0 0;");
-  expect(block(".app-body")).toContain("overflow: hidden;");
-  expect(block(".app-body")).toContain("var(--background)");
-  expect(block(".app-body.has-workspace")).toContain(
-    "padding: 12px 14px 16px 12px;",
-  );
-});
-
-it("导航和顶部紧凑布局，悬浮项目列表仍紧贴导航入口", () => {
-  expect(block(".app-shell")).toContain(
-    "grid-template-columns: 52px minmax(0, 1fr);",
-  );
+it("单一工作台直接使用完整窗口，不保留首页网格和导航轨道", () => {
   expect(block(".app-shell")).toContain(
     "grid-template-rows: 48px minmax(0, 1fr);",
   );
-  expect(block(".app-rail .rail-button")).toContain("width: 40px;");
-  expect(block(".app-rail .rail-button")).toContain("height: 40px;");
-  expect(block(".app-toolbar .app-brand")).toContain("height: 36px;");
-  expect(block(".project-sidebar")).toContain("left: 52px;");
-  expect(block(".project-sidebar")).toContain("top: 96px;");
-  expect(css).not.toContain("grid-template-rows: 60px minmax(0, 1fr);");
+  expect(block(".app-body")).toContain(
+    "grid-template-columns: 284px minmax(0, 1fr);",
+  );
+  expect(block(".app-body")).toContain("overflow: hidden;");
+  expect(css).toContain("grid-template-columns: 234px minmax(0, 1fr);");
+  expect(css).not.toMatch(
+    /\.app-rail|\.project-home|\.project-sidebar|xterm|has-terminal|workspace-modes/,
+  );
 });
 
-it("RPC 工作区保留历史侧栏和对话面板，不包含终端样式", () => {
-  expect(block(".app-body.has-chat")).toContain(
-    "grid-template-columns: 270px minmax(0, 1fr);",
-  );
-  expect(block(".has-workspace .app-main")).toContain(
-    "border: 1px solid var(--border);",
-  );
-  expect(block(".has-workspace .app-main")).toContain("border-radius: 16px;");
-  expect(css).not.toMatch(/xterm|has-terminal|workspace-modes/);
+it("执行区与项目区独立滚动，项目头在展开内容滚动时可操作", () => {
+  expect(block(".session-sidebar")).toContain("background: var(--sidebar);");
+  expect(block(".session-running")).toContain("max-height: 45%;");
+  expect(block(".session-projects")).toContain("flex: 1;");
+  expect(block(".session-sidebar-scroll")).toContain("overflow-y: auto;");
+  expect(block(".session-project-line")).toContain("position: sticky;");
 });
 
 it("项目切换弹框沿用纯色浮层、22px 圆角与细线边框，并约束窗口内滚动", () => {

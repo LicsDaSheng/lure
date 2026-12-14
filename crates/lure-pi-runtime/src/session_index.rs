@@ -195,14 +195,17 @@ impl SessionIndex {
     }
 }
 fn parse(path: &Path, cancel: &AtomicBool) -> io::Result<SessionSummary> {
-    let file = File::open(path)?;
+    parse_summary(File::open(path)?, cancel, u64::MAX)
+}
+
+fn parse_summary(file: File, cancel: &AtomicBool, budget: u64) -> io::Result<SessionSummary> {
     let modified = file
         .metadata()?
         .modified()?
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::new(file.take(budget));
     let mut bytes = Vec::new();
     let mut summary: Option<SessionSummary> = None;
     loop {
@@ -316,6 +319,27 @@ impl SessionTarget {
         &self.storage
     }
 
+    /// 从已验证会话的前 256 KiB 提取短标题；没有名称时使用首条用户摘要。
+    ///
+    /// # Errors
+    /// 文件无法读取、身份变化或已读取的记录损坏时返回错误。
+    pub fn display_title(&self, project: &Path) -> io::Result<String> {
+        let (file, identity) = open_identified(&self.path)?;
+        if identity != self.identity {
+            return Err(invalid("读取标题时会话文件已替换"));
+        }
+        let summary = parse_summary(file, &AtomicBool::new(false), 256 * 1024)?;
+        if summary.id != self.id || summary.cwd != project {
+            return Err(invalid("会话标题不属于当前项目或会话"));
+        }
+        Ok(summary
+            .name
+            .unwrap_or(summary.summary)
+            .chars()
+            .take(160)
+            .collect())
+    }
+
     /// 在进程启动前后以及回收前核对项目、文件及 Pi 会话 ID。
     /// # Errors
     /// 文件缺失、已替换、越界、会话标识变化或无法验证时返回错误。
@@ -333,7 +357,7 @@ impl SessionTarget {
     }
 }
 
-fn read_identity(path: &Path) -> io::Result<(String, PathBuf, FileIdentity)> {
+fn open_identified(path: &Path) -> io::Result<(File, FileIdentity)> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() {
         return Err(invalid("目标不是普通会话文件"));
@@ -346,6 +370,11 @@ fn read_identity(path: &Path) -> io::Result<(String, PathBuf, FileIdentity)> {
     if FileIdentity::from(&file.metadata()?) != identity {
         return Err(invalid("读取时会话文件已替换"));
     }
+    Ok((file, identity))
+}
+
+fn read_identity(path: &Path) -> io::Result<(String, PathBuf, FileIdentity)> {
+    let (file, identity) = open_identified(path)?;
     let mut bytes = Vec::new();
     BufReader::new(file)
         .take(64 * 1024)
@@ -453,7 +482,6 @@ pub fn session_page(
     project: &Path,
     storage: &Path,
     cursor: Option<&str>,
-    query: &str,
 ) -> io::Result<SessionList> {
     const PAGE: usize = 100;
     const TEXT: usize = 64 * 1024;
@@ -473,7 +501,6 @@ pub fn session_page(
             Ok((time, key))
         })
         .transpose()?;
-    let query: String = query.chars().take(160).collect::<String>().to_lowercase();
     let mut result = SessionList::default();
     let mut top = std::collections::BTreeMap::new();
     let cancel = AtomicBool::new(false);
@@ -498,14 +525,7 @@ pub fn session_page(
             result.skipped += 1;
             continue;
         };
-        if summary.cwd != project
-            || (!query.is_empty()
-                && !summary.summary.to_lowercase().contains(&query)
-                && summary
-                    .name
-                    .as_ref()
-                    .is_none_or(|name| !name.to_lowercase().contains(&query)))
-        {
+        if summary.cwd != project {
             continue;
         }
         summary.reference = reference_for(&path, &summary.id, FileIdentity::from(&metadata));
@@ -550,7 +570,7 @@ mod recovery_tests {
         let storage = project.join("sessions");
         fs::create_dir(&storage).unwrap();
         let file = write_session(&storage, &project, "one.jsonl", "one");
-        let first = session_page(&project, &storage, None, "").unwrap();
+        let first = session_page(&project, &storage, None).unwrap();
         let reference = &first.sessions[0].reference;
         let target = resolve_session(&project, &storage, reference).unwrap();
         assert_eq!(target.path(), file);
@@ -562,12 +582,46 @@ mod recovery_tests {
     }
 
     #[test]
+    fn running_title_is_bounded_and_does_not_read_past_the_preview_prefix() {
+        use std::io::Write as _;
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().canonicalize().unwrap();
+        let path = write_session(&project, &project, "one.jsonl", "one");
+        let mut file = File::options().append(true).open(&path).unwrap();
+        let user = serde_json::json!({"type":"message","message":{"role":"user","content":"甲".repeat(200)}});
+        let large = serde_json::json!({"type":"message","message":{"role":"assistant","content":"x".repeat(300_000)}});
+        let late = serde_json::json!({"type":"session_info","name":"不读取后续正文"});
+        writeln!(file, "{user}\n{large}\n{late}").unwrap();
+        let page = session_page(&project, &project, None).unwrap();
+        let target = resolve_session(&project, &project, &page.sessions[0].reference).unwrap();
+        assert_eq!(target.display_title(&project).unwrap(), "甲".repeat(160));
+    }
+
+    #[test]
+    fn running_title_prefers_a_saved_name_and_checks_file_identity() {
+        use std::io::Write as _;
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().canonicalize().unwrap();
+        let path = write_session(&project, &project, "one.jsonl", "one");
+        let mut file = File::options().append(true).open(&path).unwrap();
+        let user = serde_json::json!({"type":"message","message":{"role":"user","content":"首条用户消息"}});
+        let title = serde_json::json!({"type":"session_info","name":"已命名任务"});
+        writeln!(file, "{user}\n{title}").unwrap();
+        let page = session_page(&project, &project, None).unwrap();
+        let target = resolve_session(&project, &project, &page.sessions[0].reference).unwrap();
+        assert_eq!(target.display_title(&project).unwrap(), "已命名任务");
+        fs::rename(&path, project.join("old")).unwrap();
+        write_session(&project, &project, "one.jsonl", "one");
+        assert!(target.display_title(&project).is_err());
+    }
+
+    #[test]
     fn duplicate_pi_ids_cannot_be_recovered() {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().canonicalize().unwrap();
         write_session(&project, &project, "one.jsonl", "same");
         write_session(&project, &project, "two.jsonl", "same");
-        let page = session_page(&project, &project, None, "").unwrap();
+        let page = session_page(&project, &project, None).unwrap();
         assert_eq!(page.sessions.len(), 2);
         for entry in page.sessions {
             assert!(resolve_session(&project, &project, &entry.reference).is_err());
@@ -590,7 +644,7 @@ mod recovery_tests {
         let mut cursor = None;
         let mut seen = std::collections::HashSet::new();
         loop {
-            let page = session_page(&project, &project, cursor.as_deref(), "").unwrap();
+            let page = session_page(&project, &project, cursor.as_deref()).unwrap();
             assert!(page.sessions.len() <= 100);
             assert!(page.sessions.iter().map(summary_bytes).sum::<usize>() <= 64 * 1024);
             for entry in page.sessions {

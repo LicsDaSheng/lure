@@ -119,7 +119,7 @@ export function ProjectSwitcher({
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (previousFocus.current?.isConnected) previousFocus.current.focus();
-          requestAnimationFrame(onRestoreFocus);
+          else requestAnimationFrame(onRestoreFocus);
         }}
       >
         <header className="project-switcher-header">

@@ -1,18 +1,19 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { createManagedBridge, queryHistory } from "./managed-chat-bridge";
+import {
+  createManagedBridge,
+  queryHistory,
+  type ActiveRun,
+} from "./managed-chat-bridge";
 
 afterEach(clearMocks);
 
 it("仅通过读取历史查询分页，不创建进程", async () => {
   const commands = vi.fn(() => ({ sessions: [], skipped: 0 }));
   mockIPC(commands);
-  await queryHistory("/项目", "页引用", "搜索词");
-  expect(commands.mock.calls).toEqual([
-    [
-      "query_project_sessions",
-      { path: "/项目", cursor: "页引用", search: "搜索词" },
-    ],
+  await queryHistory("/项目", "页引用");
+  expect(commands.mock.calls).toStrictEqual([
+    ["query_project_sessions", { path: "/项目", cursor: "页引用" }],
   ]);
 });
 
@@ -20,9 +21,25 @@ it("旧视图代次的迟到正文不投递，控制回执仍归属原会话", a
   const observer = vi.fn();
   const first = vi.fn();
   const second = vi.fn();
-  const active = [
-    { id: "1", project: "/项目", reference: "a", busy: true, ready: true },
-    { id: "2", project: "/项目", reference: "b", busy: false, ready: true },
+  const active: ActiveRun[] = [
+    {
+      id: "1",
+      project: "/项目",
+      reference: "a",
+      busy: true,
+      ready: true,
+      title: "对话甲",
+      isDraft: false,
+    },
+    {
+      id: "2",
+      project: "/项目",
+      reference: "b",
+      busy: false,
+      ready: true,
+      title: "对话乙",
+      isDraft: false,
+    },
   ];
   let events: unknown[] = [];
   mockIPC((command, payload) => {

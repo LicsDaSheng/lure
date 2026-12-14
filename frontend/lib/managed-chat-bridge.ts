@@ -1,29 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ChatBridge, ChatEvent, SessionList } from "./chat";
 
-type Active = {
+export type ActiveRun = {
   id: string;
   project: string;
   reference: string;
+  title: string;
+  isDraft: boolean;
   busy: boolean;
   ready: boolean;
 };
 type Poll = {
-  active: Active[];
+  active: ActiveRun[];
   events: [string, ChatEvent][];
   snapshotBusy: boolean;
 };
 
-export function queryHistory(
-  path: string,
-  cursor: string | undefined,
-  search: string,
-) {
-  return invoke<SessionList>("query_project_sessions", {
-    path,
-    cursor,
-    search,
-  });
+export function queryHistory(path: string, cursor?: string) {
+  return invoke<SessionList>("query_project_sessions", { path, cursor });
 }
 export const closeChats = () => invoke("close_chats");
 
@@ -38,10 +32,10 @@ export function createManagedBridge() {
   let visible: string | undefined;
   let generation = 0;
   let snapshotBusy = false;
-  let active: Active[] = [];
+  let active: ActiveRun[] = [];
   let inFlight: Promise<void> | undefined;
   let registered: [string, number] | undefined;
-  let onStatus: ((active: Active[]) => void) | undefined;
+  let onStatus: ((active: ActiveRun[]) => void) | undefined;
   const poll = () => {
     if (inFlight) return inFlight;
     const id = visible && bindings.get(visible)?.id;
@@ -172,7 +166,7 @@ export function createManagedBridge() {
   return {
     bridge,
     watch(
-      callback: (runs: Active[]) => void,
+      callback: (runs: ActiveRun[]) => void,
       report: (error: unknown) => void,
     ) {
       onStatus = callback;

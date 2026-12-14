@@ -6,86 +6,91 @@ import {
   useRef,
   useState,
 } from "react";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { Folder, House, Moon, Plus, Sun, X, Network } from "lucide-react";
+import { Moon, Network, Sun, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { ProjectHistory } from "./components/project-history";
+import { SessionSidebar } from "./components/session-sidebar";
 import { WindowControls } from "./components/window-controls";
-import { ProjectHome } from "./components/project-home";
 import { ProjectSwitcher } from "./components/project-switcher";
-
-const logoUrl = new URL("../assets/logo.svg", import.meta.url).href;
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "./components/ui/dialog";
+import { WorkspaceStart } from "./components/workspace-start";
 import { DraftPane } from "./components/chat/draft-pane";
 import { ChatPane } from "./components/chat/pane";
-import { ChatSessions, type SessionSummary } from "./lib/chat";
-import { createManagedBridge, closeChats } from "./lib/managed-chat-bridge";
-import { discardEditingDraft, runDraftOperation } from "./lib/draft-operations";
+import { ChatSessions } from "./lib/chat";
 import {
-  addProject,
-  listProjects,
-  setProxyEnabled,
-  type Project,
-} from "./lib/bridge";
+  createManagedBridge,
+  closeChats,
+  type ActiveRun,
+} from "./lib/managed-chat-bridge";
+import { discardEditingDraft, runDraftOperation } from "./lib/draft-operations";
+import { setProxyEnabled, type Project } from "./lib/bridge";
+import { useProjectCatalog } from "./lib/use-project-catalog";
 import { useTheme } from "./lib/use-theme";
-import { cn } from "./lib/utils";
+import {
+  navigate,
+  sessionTitle,
+  type DraftView,
+  type SavedView,
+} from "./lib/workspace";
+
+const logoUrl = new URL("../assets/logo.svg", import.meta.url).href;
+const chatKey = (view: SavedView) =>
+  JSON.stringify([view.project.path, view.reference]);
 
 export function App() {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [opened, setOpened] = useState<string[]>([]);
-  const transitions = useRef(new Set<string>());
-  const proxyTransition = useRef(false);
+  const [{ view, expanded }, dispatch] = useReducer(navigate, {
+    view: { kind: "start" },
+    expanded: null,
+  });
+  const catalog = useProjectCatalog();
+  const { projects } = catalog;
+  const current =
+    view.kind === "start"
+      ? undefined
+      : (projects.find((project) => project.path === view.project.path) ??
+        view.project);
+  const active = current?.path ?? null;
+  const [projectSwitcher, setProjectSwitcher] = useState(false);
+  const [error, setError] = useState("");
   const [proxyEnabled, setProxy] = useState(false);
   const [proxySwitching, setProxySwitching] = useState(false);
+  const proxyTransition = useRef(false);
+  const closing = useRef(new Set<string>());
+  const [, refresh] = useReducer((n) => n + 1, 0);
   const [historyRevision, updateHistory] = useReducer((n) => n + 1, 0);
   const [draftRevision, updateDrafts] = useReducer((n) => n + 1, 0);
-  const [draftSelection, selectDraft] = useState<
-    Record<string, string | undefined>
-  >({});
-  const [selection, select] = useState<Record<string, string>>({});
-  const [active, setActive] = useState<string | null>(null);
   const { theme, chooseTheme } = useTheme();
-  const ThemeIcon = { light: Sun, dark: Moon }[theme];
-  const [sidebar, setSidebar] = useState(false);
-  const [projectSwitcher, setProjectSwitcher] = useState(false);
-  const [filter, setFilter] = useState("all");
-  const [view, setView] = useState<"grid" | "list">("grid");
-  const [sort, setSort] = useState("default");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [draft, setDraft] = useState<{ path: string; name: string } | null>(
-    null,
-  );
-  const [saving, setSaving] = useState(false);
-  const [pickingDirectory, setPickingDirectory] = useState(false);
-  const [, refresh] = useReducer((n) => n + 1, 0);
+  const ThemeIcon = theme === "light" ? Sun : Moon;
   const managed = useMemo(createManagedBridge, []);
   const chats = useMemo(
     () => new ChatSessions(managed.bridge, refresh),
     [managed],
   );
-  const [runs, setRuns] = useState<{ project: string; busy: boolean }[]>([]);
-  useEffect(
-    () => managed.watch(setRuns, (error) => setError(String(error))),
-    [managed],
-  );
-  const sidebarButton = useRef<HTMLButtonElement>(null);
-  const sidebarArea = useRef<HTMLDivElement>(null);
-  const sidebarKeyboard = useRef(false);
-  const load = useCallback(() => {
-    setLoading(true);
-    void listProjects()
-      .then(setProjects)
-      .catch((reason) => setError(String(reason)))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(load, [load]);
+  const [runs, setRuns] = useState<ActiveRun[]>([]);
+  const sidebar = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    let previous: ActiveRun[] = [];
+    return managed.watch(
+      (next) => {
+        if (
+          previous.some(
+            (run) =>
+              run.isDraft &&
+              next.some((item) => item.id === run.id && !item.isDraft),
+          )
+        ) {
+          updateHistory();
+          updateDrafts();
+        }
+        previous = next;
+        setRuns(next);
+      },
+      (reason) => setError(String(reason)),
+    );
+  }, [managed]);
   useEffect(() => {
     const listener = listen<string>("shutdown-error", (event) =>
       setError(event.payload),
@@ -94,115 +99,95 @@ export function App() {
       void listener.then((unlisten) => unlisten?.()).catch(() => {});
     };
   }, []);
-  const focusWorkspace = () =>
-    document
-      .querySelector<HTMLElement>(
-        'section[aria-hidden="false"] [data-chat-input]',
-      )
-      ?.focus();
-  const openProject = useCallback((project: Project) => {
-    if (proxyTransition.current) return;
-    setOpened((paths) =>
-      paths.includes(project.path) ? paths : [...paths, project.path],
-    );
-    setActive(project.path);
-    requestAnimationFrame(focusWorkspace);
-  }, []);
-  const selectProject = (project: Project) => {
-    setSidebar(false);
-    sidebarKeyboard.current = false;
-    sidebarButton.current?.focus();
-    openProject(project);
-  };
-  const isRunning = (path: string) => runs.some((run) => run.project === path);
-  const projectBusy = (path: string) =>
-    runs.some((run) => run.project === path && run.busy);
-  const running = projects.filter((project) => isRunning(project.path)).length;
-  const current = projects.find((project) => project.path === active);
   useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      if (event.isComposing || draft || pickingDirectory) return;
-      if (
-        event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "e"
-      ) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (!event.repeat) {
-          setProjectSwitcher((open) => !open);
-          setSidebar(false);
-          sidebarKeyboard.current = false;
-        }
-        return;
-      }
-      if (projectSwitcher) return;
-      if (sidebar && event.key === "Escape") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setSidebar(false);
-        sidebarKeyboard.current = false;
-        if (sidebarArea.current?.contains(document.activeElement))
-          sidebarButton.current?.focus();
-        return;
-      }
-      if (event.key === "F6") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (document.activeElement?.closest("[data-chat-input]"))
-          sidebarButton.current?.focus();
-        else focusWorkspace();
-      }
-      if (
-        event.key === "Escape" &&
-        active &&
-        !document.activeElement?.closest(
-          "[data-chat-input], .project-sidebar, [data-chat-git-tooltip-open]",
-        )
-      )
-        focusWorkspace();
-    };
-    window.addEventListener("keydown", keydown, true);
-    return () => window.removeEventListener("keydown", keydown, true);
-  });
-  const create = async () => {
-    if (proxyTransition.current) return;
-    setPickingDirectory(true);
-    try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "选择项目目录",
+    if (view.kind === "start" && projects.length === 1)
+      dispatch({
+        type: "open",
+        view: { kind: "project", project: projects[0] },
       });
-      if (typeof selected === "string")
-        setDraft({
-          path: selected,
-          name: selected.split(/[/\\]/).filter(Boolean).at(-1) ?? "",
-        });
+  }, [view.kind, projects]);
+
+  const focusWorkspace = useCallback(() => {
+    const element =
+      main.current?.querySelector<HTMLElement>(
+        "[data-chat-input], [data-workspace-action]:not(:disabled)",
+      ) ?? main.current?.querySelector<HTMLElement>("[data-workspace-heading]");
+    element?.focus();
+    return !!element;
+  }, []);
+  const revealProject = (project: Project) => {
+    dispatch({ type: "open", view: { kind: "project", project } });
+    requestAnimationFrame(focusWorkspace);
+  };
+  const openDraft = (project: Project, id: string = crypto.randomUUID()) => {
+    if (proxyTransition.current) return;
+    dispatch({ type: "open", view: { kind: "draft", project, id } });
+    requestAnimationFrame(focusWorkspace);
+  };
+  const openSession = (project: Project, reference: string, title: string) => {
+    if (proxyTransition.current) return;
+    const next: SavedView = { kind: "session", project, reference, title };
+    if (
+      view.kind === "session" &&
+      active === project.path &&
+      view.reference === reference
+    )
+      chats.enter(chatKey(next), { project: project.path, reference });
+    dispatch({ type: "open", view: next });
+    requestAnimationFrame(focusWorkspace);
+  };
+  const registerProject = async (directory?: string) => {
+    if (proxyTransition.current) return;
+    const project = await catalog.register(directory);
+    if (project) revealProject(project);
+  };
+  const closeSession = async (session: SavedView) => {
+    const key = chatKey(session);
+    if (proxyTransition.current || closing.current.has(key)) return;
+    closing.current.add(key);
+    try {
+      if (
+        chats.get(key)?.busy &&
+        !(await ask("关闭会话会停止当前 Pi 任务。继续？", "关闭会话"))
+      )
+        return;
+      await chats.close(key);
+      dispatch({ type: "close", session });
     } catch (reason) {
       setError(String(reason));
     } finally {
-      setPickingDirectory(false);
+      closing.current.delete(key);
+      refresh();
     }
   };
-  const save = async () => {
-    if (!draft || saving || proxyTransition.current) return;
-    setSaving(true);
-    try {
-      const next = await addProject(draft.path, draft.name);
-      setProjects(next);
-      setDraft(null);
-      openProject(next.at(-1)!);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setSaving(false);
-    }
+  const discardDraft = (draft: DraftView) =>
+    runDraftOperation(draft.id, async () => {
+      await discardEditingDraft(draft.project.path, draft.id);
+      dispatch({ type: "discard", draft });
+      updateDrafts();
+    });
+  const confirmDraft = (draft: DraftView, reference: string) => {
+    const title = runs.find(
+      (run) =>
+        run.project === draft.project.path &&
+        !run.isDraft &&
+        run.reference === reference,
+    )?.title;
+    dispatch({
+      type: "confirm",
+      draft,
+      session: { kind: "session", reference, title, project: draft.project },
+    });
+    updateHistory();
+    updateDrafts();
   };
   const toggleProxy = async () => {
-    if (proxyTransition.current || transitions.current.size) return;
+    if (
+      proxyTransition.current ||
+      closing.current.size ||
+      catalog.registering.current
+    )
+      return;
     proxyTransition.current = true;
     setProxySwitching(true);
     try {
@@ -221,358 +206,216 @@ export function App() {
       setProxySwitching(false);
     }
   };
-  const status = (path: string) => {
-    const running = isRunning(path);
-    const busy = running && projectBusy(path);
-    return (
-      <span
-        aria-label={busy ? "Pi 正在工作" : running ? "Pi 已打开" : "未打开"}
-        className={cn(
-          "inline-block size-1.5 shrink-0 rounded-full",
-          busy ? "working bg-info" : running ? "bg-success" : "bg-idle",
-        )}
-      />
-    );
-  };
-  const visible = projects.filter(
-    (project) =>
-      filter === "all" ||
-      (filter === "running"
-        ? isRunning(project.path)
-        : !isRunning(project.path)),
-  );
-  if (sort === "name")
-    visible.sort((a, b) =>
-      a.name.localeCompare(b.name, "zh-CN", {
-        numeric: true,
-        sensitivity: "base",
-      }),
-    );
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing || catalog.registering.current) return;
+      if (
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "e"
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) setProjectSwitcher((open) => !open);
+        return;
+      }
+      if (projectSwitcher) return;
+      const focused = document.activeElement;
+      if (event.key === "F6") {
+        if (main.current?.contains(focused)) {
+          const target =
+            sidebar.current?.querySelector<HTMLButtonElement>(
+              'button[aria-current="true"]:not(:disabled)',
+            ) ??
+            sidebar.current?.querySelector<HTMLButtonElement>(
+              "[data-project-row]",
+            ) ??
+            sidebar.current?.querySelector<HTMLButtonElement>(
+              "button:not(:disabled)",
+            );
+          if (!target) return;
+          target.focus();
+        } else if (!focusWorkspace()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      if (
+        event.key === "Escape" &&
+        active &&
+        !focused?.closest("[data-chat-input], [data-chat-git-tooltip-open]")
+      )
+        focusWorkspace();
+    };
+    window.addEventListener("keydown", keydown, true);
+    return () => window.removeEventListener("keydown", keydown, true);
+  });
+
+  const isRunning = (path: string) => runs.some((run) => run.project === path);
+  const issue = catalog.readError ? (
+    <div className="workspace-issue" role="alert">
+      <p>无法读取项目：{catalog.readError}</p>
+      <Button variant="outline" size="sm" onClick={() => void catalog.reload()}>
+        重新读取项目
+      </Button>
+    </div>
+  ) : catalog.failure ? (
+    <div className="workspace-issue" role="alert">
+      <p>无法添加项目：{catalog.failure.message}</p>
+      {catalog.failure.directory && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={proxySwitching}
+          onClick={() => void registerProject(catalog.failure?.directory)}
+        >
+          重试添加
+        </Button>
+      )}
+    </div>
+  ) : undefined;
+  const hasProjects = projects.length > 0;
+  const showAddInSidebar = hasProjects || view.kind !== "start";
+
   return (
     <div className="app-shell">
-      <nav className="app-rail" aria-label="主导航">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="rail-button"
-          aria-label="项目首页"
-          title="项目首页"
-          aria-current={!active ? "page" : undefined}
-          onClick={() => setActive(null)}
-        >
-          <House />
-        </Button>
-        <div
-          ref={sidebarArea}
-          className="project-navigation"
-          onMouseEnter={() => {
-            sidebarKeyboard.current = false;
-            setSidebar(true);
-          }}
-          onMouseLeave={() => {
-            if (!sidebarKeyboard.current) setSidebar(false);
-          }}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) {
-              sidebarKeyboard.current = false;
-              setSidebar(false);
-            }
-          }}
-        >
-          <Button
-            ref={sidebarButton}
-            variant="ghost"
-            size="icon"
-            className="rail-button"
-            aria-label="切换侧栏"
-            title="项目列表"
-            aria-expanded={sidebar}
-            aria-controls="project-panel"
-            onClick={(event) => {
-              sidebarKeyboard.current = event.detail === 0;
-              setSidebar(true);
-            }}
-          >
-            <Folder />
-          </Button>
-          {sidebar && (
-            <aside
-              id="project-panel"
-              aria-label="项目导航"
-              className="project-sidebar"
-            >
-              <nav aria-label="项目列表导航" className="sidebar-projects">
-                {projects.map((project) => {
-                  const running = isRunning(project.path);
-                  const busy = running && projectBusy(project.path);
-                  return (
-                    <button
-                      key={project.path}
-                      onClick={() => selectProject(project)}
-                      title={project.path}
-                      aria-current={
-                        active === project.path ? "page" : undefined
-                      }
-                      aria-describedby={
-                        running ? undefined : "sidebar-project-closed"
-                      }
-                      className={cn(
-                        "sidebar-project",
-                        active === project.path && "is-selected",
-                      )}
-                    >
-                      <Folder aria-hidden="true" className="shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">
-                        {project.name}
-                      </span>
-                      {running && (
-                        <span
-                          className={cn(
-                            "sidebar-project-status",
-                            busy && "is-working",
-                          )}
-                        >
-                          {busy ? "工作中" : "运行中"}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-              <span id="sidebar-project-closed" hidden>
-                未打开
-              </span>
-              {projects.length === 0 && (
-                <p className="sidebar-empty">
-                  {loading ? "正在读取项目…" : "尚未添加项目"}
-                </p>
-              )}
-            </aside>
-          )}
-        </div>
-        <Button
-          variant="ghost"
-          className="rail-button proxy-toggle"
-          aria-label={proxyEnabled ? "关闭代理" : "开启代理"}
-          title={
-            proxySwitching
-              ? "正在重建连接…"
-              : `代理 ${proxyEnabled ? "已开启" : "已关闭"} · 127.0.0.1:7890`
-          }
-          aria-pressed={proxyEnabled}
-          disabled={proxySwitching || transitions.current.size > 0}
-          onClick={() => void toggleProxy()}
-        >
-          <Network aria-hidden="true" />
-        </Button>
-        <Button
-          variant="ghost"
-          className="rail-button theme-toggle"
-          aria-label={theme === "light" ? "切换为深色" : "切换为浅色"}
-          title={theme === "light" ? "切换为深色" : "切换为浅色"}
-          onClick={() => chooseTheme(theme === "light" ? "dark" : "light")}
-        >
-          <ThemeIcon aria-hidden="true" />
-        </Button>
-      </nav>
       <header className="app-toolbar" data-tauri-drag-region>
         <WindowControls onError={setError} />
-        <Button
-          variant="ghost"
-          className="app-brand"
-          title="Lure v0.6.0 · 返回项目首页"
-          onClick={() => setActive(null)}
-        >
-          <img src={logoUrl} width={34} height={34} alt="" />
-          <span>Lure</span>
-        </Button>
-        {current && (
-          <>
-            <span className="mx-1 text-muted-foreground">/</span>
-            <span className="toolbar-project-name min-w-0 truncate">
-              {current.name}
-            </span>
-          </>
-        )}
-        {active && (
-          <div className="toolbar-actions">
-            <Button
-              className="project-create"
-              disabled={pickingDirectory}
-              onClick={() => void create()}
-            >
-              <Plus />
-              新建项目
-            </Button>
-          </div>
-        )}
+        <div className="app-brand" title="Lure v0.6.0" data-tauri-drag-region>
+          <img src={logoUrl} width={26} height={26} alt="" />
+          <span data-tauri-drag-region>Lure</span>
+        </div>
+        <div className="toolbar-actions" role="group" aria-label="应用设置">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="toolbar-toggle"
+            aria-label={proxyEnabled ? "关闭代理" : "开启代理"}
+            title={
+              proxySwitching
+                ? "正在切换代理…"
+                : `代理${proxyEnabled ? "已开启" : "已关闭"} · 127.0.0.1:7890`
+            }
+            aria-pressed={proxyEnabled}
+            disabled={
+              proxySwitching ||
+              closing.current.size > 0 ||
+              !!catalog.registration
+            }
+            onClick={() => void toggleProxy()}
+          >
+            <Network aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="toolbar-toggle"
+            aria-label={theme === "light" ? "切换为深色" : "切换为浅色"}
+            title={theme === "light" ? "切换为深色" : "切换为浅色"}
+            onClick={() => chooseTheme(theme === "light" ? "dark" : "light")}
+          >
+            <ThemeIcon aria-hidden="true" />
+          </Button>
+        </div>
       </header>
-      <div
-        className={cn(
-          "app-body",
-          active && "has-workspace",
-          active && "has-chat",
-        )}
-      >
-        {current && (
-          <ProjectHistory
-            key={current.path}
-            project={current}
-            current={
-              draftSelection[current.path] ? undefined : selection[current.path]
-            }
-            currentDraft={draftSelection[current.path]}
-            draftRevision={draftRevision}
-            historyRevision={historyRevision}
-            onNew={() =>
-              selectDraft((all) => ({
-                ...all,
-                [current.path]: crypto.randomUUID(),
-              }))
-            }
-            onDraft={(id) =>
-              selectDraft((all) => ({ ...all, [current.path]: id }))
-            }
-            onDiscardDraft={(id) =>
-              runDraftOperation(id, async () => {
-                await discardEditingDraft(current.path, id);
-                selectDraft((all) =>
-                  all[current.path] === id
-                    ? { ...all, [current.path]: undefined }
-                    : all,
-                );
-                updateDrafts();
-              })
-            }
-            disabled={proxySwitching}
-            onSelect={(item: SessionSummary) => {
-              const hadDraft = !!draftSelection[current.path];
-              selectDraft((all) => ({ ...all, [current.path]: undefined }));
-              if (!hadDraft && selection[current.path] === item.reference)
-                chats.enter(JSON.stringify([current.path, item.reference]), {
-                  project: current.path,
-                  reference: item.reference,
-                });
-              else
-                select((all) => ({ ...all, [current.path]: item.reference }));
-            }}
-          />
-        )}
-        <main className="app-main">
-          {!active && (
-            <ProjectHome
-              projects={projects}
-              visible={visible}
-              running={running}
-              loading={loading}
-              creating={pickingDirectory}
-              filter={filter}
-              view={view}
-              sort={sort}
-              opened={opened}
-              isRunning={isRunning}
-              status={status}
-              onFilter={setFilter}
-              onView={setView}
-              onSort={setSort}
-              onReset={() => setFilter("all")}
-              onOpen={openProject}
-              onCreate={() => void create()}
+      <div className="app-body">
+        <SessionSidebar
+          ref={sidebar}
+          projects={projects}
+          runs={runs}
+          view={view}
+          expanded={expanded}
+          loading={catalog.loading}
+          readFailed={!!catalog.readError}
+          adding={!!catalog.registration}
+          disabled={proxySwitching}
+          onAdd={showAddInSidebar ? () => void registerProject() : undefined}
+          issue={showAddInSidebar ? issue : undefined}
+          onBrowse={(project) => dispatch({ type: "browse", project })}
+          onNew={openDraft}
+          onRun={(project, run) => {
+            if (run.isDraft) openDraft(project, run.reference);
+            else openSession(project, run.reference, sessionTitle(run.title));
+          }}
+          renderHistory={(project) => (
+            <ProjectHistory
+              project={project}
+              current={
+                view.kind === "session" && active === project.path
+                  ? view.reference
+                  : undefined
+              }
+              currentDraft={
+                view.kind === "draft" && active === project.path
+                  ? view.id
+                  : undefined
+              }
+              draftRevision={draftRevision}
+              historyRevision={historyRevision}
+              onDraft={(id) => openDraft(project, id)}
+              onDiscardDraft={(id) =>
+                discardDraft({ kind: "draft", project, id })
+              }
+              disabled={proxySwitching}
+              onSelect={(item) =>
+                openSession(
+                  project,
+                  item.reference,
+                  sessionTitle(item.name, item.summary),
+                )
+              }
             />
           )}
-          {current && draftSelection[current.path] && (
+        />
+        <main ref={main} className="app-main">
+          {view.kind === "draft" && current ? (
             <DraftPane
-              key={draftSelection[current.path]}
-              id={draftSelection[current.path]!}
+              key={JSON.stringify([current.path, view.id])}
+              id={view.id}
               path={current.path}
               projectName={current.name}
               bridge={managed.bridge}
               disabled={proxySwitching}
+              onBack={() => revealProject(current)}
               onChanged={updateDrafts}
-              onConfirmed={(reference) => {
-                select((all) => ({ ...all, [current.path]: reference }));
-                selectDraft((all) => ({ ...all, [current.path]: undefined }));
-                updateDrafts();
-                updateHistory();
-              }}
+              onConfirmed={(reference) => confirmDraft(view, reference)}
+            />
+          ) : view.kind === "session" && current ? (
+            <ChatPane
+              key={chatKey(view)}
+              path={current.path}
+              reference={view.reference}
+              title={view.title}
+              projectName={current.name}
+              active
+              sessions={chats}
+              onBack={() => revealProject(current)}
+              onClose={() => void closeSession(view)}
+              onError={setError}
+            />
+          ) : (
+            <WorkspaceStart
+              project={current}
+              hasProjects={hasProjects}
+              loading={catalog.loading}
+              readFailed={!!catalog.readError}
+              registering={!!catalog.registration}
+              disabled={proxySwitching}
+              issues={!showAddInSidebar ? issue : undefined}
+              onAdd={() => void registerProject()}
+              onNew={openDraft}
             />
           )}
-          {current &&
-            !draftSelection[current.path] &&
-            selection[current.path] && (
-              <ChatPane
-                key={JSON.stringify([current.path, selection[current.path]])}
-                path={current.path}
-                reference={selection[current.path]}
-                projectName={current.name}
-                active
-                sessions={chats}
-                onClose={() => {
-                  const key = JSON.stringify([
-                    current.path,
-                    selection[current.path],
-                  ]);
-                  if (transitions.current.has(key)) return;
-                  transitions.current.add(key);
-                  void (async () => {
-                    if (
-                      chats.get(key)?.busy &&
-                      !(await ask(
-                        "关闭会话会停止当前 Pi 任务。继续？",
-                        "关闭会话",
-                      ))
-                    )
-                      return;
-                    await chats.close(key);
-                    select((all) => {
-                      if (all[current.path] !== selection[current.path])
-                        return all;
-                      return Object.fromEntries(
-                        Object.entries(all).filter(
-                          ([path]) => path !== current.path,
-                        ),
-                      );
-                    });
-                  })()
-                    .catch((reason) => setError(String(reason)))
-                    .finally(() => transitions.current.delete(key));
-                }}
-                onError={setError}
-              />
-            )}
-          {current &&
-            !draftSelection[current.path] &&
-            !selection[current.path] && (
-              <section
-                className="grid h-full place-content-center gap-3 text-center text-muted-foreground"
-                aria-label="项目工作区"
-              >
-                <p>从左侧新建会话或选择已保存的 Pi 会话</p>
-              </section>
-            )}
         </main>
       </div>
       {error && (
-        <div
-          role="alert"
-          className="fixed bottom-4 right-4 z-[80] flex max-w-md items-start gap-3 rounded-xl border bg-popover p-4"
-        >
+        <div role="alert" className="workspace-toast">
           <div>
             <p className="font-medium text-error">操作未完成</p>
             <p className="mt-1 break-words text-xs text-muted-foreground">
               {error}
             </p>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mt-2"
-              onClick={() => {
-                setError("");
-                load();
-              }}
-            >
-              重新读取项目
-            </Button>
           </div>
           <Button
             variant="ghost"
@@ -580,7 +423,7 @@ export function App() {
             aria-label="关闭错误提示"
             onClick={() => setError("")}
           >
-            <X />
+            <X aria-hidden="true" />
           </Button>
         </div>
       )}
@@ -588,77 +431,31 @@ export function App() {
         <ProjectSwitcher
           projects={projects}
           active={active}
-          loading={loading}
-          status={status}
+          loading={catalog.loading}
+          status={(path) => {
+            const busy = runs.some((run) => run.project === path && run.busy);
+            return (
+              <span
+                className={`size-1.5 shrink-0 rounded-full ${busy ? "bg-info" : isRunning(path) ? "bg-success" : "bg-idle"}`}
+                aria-label={
+                  busy
+                    ? "Pi 正在工作"
+                    : isRunning(path)
+                      ? "Pi 已打开"
+                      : "未打开"
+                }
+              />
+            );
+          }}
           isRunning={isRunning}
           onSelect={(project) => {
             setProjectSwitcher(false);
-            openProject(project);
+            revealProject(project);
           }}
           onClose={() => setProjectSwitcher(false)}
           onRestoreFocus={focusWorkspace}
         />
       )}
-      <Dialog
-        open={!!draft}
-        onOpenChange={(value) => {
-          if (!value && !saving) {
-            setDraft(null);
-            requestAnimationFrame(focusWorkspace);
-          }
-        }}
-      >
-        <DialogContent
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            document.getElementById("project-name")?.focus();
-          }}
-        >
-          <DialogTitle className="text-base font-semibold">
-            新建项目
-          </DialogTitle>
-          <DialogDescription className="mt-1 break-all text-xs text-muted-foreground">
-            {draft?.path}
-          </DialogDescription>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void save();
-            }}
-          >
-            <label htmlFor="project-name" className="mb-2 mt-5 block text-xs">
-              项目名称
-            </label>
-            <input
-              id="project-name"
-              autoComplete="off"
-              className="h-9 w-full rounded-lg border bg-input px-3 outline-none focus:ring-2 focus:ring-ring"
-              value={draft?.name ?? ""}
-              onChange={(event) =>
-                setDraft(
-                  (value) => value && { ...value, name: event.target.value },
-                )
-              }
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && event.nativeEvent.isComposing)
-                  event.preventDefault();
-              }}
-            />
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                variant="ghost"
-                disabled={saving}
-                onClick={() => setDraft(null)}
-              >
-                取消
-              </Button>
-              <Button type="submit" disabled={saving}>
-                {saving ? "正在保存…" : "创建项目"}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

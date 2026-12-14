@@ -8,7 +8,7 @@
 
 - `crates/lure-pi-runtime`：登录 shell 环境、Pi 定位、会话租约、有界 RPC JSONL 传输、后台停止及确认回收。只读查询会话页，校验规范化 cwd、文件身份与 Pi ID。
 - `crates/lure-desktop`：Tauri IPC、项目目录登记与系统打开。`managed_chat` 持有活连接、工作信号、空闲时钟、待确认请求与运行代次；`session_queries` 在进程之外查询有界历史页；`display` 裁剪正文；`attachments` 管理分片暂存；`image_preview` 有界生成缩略图。
-- `frontend/lib/chat.ts` 和 `managed-chat-bridge.ts`：活动选择、草稿、运行回执与当前视图订阅。`ProjectHistory` 只加载当前项目的一页元数据；对话区只挂载当前可见会话。
+- `frontend/lib/workspace.ts` 区分侧栏展开项与当前视图；同一工作台承载项目引导、草稿和对话。`SessionSidebar` 使用原生运行状态展示跨项目忙碌会话，`ProjectHistory` 只加载展开项目的一页元数据。`chat.ts` 和 `managed-chat-bridge.ts` 跟踪草稿、运行回执与当前视图订阅；对话区只挂载当前可见会话。
 
 ## 数据路径与预算
 

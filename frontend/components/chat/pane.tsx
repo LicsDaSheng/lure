@@ -6,8 +6,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowDown, MessageSquare, RotateCcw, X } from "lucide-react";
+import { ArrowDown, RotateCcw } from "lucide-react";
 import type { ChatSessions } from "../../lib/chat";
+import { sessionTitle } from "../../lib/workspace";
 import { useProjectGit } from "../../lib/use-project-git";
 import { Button } from "../ui/button";
 import { ChatTimeline } from "./timeline";
@@ -15,22 +16,27 @@ import { ModelPicker } from "./model-picker";
 import { ChatComposer } from "./composer";
 import { PreviewEnabled } from "./image-budget";
 import { ExtensionRequest } from "./extension-request";
+import { ConversationHeader } from "./conversation-header";
 export function ChatPane({
   path,
   reference,
+  title,
   projectName,
   active,
   sessions,
   initialDraft,
+  onBack,
   onClose,
   onError,
 }: {
   path: string;
   reference?: string;
+  title?: string;
   projectName: string;
   active: boolean;
   sessions: ChatSessions;
   initialDraft?: string;
+  onBack?: () => void;
   onClose: () => void;
   onError: (message: string) => void;
 }) {
@@ -122,39 +128,33 @@ export function ChatPane({
             : "hidden"
         }
       >
-        <div className="flex h-10 shrink-0 items-center gap-2 px-5 text-xs text-muted-foreground">
-          <MessageSquare size={14} />
-          <span>对话模式</span>
-          <span className="ml-auto">
-            {session?.requests.length
-              ? "等待回应"
-              : loading
-                ? !session || session.status === "starting"
-                  ? "正在启动…"
-                  : "正在恢复对话…"
-                : busy
-                  ? "Pi 正在工作"
-                  : ready
-                    ? "就绪"
-                    : session?.status === "stopping"
-                      ? "正在关闭…"
+        <ConversationHeader
+          title={sessionTitle(session?.sessionName, title)}
+          project={projectName}
+          path={path}
+          status={
+            session?.status === "stopping"
+              ? "正在关闭…"
+              : session?.requests.length
+                ? "等待回应"
+                : loading
+                  ? session?.status === "loading"
+                    ? "正在恢复…"
+                    : "正在启动…"
+                  : busy
+                    ? "Pi 正在工作"
+                    : ready
+                      ? "就绪"
                       : session?.status === "exited"
                         ? "Pi 已退出"
                         : session?.status === "sleeping"
                           ? "已休眠"
-                          : "连接异常"}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            title={reference ? "关闭会话" : "关闭对话"}
-            aria-label={reference ? "关闭会话" : "关闭对话并返回首页"}
-            disabled={session?.status === "stopping"}
-            onClick={onClose}
-          >
-            <X />
-          </Button>
-        </div>
+                          : "连接异常"
+          }
+          onBack={onBack}
+          onClose={onClose}
+          closing={session?.status === "stopping"}
+        />
         <div className="chat-body">
           <div className="chat-main">
             <div

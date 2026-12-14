@@ -52,6 +52,8 @@ pub(crate) struct Submission {
     pub(crate) pi_id: String,
     pub(crate) prompt: String,
     version: u64,
+    #[serde(skip)]
+    pub(crate) title: String,
 }
 pub(crate) struct Drafts {
     root: PathBuf,
@@ -400,6 +402,7 @@ impl Drafts {
             pi_id: Uuid::new_v4().to_string(),
             prompt,
             version: row.version,
+            title: row.text.trim().chars().take(160).collect(),
         };
         row.pending = Some(sent.clone());
         self.write(&row)?;
@@ -679,6 +682,30 @@ mod tests {
     }
 
     #[test]
+    fn pending_run_title_is_bounded_and_not_persisted_with_the_submission() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().canonicalize().unwrap();
+        let store = Drafts::new(root.path(), root.path()).unwrap();
+        let id = Uuid::new_v4().to_string();
+        let row = store
+            .save(&project, &id, 0, format!("  {}", "语".repeat(180)))
+            .unwrap();
+        let sent = store.prepare(&project, &id, row.version).unwrap();
+        assert_eq!(sent.title, "语".repeat(160));
+        assert!(serde_json::to_value(&sent).unwrap().get("title").is_none());
+        assert!(
+            store
+                .read(&id)
+                .unwrap()
+                .unwrap()
+                .pending
+                .unwrap()
+                .title
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn reopening_local_store_keeps_pending_submission_and_never_enqueues_it_again() {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().canonicalize().unwrap();
@@ -897,6 +924,10 @@ mod real_tests {
             .unwrap()
             .unwrap();
         let reference = target.reference();
+        let runs = serde_json::to_value(desktop.managed.poll(None).unwrap()).unwrap();
+        assert_eq!(runs["active"][0]["reference"], reference);
+        assert_eq!(runs["active"][0]["title"], "synthetic first task");
+        assert_eq!(runs["active"][0]["isDraft"], false);
         let key = desktop
             .managed
             .open(

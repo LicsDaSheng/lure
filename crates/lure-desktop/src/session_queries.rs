@@ -2,13 +2,8 @@
 use lure_pi_runtime::{SessionList, session_page};
 use std::path::{Path, PathBuf};
 
-fn query(
-    project: &Path,
-    storage: &Path,
-    cursor: Option<&str>,
-    search: &str,
-) -> Result<SessionList, String> {
-    session_page(project, storage, cursor, search).map_err(|error| error.to_string())
+fn query(project: &Path, storage: &Path, cursor: Option<&str>) -> Result<SessionList, String> {
+    session_page(project, storage, cursor).map_err(|error| error.to_string())
 }
 
 /// 无需活动终端或 RPC 连接；不创建目录、不读取正文供界面使用。
@@ -16,7 +11,6 @@ fn query(
 pub(crate) async fn query_project_sessions(
     path: PathBuf,
     cursor: Option<String>,
-    search: Option<String>,
     desktop: tauri::State<'_, std::sync::Arc<crate::bridge::Desktop>>,
     drafts: tauri::State<'_, std::sync::Arc<crate::drafts::Drafts>>,
 ) -> Result<SessionList, String> {
@@ -28,9 +22,8 @@ pub(crate) async fn query_project_sessions(
     let drafts = drafts.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        let search = search.as_deref().unwrap_or_default();
         let project = path.canonicalize().map_err(|error| error.to_string())?;
-        let mut list = query_default(&project, &storage, cursor.as_deref(), search)?;
+        let mut list = query_default(&project, &storage, cursor.as_deref())?;
         let pending = drafts.pending_ids(&project)?;
         list.sessions
             .retain(|summary| !pending.contains(&summary.id));
@@ -44,12 +37,11 @@ fn query_default(
     project: &Path,
     storage: &Path,
     cursor: Option<&str>,
-    search: &str,
 ) -> Result<SessionList, String> {
     match std::fs::metadata(storage) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(SessionList::default()),
         Err(error) => Err(error.to_string()),
-        Ok(_) => query(project, storage, cursor, search),
+        Ok(_) => query(project, storage, cursor),
     }
 }
 
@@ -62,7 +54,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let missing = project.path().join("missing");
         assert!(
-            query_default(project.path(), &missing, None, "")
+            query_default(project.path(), &missing, None)
                 .unwrap()
                 .sessions
                 .is_empty()
@@ -81,7 +73,7 @@ mod tests {
         let file = storage.path().join("history.jsonl");
         let content = format!("{header}\n");
         std::fs::write(&file, &content).unwrap();
-        let result = query(project.path(), storage.path(), None, "").unwrap();
+        let result = query(project.path(), storage.path(), None).unwrap();
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].id, "history");
         assert_eq!(std::fs::read_to_string(file).unwrap(), content);
@@ -92,7 +84,7 @@ mod tests {
     fn unavailable_storage_is_an_error_not_empty_history() {
         let project = tempfile::tempdir().unwrap();
         let missing = project.path().join("missing");
-        assert!(query(project.path(), &missing, None, "").is_err());
+        assert!(query(project.path(), &missing, None).is_err());
         assert!(!missing.exists());
     }
 }
