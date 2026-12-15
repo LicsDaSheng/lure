@@ -9,9 +9,10 @@ import {
   session,
   utilityProcess,
 } from 'electron';
-import { channel, events } from '../shared/constants';
+import { channel, events, modelEvents } from '../shared/constants';
 import { openApp } from './database';
 import { controller } from './ipc/controller';
+import { desktopModels } from './models/desktop';
 import { Settings } from './repositories';
 import { Host } from './runtime/host';
 import { authorized, entryUrl } from './security/origin';
@@ -40,7 +41,10 @@ function start() {
       if (win && !win.isDestroyed()) win.webContents.send(events, event);
     },
   );
-  const handle = controller(service(new Settings(db), host));
+  const models = desktopModels(db, host, () => {
+    if (win && !win.isDestroyed()) win.webContents.send(modelEvents);
+  });
+  const handle = controller(service(new Settings(db), host, models));
   ipcMain.handle(channel, (event, raw) =>
     handle(!quitting && authorized(event, win, url), raw),
   );
@@ -58,6 +62,7 @@ function start() {
     win = createWindow(url);
     win.once('closed', () => {
       win = undefined;
+      models.cancelLogin();
     });
   }
   app.on('activate', show);
@@ -69,12 +74,14 @@ function start() {
     event.preventDefault();
     quitting = true;
     ipcMain.removeHandler(channel);
+    models.close();
     void host.close().finally(() => {
       db.close();
       app.quit();
     });
   });
   show();
+  void models.startup().catch(() => console.warn('启动时刷新模型目录失败'));
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else

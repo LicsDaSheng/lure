@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { type Command, command, response } from '../../shared/ipc';
+import { ModelFailure } from '../models/discovery';
 export function controller(execute: (cmd: Command) => Promise<unknown>) {
   return async (allowed: boolean, raw: unknown) => {
     const parsed = command.safeParse(raw);
@@ -15,8 +16,16 @@ export function controller(execute: (cmd: Command) => Promise<unknown>) {
         ok: true,
         value: await execute(parsed.data),
       });
-    } catch {
-      const error = op === 'system.health' ? 'unavailable' : 'storage';
+    } catch (failure) {
+      const error =
+        failure instanceof ModelFailure &&
+        (failure.code === 'invalid' ||
+          failure.code === 'busy' ||
+          failure.code === 'unavailable')
+          ? failure.code
+          : op === 'system.health'
+            ? 'unavailable'
+            : 'storage';
       console.warn(requestId, op, error);
       return { requestId, ok: false, error };
     } finally {

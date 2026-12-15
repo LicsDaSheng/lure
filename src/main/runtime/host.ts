@@ -1,5 +1,15 @@
 import type { Status } from '../../shared/events';
-import { workerReply } from '../../shared/ipc';
+import {
+  type WorkerCommand,
+  type WorkerReply,
+  workerReply,
+} from '../../shared/ipc';
+
+type CodexRequest = Extract<
+  WorkerCommand,
+  { type: 'codex-login' | 'codex-list' | 'codex-renew' }
+>;
+type CodexReply = Exclude<WorkerReply, { type: 'ready' | 'pong' }>;
 
 interface Worker {
   on(event: 'message', callback: (value: unknown) => void): unknown;
@@ -15,6 +25,10 @@ export class Host {
     { resolve: () => void; reject: () => void }
   >();
   private closing = false;
+  private codexPending = new Map<
+    string,
+    { reply: (message: CodexReply) => void; fail: () => void }
+  >();
   constructor(
     private start: () => Worker,
     private notify: (event: Status) => void,
@@ -26,6 +40,8 @@ export class Host {
     this.ready = false;
     for (const task of this.pending.values()) task.reject();
     this.pending.clear();
+    for (const task of this.codexPending.values()) task.fail();
+    this.codexPending.clear();
     if (!this.closing) this.notify({ type: 'offline' });
   }
   private connect() {
@@ -43,6 +59,12 @@ export class Host {
       } else if (reply.type === 'pong' && this.ready) {
         this.pending.get(reply.requestId)?.resolve();
         this.pending.delete(reply.requestId);
+      } else if (
+        this.ready &&
+        reply.type !== 'ready' &&
+        reply.type !== 'pong'
+      ) {
+        this.codexPending.get(reply.requestId)?.reply(reply);
       }
     });
     return worker;
@@ -76,6 +98,68 @@ export class Host {
       });
       if (this.ready) this.ping(worker, id);
     });
+  }
+  async codex(
+    cmd: CodexRequest,
+    signal: AbortSignal,
+    progress?: (reply: CodexReply) => void,
+  ) {
+    signal.throwIfAborted();
+    await this.health();
+    signal.throwIfAborted();
+    const worker = this.worker;
+    if (!worker || this.closing) throw Error('Agent 不可用');
+    const { requestId } = cmd;
+    return new Promise<
+      Extract<CodexReply, { type: 'codex-result' | 'codex-failed' }>
+    >((resolve, reject) => {
+      const clear = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        this.codexPending.delete(requestId);
+      };
+      const fail = () => {
+        clear();
+        reject(Error('Agent 不可用'));
+      };
+      const abort = () => {
+        if (this.worker === worker && !this.closing) {
+          try {
+            worker.postMessage({ type: 'codex-cancel', requestId });
+          } catch {
+            /* 进程可能已退出 */
+          }
+        }
+        fail();
+      };
+      const timer = setTimeout(
+        abort,
+        cmd.type === 'codex-login' ? 310_000 : this.timeout,
+      );
+      signal.addEventListener('abort', abort, { once: true });
+      this.codexPending.set(requestId, {
+        fail,
+        reply: (message) => {
+          if (
+            message.type === 'codex-result' ||
+            message.type === 'codex-failed'
+          ) {
+            clear();
+            resolve(message);
+          } else progress?.(message);
+        },
+      });
+      try {
+        worker.postMessage(cmd);
+      } catch {
+        fail();
+      }
+    });
+  }
+  submitCodex(requestId: string, value: string) {
+    if (this.closing || !this.worker || !this.codexPending.has(requestId))
+      throw Error('授权已结束');
+    this.worker.postMessage({ type: 'codex-manual', requestId, value });
   }
   async close() {
     this.closing = true;

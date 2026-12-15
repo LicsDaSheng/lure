@@ -1,0 +1,131 @@
+import { z } from 'zod';
+import { type CatalogEntry, modelId } from '../../shared/models';
+
+export const deepSeekUrl = 'https://api.deepseek.com';
+
+export class ModelFailure extends Error {
+  constructor(
+    readonly code:
+      | 'invalid'
+      | 'busy'
+      | 'storage'
+      | 'auth'
+      | 'manual'
+      | 'unavailable',
+  ) {
+    super(code);
+  }
+}
+
+export function normalizeEndpoint(raw: string) {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ModelFailure('invalid');
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (
+    (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
+    url.username ||
+    url.password ||
+    url.href.includes('?') ||
+    url.href.includes('#')
+  )
+    throw new ModelFailure('invalid');
+  return url.href.replace(/\/+$/, '');
+}
+
+const listing = z.object({
+  has_more: z.literal(false).optional(),
+  data: z
+    .array(
+      z.object({
+        id: modelId,
+        name: z.string().trim().min(1).max(256).catch('').optional(),
+        input_modalities: z.array(z.string()).optional(),
+      }),
+    )
+    .max(5000),
+});
+const maxBody = 2 * 1024 * 1024;
+async function readJson(response: Response): Promise<unknown> {
+  if (!response.body) throw new ModelFailure('unavailable');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode());
+      size += value.byteLength;
+      if (size > maxBody) throw new ModelFailure('unavailable');
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export async function discoverModels(
+  baseUrl: string,
+  key: string,
+  compatible: boolean,
+  signal: AbortSignal,
+  request = fetch,
+): Promise<CatalogEntry[]> {
+  const response = await request(`${normalizeEndpoint(baseUrl)}/models`, {
+    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+  });
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    if (compatible && [404, 405, 501].includes(response.status))
+      throw new ModelFailure('manual');
+    if ([401, 403].includes(response.status)) throw new ModelFailure('auth');
+    throw new ModelFailure('unavailable');
+  }
+  const result = listing.safeParse(await readJson(response));
+  if (!result.success) throw new ModelFailure('unavailable');
+  return result.data.data
+    .filter(
+      (row) =>
+        compatible ||
+        !row.input_modalities ||
+        row.input_modalities.includes('text'),
+    )
+    .map((row) => ({ id: row.id, name: row.name || row.id }));
+}
+
+export function authUrl(raw: string) {
+  const url = new URL(raw);
+  if (
+    url.origin !== 'https://auth.openai.com' ||
+    url.pathname !== '/oauth/authorize' ||
+    url.username ||
+    url.password
+  )
+    throw new ModelFailure('invalid');
+  return url;
+}
+
+export function validateCallback(raw: string, flowState: string) {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ModelFailure('invalid');
+  }
+  if (
+    !['http://localhost:1455', 'http://127.0.0.1:1455'].includes(url.origin) ||
+    url.pathname !== '/auth/callback' ||
+    url.username ||
+    url.password ||
+    !url.searchParams.get('code') ||
+    url.searchParams.get('state') !== flowState
+  )
+    throw new ModelFailure('invalid');
+  return url.href;
+}

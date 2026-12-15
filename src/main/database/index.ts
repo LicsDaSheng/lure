@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { initial } from './migrations/001';
+import { modelManagement } from './migrations/002';
 export function transaction<T>(db: DatabaseSync, work: () => T) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -13,7 +14,7 @@ export function transaction<T>(db: DatabaseSync, work: () => T) {
     throw error;
   }
 }
-export function migrate(db: DatabaseSync, steps = [initial]) {
+export function migrate(db: DatabaseSync, steps = [initial, modelManagement]) {
   transaction(db, () => {
     db.exec(
       'CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied INTEGER NOT NULL) STRICT',

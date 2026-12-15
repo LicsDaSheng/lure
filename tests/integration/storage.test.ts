@@ -30,7 +30,7 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
     expect(new Settings(reopened).get()).toEqual({ theme: 'dark' });
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   } finally {
     reopened.close();
   }
@@ -49,7 +49,41 @@ test('迁移失败回滚', () => {
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(2,0)');
+  db.exec('INSERT INTO schema_migrations VALUES(3,0)');
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
+});
+
+test('从初版库原地升级模型管理，只新增三张模型表', async () => {
+  const { initial } = await import('../../src/main/database/migrations/001');
+  const dir = temp();
+  const original = new DatabaseSync(join(dir, 'app.sqlite'));
+  try {
+    migrate(original, [initial]);
+    new Settings(original).update({ theme: 'dark' });
+  } finally {
+    original.close();
+  }
+  const db = openApp(dir);
+  try {
+    expect(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+        )
+        .all()
+        .map((row) => row.name),
+    ).toEqual([
+      'model_provider_credentials',
+      'model_providers',
+      'projects',
+      'provider_models',
+      'schema_migrations',
+      'sessions',
+      'settings',
+    ]);
+    expect(new Settings(db).get()).toEqual({ theme: 'dark' });
+  } finally {
+    db.close();
+  }
 });

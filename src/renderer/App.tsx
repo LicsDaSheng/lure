@@ -1,14 +1,38 @@
-import * as Switch from '@radix-ui/react-switch';
-import { CircleCheck, Cpu, Moon, RefreshCw, Sun } from 'lucide-react';
+import { CircleCheck, Cpu, RefreshCw, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import logo from '../../assets/logo.svg';
 import type { Preferences } from '../shared/ipc';
+import { useModelSnapshot } from './features/models/useModelSnapshot';
+import {
+  SettingsPage,
+  type SettingsSection,
+} from './features/settings/SettingsPage';
 export function App() {
   const [theme, setTheme] = useState<Preferences['theme']>();
   const [saving, save] = useState(false);
   const [failed, fail] = useState(false);
   const [status, setStatus] = useState('正在验证');
   const [attempt, retry] = useState(0);
+  const models = useModelSnapshot();
+  const [page, setPage] = useState<'home' | SettingsSection>();
+  const hasProviders = models.data
+    ? models.data.providers.length > 0
+    : undefined;
+  useEffect(() => {
+    if (hasProviders !== undefined)
+      setPage((current) => current ?? (hasProviders ? 'home' : 'models'));
+  }, [hasProviders]);
+  function navigate(next: 'home' | SettingsSection) {
+    if (
+      page === 'models' &&
+      next !== 'models' &&
+      (models.data?.login.state === 'starting' ||
+        models.data?.login.state === 'browser')
+    ) {
+      void window.lure.models.cancelLogin().catch(() => {});
+    }
+    setPage(next);
+  }
   useEffect(() => {
     window.lure.settings
       .get()
@@ -55,57 +79,72 @@ export function App() {
       save(false);
     }
   }
-  const dark = theme === 'dark';
+  if (page === 'general' || page === 'models') {
+    return (
+      <SettingsPage
+        section={page}
+        select={navigate}
+        leave={() => navigate('home')}
+        models={models}
+        theme={theme}
+        saving={saving}
+        failed={failed}
+        change={change}
+      />
+    );
+  }
   const ready = status === '离线验证成功';
   return (
-    <main className="min-h-screen grid place-items-center p-6">
-      <section className="w-full max-w-lg">
-        <header className="flex items-center gap-4 mb-8">
-          <img src={logo} alt="" width={64} />
-          <div>
-            <h1 className="text-3xl font-semibold">Lure</h1>
-            <p>本地 Agent 工作区</p>
-          </div>
-        </header>
-        <div className="panel">
-          <div className="row">
-            <Cpu />
-            <div className="grow">
-              <h2>Agent 运行环境</h2>
-              <p role="status">{status}</p>
+    <main className="workspace-page">
+      <div className="workspace-actions">
+        <button
+          className="model-button"
+          type="button"
+          onClick={() => navigate('general')}
+        >
+          <Settings size={18} aria-hidden="true" />
+          设置
+        </button>
+      </div>
+      {!page && !models.loadError ? (
+        <p className="workspace-content" role="status">
+          正在读取模型配置…
+        </p>
+      ) : (
+        <section className="workspace-content w-full max-w-xl">
+          <header className="flex items-center gap-4 mb-8">
+            <img src={logo} alt="" width={64} />
+            <div>
+              <h1 className="text-3xl font-semibold">Lure</h1>
+              <p>本地 Agent 工作区</p>
             </div>
-            {ready ? (
-              <CircleCheck aria-label="就绪" />
-            ) : (
-              <button
-                type="button"
-                disabled={status !== '连接中断'}
-                onClick={() => retry(attempt + 1)}
-              >
-                <RefreshCw size={16} />
-                重试
-              </button>
-            )}
-          </div>
-          <div className="row">
-            {dark ? <Moon /> : <Sun />}
-            <div className="grow">
-              <h2>深色模式</h2>
-              <p>{dark ? 'Dracula Dark' : 'Lavender Light'}</p>
+          </header>
+          <div className="panel">
+            <div className="row">
+              <Cpu />
+              <div className="grow">
+                <h2>Agent 运行环境</h2>
+                <p role="status">{status}</p>
+              </div>
+              {ready ? (
+                <CircleCheck aria-label="就绪" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={status !== '连接中断'}
+                  onClick={() => retry(attempt + 1)}
+                >
+                  <RefreshCw size={16} />
+                  重试
+                </button>
+              )}
             </div>
-            <Switch.Root
-              aria-label="深色模式"
-              checked={dark}
-              disabled={!theme || saving}
-              onCheckedChange={change}
-            >
-              <Switch.Thumb />
-            </Switch.Root>
           </div>
-        </div>
-        {failed && <p role="alert">偏好读写失败，请检查数据目录权限。</p>}
-        <p className="mt-5 text-sm">自检使用本地离线模型，不会发送网络请求。</p>
-      </section>
+          <p className="mt-5 text-sm">
+            自检使用本地离线模型，不会发送网络请求。
+          </p>
+        </section>
+      )}
     </main>
   );
 }

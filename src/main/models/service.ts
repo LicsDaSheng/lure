@@ -1,0 +1,419 @@
+import type {
+  CatalogEntry,
+  LoginState,
+  ModelSnapshot,
+  OAuthCredential,
+  RefreshState,
+  SaveProvider,
+} from '../../shared/models';
+import { oauthCredential } from '../../shared/models';
+import {
+  authUrl,
+  deepSeekUrl,
+  ModelFailure,
+  normalizeEndpoint,
+  validateCallback,
+} from './discovery';
+import type { ModelRepository } from './repository';
+
+export type LoginInteraction = {
+  id: string;
+  signal: AbortSignal;
+  browser: (url: string) => void;
+  manual: () => void;
+};
+interface Dependencies {
+  vault: { seal(value: string): Uint8Array; open(value: Uint8Array): string };
+  discover(
+    baseUrl: string,
+    key: string,
+    compatible: boolean,
+    signal: AbortSignal,
+  ): Promise<CatalogEntry[]>;
+  codexList(signal: AbortSignal): Promise<CatalogEntry[]>;
+  renew?(
+    credential: OAuthCredential,
+    signal: AbortSignal,
+  ): Promise<OAuthCredential>;
+  login(interaction: LoginInteraction): Promise<OAuthCredential>;
+  submit?(id: string, value: string): void;
+  openBrowser(url: string): Promise<void> | void;
+  notify(): void;
+}
+
+type Attempt = {
+  id: string;
+  controller: AbortController;
+  manual: boolean;
+  tokenState?: string;
+};
+
+export class ModelService {
+  private readonly running = new Map<
+    string,
+    { controller: AbortController; done: Promise<void> }
+  >();
+  private readonly refreshState = new Map<string, RefreshState>();
+  private readonly reauth = new Set<string>();
+  private loginState: LoginState = 'idle';
+  private attempt?: Attempt;
+  private closed = false;
+  constructor(
+    private readonly repo: ModelRepository,
+    private readonly deps: Dependencies,
+  ) {}
+
+  private notify() {
+    if (!this.closed) this.deps.notify();
+  }
+
+  snapshot(): ModelSnapshot {
+    return {
+      providers: this.repo.list().map((p) => {
+        const stored = this.repo.credential(p.id);
+        let credential: ModelSnapshot['providers'][number]['credential'] =
+          'missing';
+        if (stored) {
+          try {
+            const value = this.deps.vault.open(stored.encrypted);
+            if (stored.type === 'oauth')
+              oauthCredential.parse(JSON.parse(value));
+            else if (!value) throw new ModelFailure('storage');
+            credential = this.reauth.has(p.id)
+              ? 'reauth'
+              : stored.expires && stored.expires <= Date.now()
+                ? 'expired'
+                : 'saved';
+          } catch {
+            credential = 'unavailable';
+          }
+        }
+        return {
+          id: p.id,
+          kind: p.kind,
+          name: p.name,
+          baseUrl: p.baseUrl,
+          enabled: !!p.enabled,
+          credential,
+          refresh: this.refreshState.get(p.id) ?? 'idle',
+          models: this.repo.models(p.id),
+        };
+      }),
+      login: { state: this.loginState, manual: this.attempt?.manual ?? false },
+    };
+  }
+
+  private config(input: SaveProvider) {
+    const old = input.id
+      ? this.repo.get(input.id)
+      : input.kind === 'deepseek'
+        ? this.repo.byKind('deepseek')
+        : undefined;
+    if ((input.id && !old) || (old && old.kind !== input.kind))
+      throw new ModelFailure('invalid');
+    const baseUrl =
+      input.kind === 'deepseek'
+        ? deepSeekUrl
+        : normalizeEndpoint(input.baseUrl);
+    const stored = old && this.repo.credential(old.id);
+    if (!input.apiKey && (!stored || old?.baseUrl !== baseUrl))
+      throw new ModelFailure('invalid');
+    let key = input.apiKey;
+    if (!key && stored) {
+      try {
+        key = this.deps.vault.open(stored.encrypted);
+      } catch {
+        throw new ModelFailure('storage');
+      }
+    }
+    if (!key) throw new ModelFailure('invalid');
+    return { old, baseUrl, key };
+  }
+
+  save(input: SaveProvider) {
+    const { old, baseUrl, key } = this.config(input);
+    const id = old?.id ?? crypto.randomUUID();
+    const credential = input.apiKey
+      ? {
+          type: 'api_key' as const,
+          encrypted: this.deps.vault.seal(key),
+          expires: null,
+        }
+      : undefined;
+    this.repo.save(
+      {
+        id,
+        kind: input.kind,
+        name: input.kind === 'deepseek' ? 'DeepSeek' : input.name,
+        baseUrl,
+      },
+      credential,
+      input.kind === 'openai_compatible' ? input.modelIds : undefined,
+    );
+    this.invalidate(id);
+    this.notify();
+    void this.refresh(id);
+    return id;
+  }
+
+  async test(input: SaveProvider): Promise<RefreshState> {
+    const { baseUrl, key } = this.config(input);
+    try {
+      await this.deps.discover(
+        baseUrl,
+        key,
+        input.kind === 'openai_compatible',
+        AbortSignal.timeout(8000),
+      );
+      return 'ready';
+    } catch (error) {
+      return error instanceof ModelFailure
+        ? error.code === 'auth'
+          ? 'auth'
+          : error.code === 'manual'
+            ? 'manual'
+            : 'unavailable'
+        : 'unavailable';
+    }
+  }
+
+  async startup() {
+    const ids = this.repo.list().map((p) => p.id);
+    const batch = async () => {
+      for (let id = ids.shift(); id && !this.closed; id = ids.shift())
+        await this.refresh(id, false);
+    };
+    await Promise.all([batch(), batch(), batch()]);
+  }
+
+  private invalidate(id: string) {
+    this.running.get(id)?.controller.abort();
+    this.running.delete(id);
+    this.refreshState.delete(id);
+    this.reauth.delete(id);
+  }
+
+  refresh(id: string, force = true): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    const existing = this.running.get(id);
+    if (existing) return existing.done;
+    const p = this.repo.get(id);
+    const stored = this.repo.credential(id);
+    if (
+      !p?.enabled ||
+      !stored ||
+      (!force && this.refreshState.get(id) === 'manual')
+    )
+      return Promise.resolve();
+    const controller = new AbortController();
+    const work = async () => {
+      let result: RefreshState = 'unavailable';
+      try {
+        let value: string;
+        try {
+          value = this.deps.vault.open(stored.encrypted);
+        } catch {
+          throw new ModelFailure('storage');
+        }
+        let models: CatalogEntry[];
+        let oauth: OAuthCredential | undefined;
+        if (p.kind === 'openai_codex') {
+          try {
+            oauth = oauthCredential.parse(JSON.parse(value));
+          } catch {
+            throw new ModelFailure('storage');
+          }
+          models = await this.deps.codexList(controller.signal);
+        } else {
+          if (!p.baseUrl || !value) throw new ModelFailure('storage');
+          models = await this.deps.discover(
+            p.baseUrl,
+            value,
+            p.kind === 'openai_compatible',
+            controller.signal,
+          );
+        }
+        if (controller.signal.aborted || this.closed) return;
+        try {
+          if (
+            !this.repo.publish(
+              id,
+              p.revision,
+              p.kind === 'openai_codex' ? 'sdk' : 'remote',
+              models,
+            )
+          )
+            return;
+        } catch {
+          throw new ModelFailure('storage');
+        }
+        result = 'ready';
+        if (
+          oauth &&
+          oauth.expires <= Date.now() &&
+          this.deps.renew &&
+          !this.reauth.has(id)
+        ) {
+          try {
+            const next = await this.deps.renew(oauth, controller.signal);
+            if (!controller.signal.aborted && !this.closed)
+              this.repo.renew(
+                id,
+                p.revision,
+                stored.version,
+                this.deps.vault.seal(JSON.stringify(next)),
+                next.expires,
+              );
+          } catch (error) {
+            if (
+              !controller.signal.aborted &&
+              !this.closed &&
+              error instanceof ModelFailure &&
+              error.code === 'auth'
+            )
+              this.reauth.add(id);
+          }
+        }
+      } catch (error) {
+        if (
+          error instanceof ModelFailure &&
+          ['auth', 'manual', 'storage'].includes(error.code)
+        )
+          result = error.code as RefreshState;
+      } finally {
+        if (!this.closed && this.running.get(id)?.controller === controller) {
+          this.running.delete(id);
+          this.refreshState.set(id, result);
+          this.notify();
+        }
+      }
+    };
+    // 先登记后执行；同步解密失败也能结束当前请求。
+    const done = Promise.resolve().then(work);
+    this.running.set(id, { controller, done });
+    this.refreshState.set(id, 'refreshing');
+    this.notify();
+    return done;
+  }
+
+  setEnabled(id: string, enabled: boolean) {
+    if (!this.repo.setEnabled(id, enabled)) throw new ModelFailure('invalid');
+    this.invalidate(id);
+    this.notify();
+    if (enabled) void this.refresh(id);
+  }
+  setModelEnabled(id: string, mid: string, enabled: boolean) {
+    if (!this.repo.setModelEnabled(id, mid, enabled))
+      throw new ModelFailure('invalid');
+    this.notify();
+  }
+  disconnect(id: string, remove = false) {
+    const p = this.repo.get(id);
+    if (!p) throw new ModelFailure('invalid');
+    if (p.kind === 'openai_codex') {
+      this.cancelLogin();
+      this.loginState = 'idle';
+    }
+    if (remove) this.repo.remove(id);
+    else this.repo.disconnect(id);
+    this.invalidate(id);
+    this.notify();
+  }
+
+  startLogin() {
+    if (this.attempt || this.closed) throw new ModelFailure('busy');
+    const attempt: Attempt = {
+      id: crypto.randomUUID(),
+      controller: new AbortController(),
+      manual: false,
+    };
+    this.attempt = attempt;
+    this.loginState = 'starting';
+    this.notify();
+    const timer = setTimeout(() => this.stop(attempt, 'timeout'), 5 * 60_000);
+    const run = async () => {
+      try {
+        const credential = await this.deps.login({
+          id: attempt.id,
+          signal: attempt.controller.signal,
+          browser: (raw) => {
+            if (this.attempt !== attempt) return;
+            try {
+              const url = authUrl(raw);
+              attempt.tokenState = url.searchParams.get('state') ?? undefined;
+              if (!attempt.tokenState) throw new ModelFailure('invalid');
+              this.loginState = 'browser';
+              this.notify();
+              void Promise.resolve(this.deps.openBrowser(url.href)).catch(() =>
+                this.stop(attempt, 'failed'),
+              );
+            } catch {
+              this.stop(attempt, 'failed');
+            }
+          },
+          manual: () => {
+            if (this.attempt !== attempt) return;
+            attempt.manual = true;
+            this.notify();
+          },
+        });
+        if (this.attempt !== attempt || this.closed) return;
+        this.loginState = 'saving';
+        this.notify();
+        const existing = this.repo.byKind('openai_codex');
+        const id = existing?.id ?? crypto.randomUUID();
+        try {
+          const valid = oauthCredential.parse(credential);
+          this.repo.save(
+            { id, kind: 'openai_codex', name: 'OpenAI Codex', baseUrl: null },
+            {
+              type: 'oauth',
+              encrypted: this.deps.vault.seal(JSON.stringify(valid)),
+              expires: valid.expires,
+            },
+          );
+        } catch {
+          throw new ModelFailure('storage');
+        }
+        this.invalidate(id);
+        this.attempt = undefined;
+        this.loginState = 'connected';
+        this.notify();
+        void this.refresh(id);
+      } catch (error) {
+        this.stop(
+          attempt,
+          error instanceof ModelFailure && error.code === 'storage'
+            ? 'storage'
+            : 'failed',
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    void Promise.resolve().then(run);
+  }
+  submitCallback(value: string) {
+    const attempt = this.attempt;
+    if (!attempt?.manual || !attempt.tokenState || !this.deps.submit)
+      throw new ModelFailure('invalid');
+    this.deps.submit(attempt.id, validateCallback(value, attempt.tokenState));
+    attempt.manual = false;
+    this.notify();
+  }
+  private stop(attempt: Attempt, state: LoginState) {
+    if (this.attempt !== attempt) return;
+    this.attempt = undefined;
+    this.loginState = state;
+    attempt.controller.abort();
+    this.notify();
+  }
+  cancelLogin() {
+    if (this.attempt) this.stop(this.attempt, 'cancelled');
+  }
+  close() {
+    this.closed = true;
+    this.cancelLogin();
+    for (const id of this.running.keys()) this.invalidate(id);
+  }
+}

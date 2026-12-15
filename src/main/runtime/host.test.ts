@@ -74,3 +74,60 @@ it('发送失败时结束等待并隔离旧进程的事件', async () => {
   expect(notify).toHaveBeenCalledOnce();
   await host.close();
 });
+it('Codex 回调、进度和密文前的凭据仅走对应 Agent 私有请求', async () => {
+  const worker = new Worker();
+  const host = new Host(() => worker, vi.fn());
+  const signal = new AbortController();
+  const progress = vi.fn();
+  const requestId = crypto.randomUUID();
+  worker.postMessage.mockImplementation((cmd) => {
+    if (cmd.type === 'ping')
+      worker.emit('message', { type: 'pong', requestId: cmd.requestId });
+  });
+  const login = host.codex(
+    { type: 'codex-login', requestId },
+    signal.signal,
+    progress,
+  );
+  worker.emit('message', { type: 'ready' });
+  await vi.waitFor(() =>
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      type: 'codex-login',
+      requestId,
+    }),
+  );
+  worker.emit('message', {
+    type: 'codex-prompt',
+    requestId: crypto.randomUUID(),
+  });
+  expect(progress).not.toHaveBeenCalled();
+  worker.emit('message', { type: 'codex-prompt', requestId });
+  expect(progress).toHaveBeenCalledOnce();
+  host.submitCodex(
+    requestId,
+    'http://localhost:1455/auth/callback?code=example',
+  );
+  expect(worker.postMessage).toHaveBeenLastCalledWith({
+    type: 'codex-manual',
+    requestId,
+    value: 'http://localhost:1455/auth/callback?code=example',
+  });
+  const rejected = expect(login).rejects.toThrow();
+  signal.abort();
+  await rejected;
+  expect(worker.postMessage).toHaveBeenLastCalledWith({
+    type: 'codex-cancel',
+    requestId,
+  });
+  worker.emit('message', {
+    type: 'codex-result',
+    requestId,
+    value: {
+      type: 'oauth',
+      access: 'example-access',
+      refresh: 'example-refresh',
+      expires: 10000,
+    },
+  });
+  expect(() => host.submitCodex(requestId, 'late')).toThrow();
+});
