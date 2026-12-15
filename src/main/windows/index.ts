@@ -1,0 +1,24 @@
+import { join } from 'node:path';
+import { BrowserWindow } from 'electron';
+export function createWindow(url: string) {
+  const win = new BrowserWindow({
+    width: 980,
+    height: 690,
+    minWidth: 480,
+    minHeight: 480,
+    show: false,
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('will-attach-webview', (e) => e.preventDefault());
+  win.once('ready-to-show', () => win.show());
+  void win.loadURL(url);
+  return win;
+}

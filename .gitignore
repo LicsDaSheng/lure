@@ -1,0 +1,16 @@
+node_modules/
+out/
+dist/
+release/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+*.sqlite*
+*.db*
+*.log
+.env*
+.lure*/
+.DS_Store
+*.pem
+*.key

@@ -1,0 +1,90 @@
+import { EventEmitter } from 'node:events';
+import { expect, it, vi } from 'vitest';
+import { temp } from '../fixtures/temp';
+
+it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', async () => {
+  const app = Object.assign(new EventEmitter(), {
+    requestSingleInstanceLock: () => true,
+    whenReady: () => Promise.resolve(),
+    quit: vi.fn(),
+    exit: vi.fn(),
+  });
+  const windows: WindowStub[] = [];
+  class WindowStub extends EventEmitter {
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: vi.fn(),
+      mainFrame: { url: '' },
+      send: vi.fn(),
+    });
+    isDestroyed = () => false;
+    isMinimized = () => true;
+    restore = vi.fn();
+    focus = vi.fn();
+    show = vi.fn();
+    loadURL = (url: string) => {
+      this.webContents.mainFrame.url = url;
+    };
+    constructor() {
+      super();
+      windows.push(this);
+    }
+  }
+  const ipcMain = { handle: vi.fn(), removeHandler: vi.fn() };
+  const worker = Object.assign(new EventEmitter(), {
+    postMessage: vi.fn((cmd) => {
+      if (cmd.type === 'close') worker.emit('exit', 0);
+      else worker.emit('message', { type: 'pong', requestId: cmd.requestId });
+    }),
+  });
+  const utilityProcess = { fork: vi.fn(() => worker) };
+  vi.stubEnv('LURE_TEST_ROOT', temp());
+  vi.doMock('electron', () => ({
+    app,
+    ipcMain,
+    utilityProcess,
+    BrowserWindow: WindowStub,
+    session: {
+      defaultSession: {
+        setPermissionRequestHandler: vi.fn(),
+        setPermissionCheckHandler: vi.fn(),
+      },
+    },
+  }));
+  try {
+    await import('../../src/main/index');
+    await vi.waitFor(() => expect(windows).toHaveLength(1));
+    const win = windows.at(0);
+    if (!win) throw Error();
+    win.emit('ready-to-show');
+    expect(win.show).toHaveBeenCalledOnce();
+    app.emit('second-instance');
+    expect(win.focus).toHaveBeenCalledOnce();
+    const preventDefault = vi.fn();
+    win.webContents.emit('will-navigate', { preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(win.webContents.setWindowOpenHandler.mock.calls[0]?.[0]()).toEqual({
+      action: 'deny',
+    });
+    const handle = ipcMain.handle.mock.calls[0]?.[1];
+    const event = {
+      sender: win.webContents,
+      senderFrame: win.webContents.mainFrame,
+    };
+    const pending = handle(event, {
+      requestId: crypto.randomUUID(),
+      op: 'system.health',
+    });
+    worker.emit('message', { type: 'ready' });
+    expect(await pending).toMatchObject({ value: { agent: true } });
+    win.emit('closed');
+    app.emit('activate');
+    expect(windows).toHaveLength(2);
+    app.emit('before-quit', { preventDefault });
+    await vi.waitFor(() => expect(app.quit).toHaveBeenCalledOnce());
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'close' });
+    expect(ipcMain.removeHandler).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.doUnmock('electron');
+  }
+});

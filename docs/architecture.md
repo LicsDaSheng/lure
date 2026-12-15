@@ -1,0 +1,286 @@
+# Lure 桌面应用重构与工程初始化方案
+
+版本：1.0
+
+## 1. 产品目标
+
+Lure 是本地优先的 AI Agent 桌面应用。用户以本地项目目录为工作区，在项目下建立多个会话，查看执行过程，并在应用重启后继续工作。本地优先指项目索引、会话与配置由本机管理；使用远程模型时，推理请求仍会发送给所选服务商。
+
+## 2. 技术栈与版本策略
+
+| 领域 | 选型 | 用途 |
+| --- | --- | --- |
+| 语言与构建 | TypeScript 严格模式、pnpm、electron-vite | 分别构建 Main、Preload、Renderer 与 Agent 入口 |
+| 桌面与分发 | Electron、electron-builder | 开发运行、资源归档、本机打包 |
+| Agent | `@earendil-works/pi-durable`、`@earendil-works/pi-ai`、`@earendil-works/chord` | 持久化执行、模型调用、SDK 所需的文档状态与上下文 |
+| 前端 | React 19、Tailwind CSS 4、CSS Variables | 组件、布局及主题 |
+| 交互 | Radix UI、Lucide React、Zustand | 无样式基础组件、图标、跨组件 UI 状态 |
+| 契约 | Zod、TypeScript | 进程间消息运行时校验和静态类型推导 |
+| 持久化 | SQLite | 应用库优先使用 `node:sqlite`；会话库使用 Durable 提供的 Node SQLite 存储入口 |
+| 质量保障 | Biome、Vitest、Testing Library、Playwright | 静态检查、单元与集成测试、组件测试、桌面端到端测试 |
+
+Pi Durable 的公开 API 仍处于实验阶段。初始化时核验 npm 可获得的版本、依赖约束及模块导出，精确锁定 Electron 和 Pi 相关依赖，提交 `pnpm-lock.yaml`，在 `package.json` 声明开发 Node.js 与 pnpm 版本。
+
+开发机 Node.js 与 Electron 内置 Node.js 是两个运行环境。版本选择以主进程和 Utility Process 都能实际加载所需模块为准。重点验证 `node:sqlite`、Durable 存储入口、ESM 导入、子进程入口路径和打包资源。开发环境与打包应用均须通过兼容性验证。
+
+## 3. 初始化目录结构
+
+下列目录在 Phase 0 全部建立。没有源码的目录使用 `.gitkeep` 纳入版本控制，加入实际文件后移除占位。文件树列出基础配置和关键入口，具体业务文件随对应阶段增加。
+
+```text
+lure/
+├── assets/
+│   └── logo.svg
+├── docs/
+│   ├── architecture.md
+│   ├── development.md
+│   └── ui-design.md
+├── resources/                      # 桌面打包资源
+├── src/
+│   ├── main/                       # Electron 主进程
+│   │   ├── index.ts
+│   │   ├── windows/                # 窗口创建、恢复、关闭
+│   │   ├── menus/                  # 原生菜单和快捷键
+│   │   ├── ipc/                    # IPC Controller 与路由注册
+│   │   ├── services/               # 项目、会话、配置等业务用例
+│   │   ├── repositories/           # 应用数据访问与实体映射
+│   │   ├── database/               # 连接、事务、初始化
+│   │   │   └── migrations/         # 有序数据库迁移
+│   │   ├── runtime/                # Agent 进程托管、请求跟踪
+│   │   └── security/               # 来源校验、凭据与权限策略
+│   ├── preload/
+│   │   ├── index.ts                # contextBridge 白名单
+│   │   └── index.d.ts              # window.lure 类型声明
+│   ├── renderer/
+│   │   ├── index.html
+│   │   ├── main.tsx
+│   │   ├── App.tsx
+│   │   ├── components/
+│   │   │   ├── ui/                 # 按钮、输入框、弹窗等
+│   │   │   └── common/             # 跨功能组合组件
+│   │   ├── features/
+│   │   │   ├── projects/
+│   │   │   ├── sessions/
+│   │   │   ├── conversation/
+│   │   │   ├── composer/
+│   │   │   ├── models/
+│   │   │   ├── tools/
+│   │   │   └── settings/
+│   │   ├── layouts/
+│   │   ├── hooks/
+│   │   ├── stores/
+│   │   ├── lib/
+│   │   └── styles/
+│   │       ├── theme.css
+│   │       └── global.css
+│   ├── agent/                      # 独立 Utility Process
+│   │   ├── index.ts                # 进程消息入口及退出清理
+│   │   ├── runtime.ts              # 直接初始化和调用 Pi Durable
+│   │   ├── sessions.ts             # 会话实例与存储句柄
+│   │   ├── models.ts               # 模型注册与选择
+│   │   ├── tools/                  # 工具注册、执行策略接入
+│   │   └── environment/            # 工作目录和本地执行环境
+│   └── shared/                     # 不依赖运行环境的公共定义
+│       ├── types/
+│       ├── ipc.ts                  # 命令、请求、响应 Schema
+│       ├── events.ts               # 事件 Schema
+│       ├── errors.ts               # 可跨进程传递的错误码
+│       └── constants.ts
+├── tests/
+│   ├── fixtures/                   # 离线模型、样例与隔离数据
+│   ├── integration/                # 跨模块与存储集成测试
+│   └── e2e/                        # Electron 端到端测试
+├── .editorconfig
+├── .gitignore
+├── package.json
+├── pnpm-lock.yaml
+├── tsconfig.json                   # 项目引用与公共严格选项
+├── tsconfig.node.json              # Main、Agent 和构建脚本
+├── tsconfig.preload.json           # 受限桥接环境
+├── tsconfig.web.json               # Renderer，不引入 Node 全局类型
+├── electron.vite.config.ts
+├── electron-builder.yml
+├── biome.json
+├── vitest.config.ts
+├── playwright.config.ts
+└── README.md
+```
+
+单元及组件测试与源码同目录，使用 `*.test.ts` 或 `*.test.tsx`。构建输出、安装包、运行数据库、凭据和测试临时目录不提交。初始化时将 [主题文件](../src/renderer/styles/theme.css)原样迁移至 `src/renderer/styles/theme.css`，同步更新本文和视觉规约的链接。
+
+## 4. 运行架构与依赖边界
+
+```text
+Renderer  ── window.lure ──  Preload  ── 受控 IPC ──  Main
+   ▲                                                  │
+   └──────────── 订阅事件、查询快照、命令响应 ──────────┤
+                                                      ├─ Service → Repository → app.sqlite
+                                                      ├─ 窗口、菜单、凭据、权限
+                                                      └─ 进程管理 → Agent Utility Process
+                                                                    ├─ Pi Durable / Pi AI
+                                                                    ├─ 会话 SQLite
+                                                                    └─ 本地工具执行环境
+```
+
+| 模块 | 允许的依赖与职责 | 禁止事项 |
+| --- | --- | --- |
+| `renderer` | React、浏览器 API、`shared`、`window.lure` | 导入 Node、Electron、数据库、SDK 或其他进程的实现 |
+| `preload` | 受限 Electron 桥接 API 与打包后的 `shared` 契约 | 暴露通用 IPC、文件系统、命令执行或原始事件对象 |
+| `main` | Electron、Node、`shared`、应用存储和 Agent 进程管理 | 执行 Agent 推理循环、解析或修改 Durable 内部表 |
+| `agent` | Node、Pi SDK、`shared`；入口负责进程通信 | 直接依赖窗口、React、主进程服务或应用库 |
+| `shared` | 可序列化数据、Zod、纯函数和公共常量 | 引入特定进程、平台或 Pi SDK 的运行时代码 |
+
+通过分环境 TypeScript 配置和静态导入限制检查边界。`agent/index.ts` 作为独立构建入口输出，主进程按构建后的实际路径启动它。沙箱 Preload 必须打包自身所需的共享代码，不能依赖任意 Node 模块加载能力。
+
+### 4.1 主进程业务分层
+
+| 层 | 责任 | 示例 |
+| --- | --- | --- |
+| IPC Controller | 校验调用窗口、解析参数、调用用例、转换错误 | `projects.open` |
+| Service | 业务规则、权限检查、事务边界和跨模块协调 | 选择目录、规范化路径、识别重复项目 |
+| Repository | 参数化 SQL、查询与实体映射；接收连接或事务句柄 | `ProjectRepository.findByPath`、`SessionRepository.listByProject` |
+| Database | 建立连接、启用外键、执行迁移、提供事务与关闭能力 | `app.sqlite` |
+
+项目、会话索引和偏好分别由对应 Repository 管理。Controller 不写 SQL，Service 不依赖 Electron IPC 事件对象，Repository 不调用窗口或 Agent。跨多个 Repository 的原子操作由 Service 使用同一应用库事务完成。不得持有数据库事务等待模型请求、子进程回复或用户输入。
+
+### 4.2 Agent 进程管理
+
+主进程通过 Electron `utilityProcess` 按需启动一个共享 Agent 进程，支持不同会话并行，同一会话的写操作串行。主进程管理启动握手、请求超时、退出检测和清理；Agent 按会话 ID 管理唯一可写实例。切换会话时，后台任务继续运行。共享进程故障会影响全部活动会话，主进程须逐一标记连接中断，不得静默重发消息。
+
+Agent 进程隔离故障和计算负载。工具执行权限由第 8 节的授权策略控制。
+
+## 5. Pi Durable 集成与会话生命周期
+
+### 5.1 直接接入 SDK
+
+`runtime.ts` 直接使用 Pi Durable 的 `Harness`、模型与工具注册能力；`sessions.ts` 管理存储和实例生命周期。会话库通过 `@earendil-works/pi-durable/storage/sqlite/node` 的 `openNodeSqliteStorage` 打开。具体签名以锁定版本为准。SDK 类型留在 `agent/`，跨进程只传递 Lure 所需的可序列化数据。
+
+Pi Durable 负责模型轮次、任务调度、工具调用记录、持久化及恢复机制。Lure 负责工作区、工具授权、会话组织、恢复决策与展示。
+
+### 5.2 业务对象
+
+- **Project**：用户确认的本地工作目录。路径由主进程规范化并校验可用性。
+- **Session**：隶属一个 Project 的会话，对应一个独立存储目录。`sessionId` 标识会话，SDK 任务 ID 标识会话内的任务。
+- **Run**：一次用户提交及其产生的执行过程。`runId` 用于关联事件与取消操作。
+
+### 5.3 关键流程
+
+1. **启动**：获取应用单实例锁，打开应用库并迁移，恢复窗口与项目索引。启动不遍历打开所有会话，也不自动执行待恢复任务。
+2. **创建会话**：Service 生成 ID，先写入 `creating` 索引，再请求 Agent 建立存储。成功后标记 `ready`；失败保留可诊断状态。重试沿用原 ID，避免产生重复会话。
+3. **查看历史**：优先从已打开实例读取快照。未打开且只需预览时，按锁定版本使用只读模式，禁止触发调度。只读查看不得抢占另一写入者。
+4. **发送**：校验项目归属、模型、权限及待恢复状态；同一会话已有运行时返回忙碌提示。Agent 接受任务后返回运行标识，随后发送增量事件。执行结果由终态事件通知。
+5. **取消**：按 `sessionId + runId` 定位任务并向 SDK 请求取消。收到终态前显示“正在停止”；超时或连接中断不显示为已取消。
+6. **异常恢复**：先显示历史和未完成状态，用户选择恢复或放弃后再执行相应操作。提交新消息或等待任务也可能启动调度，因此不得用这些操作探测历史状态。外部文件和命令副作用不保证只发生一次；结果不明时先提示核查。
+7. **退出**：窗口关闭与应用退出分开处理。退出时停止接收请求，协调运行任务、关闭会话句柄与子进程，再关闭应用库。超时保留待核查状态。应用退出后不承诺后台执行或定时唤醒。
+
+## 6. 跨进程协议与界面状态
+
+Renderer 仅通过 `window.lure` 访问白名单能力。Preload 对外暴露明确的方法，Main 校验来源、参数和资源归属；Main 与 Agent 使用独立消息通道，禁止转发任意渲染进程消息。`window.lure` 的接口契约如下：
+
+| 命名空间 | 代表操作 | 返回或行为 |
+| --- | --- | --- |
+| `system` | `health` | 主进程和 Agent 就绪状态，不包含敏感环境信息 |
+| `projects` | `open`、`list` | 受控目录选择、项目摘要 |
+| `sessions` | `create`、`list`、`get` | 会话索引、历史快照与恢复提示 |
+| `agent` | `send`、`abort`、`resume`、`subscribe` | 运行标识、控制结果、事件取消订阅函数 |
+| `settings` | `get`、`update` | 可展示的偏好及凭据是否已配置，不回传密钥 |
+
+- **命令**：包含 `requestId`、操作名与经 Schema 校验的参数。响应携带相同 ID，区分成功结果与结构化错误。超时不代表未执行，有副作用的请求不可自动重试。
+- **事件**：按会话携带 `sessionId`、可选 `runId`、事件类型、流实例标识与递增序号。覆盖文本增量、工具状态和执行终态。流切换或序号缺失时重新获取快照；忽略过期流和重复事件。
+- **订阅**：先订阅并暂存事件，再获取带序号的快照，之后仅合并更新的事件。组件卸载、切换会话或窗口销毁时清理监听器。高频文本增量合并渲染，终态不得丢弃。
+- **错误**：区分参数无效、权限拒绝、会话忙碌、进程不可用、存储失败及需要恢复。界面显示可理解的操作建议，不传递原始异常堆栈、认证头或密钥。
+
+React 本地状态保存输入和弹窗交互；Zustand 保存选中项目、会话及布局。Agent 运行状态以运行时和持久化快照为准，前端从快照重建缓存。
+
+## 7. 数据存储与一致性
+
+Lure 的生产业务数据统一存放在用户主目录下的 `.lure` 目录。主进程使用 `node:os` 的 `homedir()` 和 `node:path` 的 `join()` 解析根目录 `join(homedir(), '.lure')`，并将会话存储路径传给 Agent 进程。
+
+| 平台 | 默认业务数据目录 |
+| --- | --- |
+| macOS、Linux | `~/.lure/` |
+| Windows | `%USERPROFILE%\.lure\` |
+
+开发环境使用独立的数据根目录，测试环境使用隔离的临时目录。Electron 和 Chromium 的运行时数据由 Electron 在默认的 `userData` 目录中管理。
+
+```text
+~/.lure/
+├── app.sqlite
+├── sessions/
+│   └── <session-id>/
+│       ├── session.sqlite
+│       └── attachments/
+├── logs/
+└── cache/
+```
+
+| 数据 | 权威来源 | 约束 |
+| --- | --- | --- |
+| `projects` | 应用库 | 项目 ID、规范路径、名称、排序、最近访问时间；路径去重 |
+| `sessions` | 应用库 | 会话 ID、项目外键、标题、存储相对位置、创建状态、更新时间；按项目和时间索引 |
+| `settings` | 应用库 | 非敏感偏好与配置版本 |
+| `schema_migrations` | 应用库 | 记录有序迁移版本与执行时间，失败回滚并阻断不安全启动 |
+| 消息、模型轮次、工具结果、任务与恢复状态 | Durable 会话库 | 只通过 SDK 访问，不由 Lure 迁移其内部表 |
+| 密钥与令牌 | 系统保护的凭据存储 | 应用数据库只保留引用或配置状态 |
+
+应用库与会话库没有跨库原子事务。创建中断时按索引状态和存储实际情况核对；缺失或损坏时提示修复，禁止自动创建空库覆盖历史。无索引的会话目录保留待核查，不自动清理。索引中的运行摘要仅用于显示，打开后以 Durable 状态校正。升级 SDK 前用历史样本验证重开与恢复，迁移前保留可恢复备份。
+
+## 8. 桌面安全与视觉要求
+
+- Electron 窗口启用 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。限制导航、新窗口、资源来源与外部链接协议；开发服务器地址不得进入生产配置。
+- 模型凭据由主进程管理，优先使用 `safeStorage` 加密后保存。安全后端不可用或仅提供弱保护时不得静默降级为明文，提供仅本次使用选项。只向需要执行请求的 Agent 提供必要凭据，不回显、不记录。
+- 本地工具从已授权项目解析工作目录，检查路径越界与符号链接。读取、修改、执行命令分别制定授权策略；未经授权不得执行。权限确认绑定会话、调用与具体操作，不能用普通路径校验代替命令隔离。
+- 日志默认记录请求标识、阶段、耗时与脱敏错误，不记录完整对话、命令输出或密钥。模型生成的 Markdown、链接和工具结果均视为不可信内容。
+- 遵循[视觉规约](ui-design.md)：默认 Lavender Light，深色 Dracula Dark。主题切换只改变颜色变量。使用纯色表面、细分隔线、[原始 Logo](../assets/logo.svg)；文字对比度至少 4.5:1，状态不单靠颜色表达，支持键盘焦点和减少动态效果。
+
+## 9. Phase 0 实施顺序
+
+各步骤先编写验证用例，再实现对应能力。
+
+| 步骤 | 交付内容 | 验收重点 |
+| --- | --- | --- |
+| 1. 工程骨架 | 按第 3 节建立目录，配置严格类型检查、Biome 和测试工具 | 全新检出后可通过锁文件复现依赖 |
+| 2. 桌面启动 | 配置构建入口、基础窗口、受限 Preload、React 最小界面，迁移主题与更新链接 | 正常启动、切换主题、退出；页面无 Node 权限 |
+| 3. 业务分层 | 建立应用库、初始迁移和 Repository；以非敏感主题偏好的读写贯通 Controller、Service、Repository | 重启后偏好保留；非法参数与迁移失败可验证 |
+| 4. 独立进程 | 实现启动握手、健康检查、事件订阅与释放、异常退出处理 | Renderer 经 Main 获得真实子进程响应；异常不导致应用退出 |
+| 5. SDK 验证 | 使用真实 Durable 与临时 SQLite，以离线模型替代外部推理 | 完成一次测试会话、关闭并重开，历史可读，无真实密钥或计费请求 |
+| 6. 构建与文档 | 完成本机未签名打包、启动冒烟、README 和开发说明 | 安装包或解包应用可启动，子进程能加载 SDK 与存储，退出无残留进程 |
+
+## 10. 开发命令与验收
+
+所有命令在仓库根目录执行。下列命令是初始化后的脚本契约。
+
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm install --frozen-lockfile` | 从提交的锁文件复现依赖 |
+| `pnpm dev` | 一条命令启动完整桌面开发环境 |
+| `pnpm typecheck` | 检查全部运行环境与测试类型 |
+| `pnpm lint` / `pnpm format` | 静态检查与格式化 |
+| `pnpm test` / `pnpm test:coverage` | 单元、组件、集成测试及覆盖率报告 |
+| `pnpm test:e2e` | Playwright 启动隔离的 Electron 应用并验证关键流程 |
+| `pnpm check` | 类型检查、静态检查、单元与集成测试 |
+| `pnpm build` | 构建生产环境的四个入口 |
+| `pnpm package` | 构建并生成当前平台的可分发产物 |
+
+### 验收清单
+
+- [ ] 全新检出能按开发说明安装并启动，目录结构与本文一致；主题色值和 Logo 保持不变。
+- [ ] `pnpm check`、`pnpm test:coverage`、`pnpm build`、`pnpm test:e2e`、`pnpm package` 成功；记录实际测试环境与结果。
+- [ ] Repository 测试使用真实临时 SQLite，覆盖首次迁移、重复打开、失败回滚和偏好读写。
+- [ ] IPC 测试覆盖非法输入、非授权来源、重复订阅清理、超时和子进程退出；窗口依然可操作。
+- [ ] 离线测试只替换模型，不替换 Durable 和 SQLite；重开后可读历史，单纯查看不会触发新的模型调用。
+- [ ] 开发与打包应用都能启动 Agent、打开存储并正常退出；开发和测试运行均不向生产目录 `~/.lure/` 或用户项目目录写入应用数据。
+- [ ] 验收报告列明本机打包测试的平台、系统版本和验证结果。
+
+## 11. 后续阶段
+
+| 阶段 | 交付目标 |
+| --- | --- |
+| Phase 1：桌面工作区 | 原生菜单、窗口布局、项目选择、最近项目与会话索引 |
+| Phase 2：真实会话 | 模型服务商、凭据、发送与流式展示、历史重载 |
+| Phase 3：工具执行 | 文件与命令工具、授权确认、执行结果和取消 |
+| Phase 4：会话可靠性 | 多会话并行、资源回收、异常中断、恢复确认和一致性核对 |
+| Phase 5：开发工作区 | 按需求增加文件浏览、变更查看和终端集成 |
+| Phase 6：发布 | 性能、可访问性、兼容性、签名、公证和跨平台分发 |
+
+各阶段以可独立验证的用户操作为交付单位。

@@ -1,0 +1,11 @@
+appId: app.lure.desktop
+productName: Lure
+directories:
+  output: release
+  buildResources: resources
+files:
+  - out/**/*
+asar: true
+mac:
+  identity: null
+electronDist: node_modules/electron/dist

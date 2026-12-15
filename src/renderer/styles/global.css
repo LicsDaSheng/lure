@@ -1,0 +1,18 @@
+@import 'tailwindcss';
+@import './theme.css';
+body {background:var(--background);color:var(--foreground);font-family:system-ui,sans-serif}
+p {color:var(--muted-foreground)}
+.panel {background:var(--content);border:1px solid var(--border);border-radius:16px}
+.row {display:flex;align-items:center;gap:16px;padding:24px}
+.row + .row {border-top:1px solid var(--divider)}
+.row svg {color:var(--primary)}
+h2 {font-weight:600}
+.row p {font-size:14px;margin-top:4px}
+button {display:flex;align-items:center;gap:8px;cursor:pointer;min-height:32px}
+button:focus-visible {outline:3px solid var(--ring);outline-offset:4px}
+button:disabled {cursor:wait}
+[role=switch] {border-radius:20px;background:var(--muted-foreground);width:52px;padding:4px}
+[role=switch][data-state=checked] {background:var(--primary)}
+[role=switch] span {background:var(--content);width:24px;height:24px;border-radius:50%}
+[role=switch] span[data-state=checked] {transform:translateX(20px)}
+@media(prefers-reduced-motion:no-preference){[role=switch] span {transition:transform 140ms ease-out}}
