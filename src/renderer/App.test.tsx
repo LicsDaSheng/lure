@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -345,6 +346,104 @@ it('侧栏仅在生成期间显示带读屏名称的图标，不修改对话标�
   finish();
   await waitFor(() => expect(sidebar.queryByRole('img')).toBeNull());
   expect(sidebar.getByRole('button', { name: '测试对话' })).toBeDefined();
+});
+
+async function renderTwoProjects() {
+  const projects = [
+    { id: 'a', name: '项目甲', path: '/a' },
+    { id: 'b', name: '项目乙', path: '/b' },
+  ];
+  const chat = chatBridge();
+  chat.list = async () => [
+    { id: 'first', title: '对话甲', projectId: 'a' },
+    { id: 'second', title: '对话乙', projectId: 'b' },
+  ];
+  chat.history = vi.fn<Bridge['chat']['history']>(async (projectId, id) => ({
+    sessionId: id ?? (projectId === 'a' ? 'first' : 'second'),
+    state: 'idle',
+    messages: [
+      {
+        id: '1',
+        role: 'assistant',
+        text: projectId === 'a' ? '回答甲' : '回答乙',
+      },
+    ],
+    truncated: false,
+  }));
+  window.lure = {
+    proxy: proxyBridge,
+    chat,
+    projects: { ...projectBridge, list: async () => projects },
+    models: modelBridge(),
+    settings: {
+      get: async () => ({ theme: 'light' }),
+      update: async (params) => params,
+    },
+    system: { health: async () => ({ main: true, agent: true }) },
+    agent: { subscribe: () => () => {} },
+  };
+  render(<App />);
+  await screen.findByText('回答甲');
+  const sidebar = within(
+    screen.getByRole('complementary', { name: '项目列表' }),
+  );
+  return {
+    sidebar,
+    history: chat.history,
+    first: sidebar.getByRole('button', { name: '项目甲' }),
+    second: sidebar.getByRole('button', { name: '项目乙' }),
+  };
+}
+
+it('点击其他项目只切换列表，点击具体对话才切换右侧内容', async () => {
+  const { sidebar, history, second } = await renderTwoProjects();
+  fireEvent.click(second);
+  expect(second.getAttribute('aria-expanded')).toBe('false');
+  expect(sidebar.queryByRole('list', { name: '项目乙 的对话' })).toBeNull();
+  expect(screen.getByText('回答甲')).toBeDefined();
+  fireEvent.click(second);
+  expect(second.getAttribute('aria-expanded')).toBe('true');
+  expect(history).toHaveBeenCalledOnce();
+  expect(
+    sidebar.getByRole('button', { name: '对话甲', current: true }),
+  ).toBeDefined();
+  fireEvent.click(sidebar.getByRole('button', { name: '对话乙' }));
+  await screen.findByText('回答乙');
+  expect(history).toHaveBeenLastCalledWith('b', 'second');
+  expect(
+    sidebar.getByRole('button', { name: '对话乙', current: true }),
+  ).toBeDefined();
+});
+
+it('点击或聚焦对话区只展开当前项目并高亮当前对话，不重载或抢走焦点', async () => {
+  const { sidebar, history, first, second } = await renderTwoProjects();
+  fireEvent.click(first);
+  fireEvent.click(second);
+  expect(first.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(screen.getByText('回答甲'));
+  expect(
+    sidebar.getByRole('button', { name: '对话甲', current: true }),
+  ).toBeDefined();
+  expect(second.getAttribute('aria-expanded')).toBe('false');
+
+  fireEvent.click(second);
+  fireEvent.click(first);
+  const input = screen.getByLabelText('消息');
+  act(() => input.focus());
+  expect(document.activeElement).toBe(input);
+  expect(
+    sidebar.getByRole('button', { name: '对话甲', current: true }),
+  ).toBeDefined();
+  expect(second.getAttribute('aria-expanded')).toBe('true');
+  expect(history).toHaveBeenCalledOnce();
+});
+
+it('新建对话时自动展开当前项目', async () => {
+  const { sidebar, first } = await renderTwoProjects();
+  fireEvent.click(first);
+  fireEvent.click(sidebar.getByRole('button', { name: '新聊天' }));
+  await sidebar.findByRole('button', { name: '新对话', current: true });
+  expect(first.getAttribute('aria-expanded')).toBe('true');
 });
 
 it('项目下新建对话不发送，切换历史保留各自的草稿', async () => {

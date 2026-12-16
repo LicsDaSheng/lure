@@ -47,6 +47,7 @@ export function Workspace({
     if (!loadingConfiguration) void chat.refresh();
   }, [chat, loadingConfiguration]);
   const [projects, setProjects] = useState<Project[]>();
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [listError, setListError] = useState(false);
   const reload = useRef<() => void>(() => {});
   const [adding, setAdding] = useState(false);
@@ -93,8 +94,20 @@ export function Workspace({
     )?.title ??
     current?.name ??
     '对话';
-  function startChat(id: string) {
+  function setProjectExpanded(id: string, value: boolean) {
+    setExpanded((state) =>
+      (state[id] ?? true) === value ? state : { ...state, [id]: value },
+    );
+  }
+  function revealCurrent() {
+    if (current) setProjectExpanded(current.id, true);
+  }
+  function selectProject(id: string) {
     select(id);
+    setProjectExpanded(id, true);
+  }
+  function startChat(id: string) {
+    selectProject(id);
     void chat.selectSession(id, null);
   }
   function onArchived(id: string) {
@@ -115,7 +128,7 @@ export function Workspace({
       // 重新选择已归档目录时，原项目的对话也会重新出现在列表中。
       void chat.refresh();
       if (startBlank) startChat(added.id);
-      else select(added.id);
+      else selectProject(added.id);
       if (listError) reload.current();
     } catch (error) {
       setAddError(
@@ -143,7 +156,7 @@ export function Workspace({
             type="button"
             className="workspace-start"
             disabled={!current || loadingChat || loadingConfiguration}
-            onClick={() => current && void chat.selectSession(current.id, null)}
+            onClick={() => current && startChat(current.id)}
           >
             <SquarePen size={15} aria-hidden="true" />
             新聊天
@@ -204,7 +217,9 @@ export function Workspace({
                   project={project}
                   chat={chat}
                   active={current?.id === project.id}
-                  select={select}
+                  expanded={expanded[project.id] ?? true}
+                  onExpandedChange={setProjectExpanded}
+                  select={selectProject}
                   onArchived={onArchived}
                   sessions={sessions.filter(
                     (item) => item.projectId === project.id,
@@ -244,7 +259,12 @@ export function Workspace({
           正在读取模型配置…
         </p>
       ) : (
-        <section className="workspace-conversation" aria-label="对话区">
+        <section
+          className="workspace-conversation"
+          aria-label="对话区"
+          onClickCapture={revealCurrent}
+          onFocusCapture={revealCurrent}
+        >
           <header className="workspace-conversation-header">
             <h1 title={title}>{title}</h1>
           </header>
@@ -282,6 +302,8 @@ function ProjectRow({
   project,
   chat,
   active,
+  expanded,
+  onExpandedChange,
   select,
   onArchived,
   sessions,
@@ -289,7 +311,9 @@ function ProjectRow({
   project: Project;
   chat: ChatStore;
   active: boolean;
-  select: Props['select'];
+  expanded: boolean;
+  onExpandedChange: (id: string, expanded: boolean) => void;
+  select: (id: string) => void;
   onArchived: (id: string) => void;
   sessions: SessionList;
 }) {
@@ -308,12 +332,15 @@ function ProjectRow({
       );
     }
   }
-  const FolderIcon = active ? FolderOpen : Folder;
   const selected = useStore(
     chat.store,
     (state) => state.threads[id]?.sessionId,
   );
   const hasBlank = useStore(chat.store, (state) => state.threads[id]?.hasBlank);
+  const hasSessions = hasBlank || sessions.length > 0;
+  const showSessions = hasSessions && expanded;
+  const FolderIcon =
+    showSessions || (active && !hasSessions) ? FolderOpen : Folder;
   const running = useStore(chat.store, (state) => state.running);
   const busy = useStore(chat.store, (state) => {
     const t = state.threads[id];
@@ -330,7 +357,8 @@ function ProjectRow({
           className="workspace-project-item"
           type="button"
           aria-current={active ? 'true' : undefined}
-          onClick={() => select(id)}
+          aria-expanded={hasSessions ? expanded : undefined}
+          onClick={() => onExpandedChange(id, !expanded)}
         >
           <FolderIcon size={16} aria-hidden="true" />
           <span className="workspace-project-label" title={project.path}>
@@ -384,7 +412,7 @@ function ProjectRow({
           </button>
         </div>
       )}
-      {(hasBlank || sessions.length > 0) && (
+      {showSessions && (
         <ul
           className="workspace-sessions"
           aria-label={`${project.name} 的对话`}
