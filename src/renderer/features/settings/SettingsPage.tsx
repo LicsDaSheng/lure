@@ -1,14 +1,23 @@
 import * as Switch from '@radix-ui/react-switch';
-import { ArrowLeft, Cpu, Moon, SlidersHorizontal, Sun } from 'lucide-react';
+import {
+  Archive,
+  ArrowLeft,
+  Cpu,
+  Moon,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react';
 import type { Preferences } from '../../../shared/ipc';
 import { ModelManagement } from '../models/ModelManagement';
 import type { useModelSnapshot } from '../models/useModelSnapshot';
-
+import { ArchivedProjects } from './ArchivedProjects';
 import { NetworkProxy } from './NetworkProxy';
-export type SettingsSection = 'general' | 'models';
+
+export type SettingsSection = 'general' | 'models' | 'archived';
 const sections = [
   { key: 'general', title: '通用设置', icon: SlidersHorizontal },
   { key: 'models', title: '模型设置', icon: Cpu },
+  { key: 'archived', title: '已归档项目', icon: Archive },
 ] as const;
 
 export function SettingsPage({
@@ -91,6 +100,8 @@ export function SettingsPage({
               )}
               <NetworkProxy />
             </section>
+          ) : section === 'archived' ? (
+            <ArchivedProjects />
           ) : (
             <ModelManagement {...models} />
           )}

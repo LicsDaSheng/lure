@@ -1,8 +1,8 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { openApp } from '../../src/main/database';
-import { Projects } from '../../src/main/repositories';
+import { Projects, Sessions } from '../../src/main/repositories';
 import { ProjectService } from '../../src/main/services/projects';
 import { temp } from '../fixtures/temp';
 
@@ -32,6 +32,49 @@ test('原生选择的目录持久化并按规范路径去重，取消不写入',
   const reopened = openApp(root);
   try {
     expect(new Projects(reopened).list()).toHaveLength(1);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('归档只变更项目状态，重启后重新添加同一目录沿用原项目和对话', async () => {
+  const root = temp();
+  const folder = temp();
+  const file = join(folder, 'note.txt');
+  writeFileSync(file, '保留内容');
+  const db = openApp(root);
+  const service = new ProjectService(new Projects(db), async () => folder);
+  const project = await service.open();
+  if (!project) throw Error('未添加项目');
+  try {
+    const sessions = new Sessions(db);
+    sessions.create('sid', project.id, '之前的对话');
+    const before = db.prepare('SELECT * FROM projects').get();
+    const history = sessions.list(project.id);
+    service.setStatus(project.id, 'archived');
+    expect(db.prepare('SELECT * FROM projects').get()).toEqual({
+      ...before,
+      status: 'archived',
+    });
+    expect(sessions.list(project.id)).toEqual(history);
+    expect(readFileSync(file, 'utf8')).toBe('保留内容');
+  } finally {
+    db.close();
+  }
+  const reopened = openApp(root);
+  try {
+    const service = new ProjectService(
+      new Projects(reopened),
+      async () => folder,
+    );
+    expect(service.list()).toEqual([]);
+    expect(service.list('archived')).toEqual([project]);
+    expect(await service.open()).toEqual(project);
+    expect(service.list()).toEqual([project]);
+    expect(service.list('archived')).toEqual([]);
+    expect(new Sessions(reopened).summaries()).toEqual([
+      { id: 'sid', projectId: project.id, title: '之前的对话' },
+    ]);
   } finally {
     reopened.close();
   }

@@ -56,6 +56,11 @@ export class ChatService {
   list() {
     return this.sessions.summaries();
   }
+  isRunning(projectId: string) {
+    for (const job of this.jobs.values())
+      if (job.projectId === projectId && job.runId) return true;
+    return false;
+  }
   async history(
     projectId: string,
     sessionId?: string | null,

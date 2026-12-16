@@ -1,7 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { type Preferences, preferences } from '../../shared/ipc';
 
-import { project, projectList } from '../../shared/projects';
+import {
+  type ProjectStatus,
+  project,
+  projectList,
+} from '../../shared/projects';
 
 import { type ProxySettings, proxySettings } from '../../shared/proxy';
 
@@ -43,16 +47,22 @@ export class Projects extends Repository {
   add(id: string, path: string, name: string) {
     const saved = this.db
       .prepare(`INSERT INTO projects(id,path,name,accessed) VALUES(?,?,?,?)
-      ON CONFLICT(path) DO UPDATE SET accessed=excluded.accessed RETURNING id,path,name`)
+      ON CONFLICT(path) DO UPDATE SET accessed=excluded.accessed,status='active' RETURNING id,path,name`)
       .get(id, path, name, Date.now());
     return project.parse(saved);
   }
-  list() {
+  setStatus(id: string, status: ProjectStatus) {
+    return (
+      this.db.prepare('UPDATE projects SET status=? WHERE id=?').run(status, id)
+        .changes > 0
+    );
+  }
+  list(status: ProjectStatus = 'active') {
     const projects = this.db
       .prepare(
-        'SELECT id,path,name FROM projects ORDER BY position,accessed DESC,id',
+        'SELECT id,path,name FROM projects WHERE status=? ORDER BY position,accessed DESC,id',
       )
-      .all();
+      .all(status);
     return projectList.parse({ projects }).projects;
   }
 }
@@ -74,7 +84,9 @@ export class Sessions extends Repository {
   summaries() {
     return this.db
       .prepare(
-        'SELECT id,projectId,title FROM sessions ORDER BY updated DESC,rowid DESC',
+        `SELECT s.id,s.projectId,s.title FROM sessions s
+         JOIN projects p ON p.id=s.projectId WHERE p.status='active'
+         ORDER BY s.updated DESC,s.rowid DESC`,
       )
       .all();
   }

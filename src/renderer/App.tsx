@@ -82,7 +82,7 @@ export function App() {
       save(false);
     }
   }
-  if (page === 'general' || page === 'models') {
+  if (page && page !== 'home') {
     return (
       <SettingsPage
         section={page}

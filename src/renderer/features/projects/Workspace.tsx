@@ -1,4 +1,5 @@
 import {
+  Archive,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -22,7 +23,7 @@ type Props = {
   openModels: () => void;
   loadingConfiguration: boolean;
   selected: string | undefined;
-  select: (id: string) => void;
+  select: (id: string | undefined) => void;
   openSettings: () => void;
   status: string;
   retryAgent: () => void;
@@ -95,6 +96,10 @@ export function Workspace({
     select(id);
     void chat.selectSession(id, null);
   }
+  function onArchived(id: string) {
+    setProjects((list) => list?.filter((project) => project.id !== id));
+    if (selected === id) select(undefined);
+  }
   async function addProject(startBlank = false) {
     if (adding) return;
     setAdding(true);
@@ -106,6 +111,8 @@ export function Workspace({
         added,
         ...(list ?? []).filter((item) => item.id !== added.id),
       ]);
+      // 重新选择已归档目录时，原项目的对话也会重新出现在列表中。
+      void chat.refresh();
       if (startBlank) startChat(added.id);
       else select(added.id);
       if (listError) reload.current();
@@ -197,6 +204,7 @@ export function Workspace({
                   chat={chat}
                   active={current?.id === project.id}
                   select={select}
+                  onArchived={onArchived}
                   sessions={sessions.filter(
                     (item) => item.projectId === project.id,
                   )}
@@ -274,15 +282,31 @@ function ProjectRow({
   chat,
   active,
   select,
+  onArchived,
   sessions,
 }: {
   project: Project;
   chat: ChatStore;
   active: boolean;
   select: Props['select'];
+  onArchived: (id: string) => void;
   sessions: SessionList;
 }) {
   const { id } = project;
+  const [archive, setArchive] = useState<
+    'confirm' | 'saving' | 'busy' | 'failed'
+  >();
+  async function confirmArchive() {
+    setArchive('saving');
+    try {
+      await window.lure.projects.setStatus(id, 'archived');
+      onArchived(id);
+    } catch (error) {
+      setArchive(
+        error instanceof Error && error.message === 'busy' ? 'busy' : 'failed',
+      );
+    }
+  }
   const FolderIcon = active ? FolderOpen : Folder;
   const selected = useStore(
     chat.store,
@@ -313,7 +337,18 @@ function ProjectRow({
           </span>
         </button>
         <button
-          className="workspace-new-chat"
+          className="workspace-project-action"
+          aria-label="归档项目"
+          title={`归档项目：${project.name}`}
+          aria-expanded={!!archive}
+          disabled={archive === 'saving'}
+          type="button"
+          onClick={() => setArchive(archive ? undefined : 'confirm')}
+        >
+          <Archive size={15} aria-hidden="true" />
+        </button>
+        <button
+          className="workspace-project-action"
           aria-label="新建对话"
           title={`在 ${project.name} 中新建对话`}
           disabled={busy}
@@ -323,6 +358,31 @@ function ProjectRow({
           <SquarePen size={15} aria-hidden="true" />
         </button>
       </div>
+      {archive && (
+        <div className="workspace-project-notice model-actions">
+          <p>归档后保留本地文件和历史对话，可在「设置 → 已归档项目」中恢复。</p>
+          {archive === 'busy' && (
+            <p role="alert">请先停止该项目的任务或等待执行完成。</p>
+          )}
+          {archive === 'failed' && <p role="alert">归档失败，请重试。</p>}
+          <button
+            className="model-button"
+            type="button"
+            disabled={archive === 'saving'}
+            onClick={() => void confirmArchive()}
+          >
+            确认归档
+          </button>
+          <button
+            className="model-button"
+            type="button"
+            disabled={archive === 'saving'}
+            onClick={() => setArchive(undefined)}
+          >
+            取消
+          </button>
+        </div>
+      )}
       {(hasBlank || sessions.length > 0) && (
         <ul
           className="workspace-sessions"

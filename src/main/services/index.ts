@@ -53,7 +53,16 @@ export function service(
         return chat.levels();
       case 'projects.list':
         if (!projects) throw new ProjectFailure('unavailable');
-        return { projects: projects.list() };
+        return { projects: projects.list(cmd.params?.status) };
+      case 'projects.setStatus':
+        if (!projects) throw new ProjectFailure('unavailable');
+        if (
+          cmd.params.status === 'archived' &&
+          chat?.isRunning(cmd.params.projectId)
+        )
+          throw new ProjectFailure('busy');
+        projects.setStatus(cmd.params.projectId, cmd.params.status);
+        return null;
       case 'projects.gitStatus':
         if (!projects) throw new ProjectFailure('unavailable');
         return projects.gitStatus(cmd.params.projectId);

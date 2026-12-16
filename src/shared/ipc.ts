@@ -35,8 +35,10 @@ import {
   type GitStatus,
   gitStatus,
   type Project,
+  type ProjectStatus,
   projectList,
   projectSelection,
+  projectStatus,
 } from './projects';
 import { type ProxySettings, proxySettings, proxyTestResult } from './proxy';
 export const preferences = z.strictObject({ theme: z.enum(['light', 'dark']) });
@@ -97,7 +99,16 @@ export const command = z.discriminatedUnion('op', [
     }),
   }),
   z.strictObject({ requestId, op: z.literal('chat.levels') }),
-  z.strictObject({ requestId, op: z.literal('projects.list') }),
+  z.strictObject({
+    requestId,
+    op: z.literal('projects.list'),
+    params: z.strictObject({ status: projectStatus }).optional(),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('projects.setStatus'),
+    params: projectTarget.extend({ status: projectStatus }),
+  }),
   z.strictObject({ requestId, op: z.literal('projects.open') }),
   z.strictObject({
     requestId,
@@ -192,7 +203,8 @@ export interface Bridge {
     update(params: Preferences): Promise<Preferences>;
   };
   projects: {
-    list(): Promise<Project[]>;
+    list(status?: ProjectStatus): Promise<Project[]>;
+    setStatus(projectId: string, status: ProjectStatus): Promise<void>;
     open(): Promise<Project | null>;
     gitStatus(projectId: string): Promise<GitStatus>;
   };

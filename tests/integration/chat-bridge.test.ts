@@ -10,6 +10,7 @@ import { Projects, Sessions, Settings } from '../../src/main/repositories';
 import { Host } from '../../src/main/runtime/host';
 import { service } from '../../src/main/services';
 import { ChatService } from '../../src/main/services/chat';
+import { ProjectService } from '../../src/main/services/projects';
 import { chatEvents } from '../../src/shared/constants';
 import type { Bridge } from '../../src/shared/ipc';
 import { temp } from '../fixtures/temp';
@@ -62,7 +63,13 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     (frame) => bus.emit(chatEvents, {}, frame),
   );
   const handle = controller(
-    service(new Settings(db), host, models, undefined, chat),
+    service(
+      new Settings(db),
+      host,
+      models,
+      new ProjectService(projects, async () => null),
+      chat,
+    ),
   );
   const expose = vi.fn();
   vi.doMock('electron', () => ({
@@ -146,6 +153,9 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     await expect(
       api.chat.send({ ...params, runId: crypto.randomUUID() }),
     ).rejects.toThrow('busy');
+    await expect(api.projects.setStatus(id, 'archived')).rejects.toThrow(
+      'busy',
+    );
     await api.chat.stop(id, params.runId);
     expect((await pending).state).toBe('aborted');
     unsubscribe();
@@ -157,6 +167,15 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     expect(request).toHaveBeenCalledOnce();
     const first = reopened.sessionId;
     expect(first).toBeTruthy();
+    expect(await api.chat.list()).toEqual([
+      { id: first, projectId: id, title: '第一问' },
+    ]);
+    await api.projects.setStatus(id, 'archived');
+    expect(await api.projects.list()).toEqual([]);
+    expect(await api.projects.list('archived')).toMatchObject([{ id }]);
+    expect(await api.chat.list()).toEqual([]);
+    await api.projects.setStatus(id, 'active');
+    expect(await api.chat.history(id, first)).toEqual(reopened);
     expect(await api.chat.list()).toEqual([
       { id: first, projectId: id, title: '第一问' },
     ]);

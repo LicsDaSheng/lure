@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const projectStatus = z.enum(['active', 'archived']);
+export type ProjectStatus = z.infer<typeof projectStatus>;
 export const project = z.strictObject({
   id: z.string().min(1),
   path: z.string().min(1),

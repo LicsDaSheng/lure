@@ -68,7 +68,11 @@ const api: Bridge = {
     },
   },
   projects: {
-    list: async () => projectList.parse(await invoke('projects.list')).projects,
+    list: async (status = 'active') =>
+      projectList.parse(await invoke('projects.list', { status })).projects,
+    setStatus: async (projectId, status) => {
+      await invoke('projects.setStatus', { projectId, status });
+    },
     open: async () =>
       projectSelection.parse(await invoke('projects.open')).project,
     gitStatus: async (projectId) =>

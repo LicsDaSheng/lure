@@ -70,7 +70,7 @@
 .workspace-projects-header { padding: 0 8px 16px; }
 .workspace-projects-header::before { content: ''; display: block; height: 46px; app-region: drag; }
 .workspace-brand { height: 46px; padding-left: 8px; font-size: 19px; font-weight: 650; letter-spacing: -.5px; }
-.workspace-brand button, .workspace-projects-heading button, .workspace-new-chat {
+.workspace-brand button, .workspace-projects-heading button, .workspace-project-action {
   width: 30px; justify-content: center; color: var(--muted-foreground);
 }
 .workspace-projects-body { overflow-y: auto; padding-inline: 8px; }
@@ -78,7 +78,7 @@
 .workspace-projects-heading h2 { font-weight: 500; }
 .workspace-project-notice { padding: 8px; font-size: 13px; }
 .workspace-project-list > li + li { margin-top: 8px; }
-.workspace-project-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.workspace-project-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
 .workspace-projects button { min-height: 31px; border-radius: 10px; }
 .workspace-projects button:hover:not(:disabled) { background: var(--hover); }
 .workspace-projects button:disabled { cursor: default; opacity: .65; }
@@ -97,7 +97,7 @@
   background: var(--selected); color: var(--foreground); font-weight: 500;
 }
 @media (hover: hover) {
-  .workspace-project-row:not(:hover, :focus-within) .workspace-new-chat { opacity: 0; }
+  .workspace-project-row:not(:hover, :focus-within) .workspace-project-action { opacity: 0; }
 }
 .workspace-projects-footer { padding: 8px; }
 .workspace-loading { place-self: center; }

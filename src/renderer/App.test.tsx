@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { Bridge } from '../shared/ipc';
 import type { ModelSnapshot } from '../shared/models';
 import { App } from './App';
+
+afterEach(cleanup);
 
 const proxyBridge: Bridge['proxy'] = {
   get: async () => ({
@@ -23,6 +26,7 @@ const proxyBridge: Bridge['proxy'] = {
 };
 const projectBridge: Bridge['projects'] = {
   list: async () => [],
+  setStatus: vi.fn(),
   open: async () => null,
   gitStatus: async () => ({ state: 'not-repository' }),
 };
@@ -230,6 +234,62 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
   ).toBeDefined();
   fireEvent.click(within(projects).getByRole('button', { name: '设置' }));
   await screen.findByRole('heading', { name: '通用设置' });
+});
+
+it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢复历史对话', async () => {
+  const project = { id: crypto.randomUUID(), name: '示例项目', path: '/demo' };
+  const session = {
+    id: crypto.randomUUID(),
+    projectId: project.id,
+    title: '一段历史',
+  };
+  let archived = false;
+  const setStatus = vi
+    .fn<Bridge['projects']['setStatus']>(async (_, status) => {
+      archived = status === 'archived';
+    })
+    .mockRejectedValueOnce(Error('busy'));
+  window.lure = {
+    proxy: proxyBridge,
+    chat: { ...chatBridge(), list: async () => (archived ? [] : [session]) },
+    projects: {
+      ...projectBridge,
+      list: async (status = 'active') =>
+        (status === 'archived') === archived ? [project] : [],
+      setStatus,
+    },
+    models: modelBridge(),
+    settings: {
+      get: async () => ({ theme: 'light' }),
+      update: async (params) => params,
+    },
+    system: { health: async () => ({ main: true, agent: true }) },
+    agent: { subscribe: () => () => {} },
+  };
+  render(<App />);
+  const click = (name: string) =>
+    fireEvent.click(screen.getByRole('button', { name }));
+  await screen.findByRole('button', { name: session.title });
+  click('归档项目');
+  click('取消');
+  expect(setStatus).not.toHaveBeenCalled();
+  click('归档项目');
+  click('确认归档');
+  await screen.findByText(/请先停止该项目的任务/);
+  expect(screen.getByRole('button', { name: project.name })).toBeDefined();
+  click('确认归档');
+  await screen.findByText('添加项目以开始');
+  expect(setStatus).toHaveBeenCalledWith(project.id, 'archived');
+  expect(screen.queryByText(session.title)).toBeNull();
+  click('设置');
+  click('已归档项目');
+  await screen.findByText(project.path);
+  expect(screen.getByText(project.name)).toBeDefined();
+  click('恢复项目');
+  await screen.findByText('暂无已归档项目');
+  expect(setStatus).toHaveBeenCalledWith(project.id, 'active');
+  click('返回工作区');
+  await screen.findByRole('button', { name: session.title });
 });
 
 it('项目下新建对话不发送，切换历史保留各自的草稿', async () => {

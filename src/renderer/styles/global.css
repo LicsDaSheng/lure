@@ -41,7 +41,7 @@ button:disabled {cursor:wait}
 .settings-page { max-width: 1040px; margin-inline: auto; padding: clamp(16px, 4vw, 40px); }
 .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .settings-header h1 { font-size: 1.75rem; font-weight: 600; }
-.settings-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(106px, 24%, 172px); gap: clamp(10px, 2vw, 20px); align-items: start; }
+.settings-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(126px, 24%, 172px); gap: clamp(10px, 2vw, 20px); align-items: start; }
 .settings-content { grid-column: 1; grid-row: 1; min-width: 0; }
 .settings-menu { grid-column: 2; grid-row: 1; display: grid; padding: 6px; gap: 4px; }
 .settings-menu-item { width: 100%; display: flex; align-items: center; justify-content: start; gap: 7px; border-radius: 8px; min-height: 40px; padding: 6px 8px; white-space: nowrap; font-size: 0.875rem; }

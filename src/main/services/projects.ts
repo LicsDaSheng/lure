@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
+import type { ProjectStatus } from '../../shared/projects';
 import type { Projects } from '../repositories';
 import { readGitStatus } from './git-status';
 
@@ -18,8 +19,13 @@ export class ProjectService {
     private readonly pick: () => Promise<string | null>,
   ) {}
 
-  list() {
-    return this.repository.list();
+  list(status?: ProjectStatus) {
+    return this.repository.list(status);
+  }
+
+  setStatus(projectId: string, status: ProjectStatus) {
+    if (this.closed || !this.repository.setStatus(projectId, status))
+      throw new ProjectFailure('unavailable');
   }
 
   async gitStatus(projectId: string) {
