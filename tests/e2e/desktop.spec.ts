@@ -393,7 +393,9 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
     res.write(
       event(received.length === 7 ? '恢复输出' : `来自 ${body.model}`, false),
     );
-    complete = () => res.end(`${event(' 的回答', true)}data: [DONE]\n\n`);
+    const extra = received.length === 1 ? '\n\n长对话内容'.repeat(60) : '';
+    complete = () =>
+      res.end(`${event(` 的回答${extra}`, true)}data: [DONE]\n\n`);
     if (received.length > 1 && received.length <= 4) complete();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -462,7 +464,15 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.getByRole('button', { name: '发送消息' }).click();
       await expect(
         page.getByText('来自 chat-b 的回答', { exact: true }),
-      ).toBeVisible();
+      ).toBeInViewport({ ratio: 1 });
+      // 长对话只在消息区内滚动，滑到底后不能把整个工作区带出视口。
+      await expect(page.getByText('来自 chat-a 的回答')).not.toBeInViewport();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollHeight - innerHeight,
+        ),
+      ).toBe(0);
+      await expect(input).toBeInViewport({ ratio: 1 });
       expect(
         received.map((item) => [item.model, item.reasoning_effort]),
       ).toEqual([
