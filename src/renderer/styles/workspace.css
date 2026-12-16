@@ -91,7 +91,12 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .workspace-projects svg { flex: none; stroke-width: 1.6; }
-.workspace-projects .workspace-sessions button { padding-left: 32px; }
+.workspace-projects .workspace-sessions button { position: relative; padding-left: 32px; }
+.workspace-session-spinner { position: absolute; left: 9px; color: var(--primary); }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-session-spinner { animation: session-spin 1s linear infinite; }
+}
+@keyframes session-spin { to { transform: rotate(1turn); } }
 .workspace-projects .workspace-sessions button[aria-current],
 .workspace-project-list > li:not(:has(.workspace-sessions [aria-current])) .workspace-project-item[aria-current] {
   background: var(--selected); color: var(--foreground); font-weight: 500;

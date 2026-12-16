@@ -3,6 +3,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  LoaderCircle,
   Plus,
   RefreshCw,
   Search,
@@ -411,10 +412,15 @@ function ProjectRow({
                 disabled={busy}
                 onClick={() => open(item.id)}
               >
-                <span>
-                  {running.includes(item.id) ? '生成中 · ' : ''}
-                  {item.title}
-                </span>
+                {running.includes(item.id) && (
+                  <LoaderCircle
+                    className="workspace-session-spinner"
+                    size={14}
+                    role="img"
+                    aria-label="生成中"
+                  />
+                )}
+                <span>{item.title}</span>
               </button>
             </li>
           ))}

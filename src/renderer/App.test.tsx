@@ -294,6 +294,59 @@ it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢�
   await screen.findByRole('button', { name: session.title });
 });
 
+it('侧栏仅在生成期间显示带读屏名称的图标，不修改对话标题', async () => {
+  const project = { id: crypto.randomUUID(), name: '项目甲', path: '/demo' };
+  const id = crypto.randomUUID();
+  const chat = chatBridge();
+  const snapshot = {
+    sessionId: id,
+    state: 'idle' as const,
+    messages: [],
+    truncated: false,
+  };
+  let finish!: () => void;
+  chat.list = async () => [{ id, title: '测试对话', projectId: project.id }];
+  chat.history = async (_, __, waitFor) => {
+    if (waitFor) {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return snapshot;
+    }
+    return {
+      ...snapshot,
+      active: {
+        id: crypto.randomUUID(),
+        text: '问题',
+        partial: '',
+        sequence: 1,
+        stopping: false,
+      },
+    };
+  };
+  window.lure = {
+    proxy: proxyBridge,
+    chat,
+    projects: { ...projectBridge, list: async () => [project] },
+    models: modelBridge(),
+    settings: {
+      get: async () => ({ theme: 'light' }),
+      update: async (params) => params,
+    },
+    system: { health: async () => ({ main: true, agent: true }) },
+    agent: { subscribe: () => () => {} },
+  };
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole('list', { name: '项目甲 的对话' }),
+  );
+  const icon = await sidebar.findByRole('img', { name: '生成中' });
+  expect(icon.closest('button')?.textContent).toBe('测试对话');
+  finish();
+  await waitFor(() => expect(sidebar.queryByRole('img')).toBeNull());
+  expect(sidebar.getByRole('button', { name: '测试对话' })).toBeDefined();
+});
+
 it('项目下新建对话不发送，切换历史保留各自的草稿', async () => {
   const project = { id: crypto.randomUUID(), name: '项目甲', path: '/demo' };
   const id = crypto.randomUUID();
