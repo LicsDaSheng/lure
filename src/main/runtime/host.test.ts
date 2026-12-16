@@ -131,3 +131,59 @@ it('Codex 回调、进度和密文前的凭据仅走对应 Agent 私有请求', 
   });
   expect(() => host.submitCodex(requestId, 'late')).toThrow();
 });
+
+it('停止超过宽限期仍无响应时回收失联 Agent，拒绝所有在途任务，重连只通知一次', async () => {
+  vi.useFakeTimers();
+  try {
+    const first = new Worker(),
+      next = new Worker();
+    const notify = vi.fn();
+    const host = new Host(
+      vi.fn().mockReturnValueOnce(first).mockReturnValue(next),
+      notify,
+      1000,
+    );
+    for (const worker of [first, next])
+      worker.postMessage.mockImplementation((cmd) => {
+        if (cmd.type === 'ping')
+          worker.emit('message', { type: 'pong', requestId: cmd.requestId });
+      });
+    const ready = host.health();
+    first.emit('message', { type: 'ready' });
+    await ready;
+    const cancel = new AbortController();
+    const a = crypto.randomUUID();
+    const result = Promise.allSettled([
+      host.chat(
+        { type: 'chat-history', dir: 'a', requestId: a },
+        cancel.signal,
+      ),
+      host.chat({
+        type: 'chat-history',
+        dir: 'b',
+        requestId: crypto.randomUUID(),
+      }),
+    ]);
+    cancel.abort();
+    expect(first.postMessage).toHaveBeenLastCalledWith({
+      type: 'chat-stop',
+      requestId: a,
+    });
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(first.kill).toHaveBeenCalledOnce();
+    expect((await result).map((r) => r.status)).toEqual([
+      'rejected',
+      'rejected',
+    ]);
+    const connected = host.health();
+    next.emit('message', { type: 'ready' });
+    await connected;
+    await host.health();
+    expect(notify.mock.calls).toEqual([
+      [{ type: 'offline' }],
+      [{ type: 'online' }],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

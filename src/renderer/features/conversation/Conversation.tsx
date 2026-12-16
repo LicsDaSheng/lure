@@ -172,17 +172,26 @@ export function Conversation({
           ))}
           {run && (
             <>
-              <article className="chat-message user">
-                <h3>你</h3>
-                <div>{run.text}</div>
-              </article>
+              {!run.action && (
+                <article className="chat-message user">
+                  <h3>你</h3>
+                  <div>{run.text}</div>
+                </article>
+              )}
               {run.records?.map((message) => (
                 <Message key={message.id} message={message} />
               ))}
               <article className="chat-message assistant">
                 <h3>{choice?.modelId}</h3>
                 <div>
-                  {run.partial || (run.stopping ? '正在停止…' : '正在生成…')}
+                  {run.partial ||
+                    (run.stopping
+                      ? '正在停止…'
+                      : run.action === 'discard'
+                        ? '正在放弃任务…'
+                        : run.action === 'resume'
+                          ? '正在恢复…'
+                          : '正在生成…')}
                 </div>
               </article>
             </>
@@ -210,8 +219,28 @@ export function Conversation({
         {!run && snapshot?.state === 'aborted' && (
           <p role="status">已停止生成。</p>
         )}
-        {snapshot?.state === 'recovery' && (
-          <p role="alert">检测到未完成的任务，已暂停发送以避免重复执行。</p>
+        {!run && snapshot?.state === 'recovery' && (
+          <div className="model-actions">
+            <p role="alert">
+              任务意外中断。请先核查文件和命令结果，恢复可能重复执行操作。放弃不会撤销已有更改。
+            </p>
+            <button
+              type="button"
+              className="model-button"
+              disabled={!snapshot.choice || !snapshot.recoveryId}
+              onClick={() => void chat.recover(projectId, 'resume')}
+            >
+              恢复任务{snapshot.choice ? `（${snapshot.choice.modelId}）` : ''}
+            </button>
+            <button
+              type="button"
+              className="model-button"
+              disabled={!snapshot.recoveryId}
+              onClick={() => void chat.recover(projectId, 'discard')}
+            >
+              放弃任务
+            </button>
+          </div>
         )}
         {!options.length ? (
           <button className="chat-configure" type="button" onClick={configure}>
@@ -329,7 +358,7 @@ export function Conversation({
                 aria-label="停止生成"
                 className="chat-submit"
                 type="button"
-                disabled={run.stopping}
+                disabled={run.stopping || run.action === 'discard'}
                 onClick={() => void chat.stop(projectId)}
               >
                 <Square size={16} aria-hidden="true" />

@@ -15,6 +15,7 @@ import {
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import {
   type ChatProgress,
+  type ChatProvider,
   type ChatSnapshot,
   levelsFor,
   type ProjectContext,
@@ -43,7 +44,7 @@ export function capabilities(): ThinkingCatalog {
   };
 }
 
-function chatModels({ provider, modelId, thinking }: Turn) {
+function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
   if (!levelsFor(capabilities(), provider.kind, modelId).includes(thinking))
     throw Error('不支持该思考强度');
   const models = createModels();
@@ -117,21 +118,140 @@ async function transcript(
   };
 }
 
+type Session = Awaited<ReturnType<typeof openHarness>>;
+async function pendingId(harness: Session) {
+  const { tasks, submissions } = await harness.inspect(ctx);
+  const submission = submissions[0];
+  if (submission) return `submission:${submission.id}`;
+  const task = tasks[0];
+  return task ? `task:${task.record.id}` : undefined;
+}
 export async function readChat(dir: string) {
   const harness = await openHarness(dir, { models: createModels() }, true);
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
     if (!root) throw Error('会话缺失');
-    const pending = await harness.inspect(ctx);
-    return await transcript(
-      root,
-      pending.tasks.length || pending.submissions.length ? 'recovery' : 'idle',
-    );
+    const recoveryId = await pendingId(harness);
+    return {
+      ...(await transcript(root, recoveryId ? 'recovery' : 'idle')),
+      recoveryId,
+    };
   } finally {
     await harness.close(ctx);
   }
 }
 
+async function watchProgress(
+  root: Conversation,
+  signal: AbortSignal,
+  progress: (frame: ChatProgress) => void,
+  includeTools: boolean,
+  shown = new Set<string>(),
+) {
+  const watch = await root.watch(ctx, { min: 100, max: 200 });
+  let previousPartial = '';
+  let previousRecords = '[]';
+  watch.start(async (call) => {
+    if (call.kind !== 'value' || signal.aborted) return;
+    const live = call.value.docs['pi.live'] as LiveState | undefined;
+    const partial = live?.generation?.message?.content
+      ?.map((part) => (part.type === 'text' ? part.text : ''))
+      .join('');
+    if (!live?.run) return;
+    const entries = call.value.entries;
+    const start = entries.findLastIndex((entry) => entry.kind === 'lure.input');
+    const records = includeTools
+      ? projectEntries(entries.slice(start + 1), live).messages.filter(
+          (m) => !shown.has(m.id),
+        )
+      : [];
+    // 正文逐字更新时不重复向渲染层发送已经展示的文件预览。
+    const key = JSON.stringify(records);
+    const changed = key !== previousRecords;
+    if (!changed && (partial ?? '') === previousPartial) return;
+    previousPartial = partial ?? '';
+    previousRecords = key;
+    progress({ partial: previousPartial, ...(changed && { records }) });
+  });
+  return watch;
+}
+// 确认只针对用户看到的那次中断；放弃不需要模型凭据，也不先启动调度。
+export async function recoverChat(
+  dir: string,
+  recoveryId: string,
+  action: 'resume' | 'discard',
+  signal: AbortSignal,
+  project?: ProjectContext,
+  provider?: ChatProvider,
+  progress?: (frame: ChatProgress) => void,
+) {
+  const snapshot = await readChat(dir);
+  if (snapshot.recoveryId !== recoveryId) throw Error('恢复状态已变化');
+  const choice = snapshot.choice;
+  if (
+    action === 'resume' &&
+    (!choice || !provider || provider.id !== choice.providerId)
+  )
+    throw Error('原模型不可用');
+  const source =
+    action === 'resume' && provider && choice
+      ? chatModels({ ...choice, provider })
+      : { models: createModels() };
+  const harness = await openHarness(
+    dir,
+    source,
+    false,
+    true,
+    project,
+    action === 'resume',
+  );
+  try {
+    const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
+    if (!root || (await pendingId(harness)) !== recoveryId)
+      throw Error('恢复状态已变化');
+    signal.throwIfAborted();
+    if (action === 'discard') {
+      await root.abort(ctx, { background: true });
+      if (await pendingId(harness)) throw Error('未能放弃任务');
+      return await transcript(root, 'aborted');
+    }
+    const watch = progress
+      ? await watchProgress(
+          root,
+          signal,
+          progress,
+          !!project,
+          new Set(snapshot.messages.map((m) => m.id)),
+        )
+      : undefined;
+    const abort = () => void root.abort(ctx).catch(() => {});
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const { submissions } = await harness.inspect(ctx);
+      const submission = submissions[0]
+        ? await harness.submission(submissions[0].id, ctx)
+        : undefined;
+      signal.throwIfAborted();
+      harness.resume();
+      const result = await submission?.wait(ctx);
+      await harness.waitForIdle(ctx);
+      if (await pendingId(harness)) throw Error('仍有待恢复任务');
+      return await transcript(
+        root,
+        !result || result.status === 'done'
+          ? 'idle'
+          : result.reason === 'aborted'
+            ? 'aborted'
+            : 'failed',
+      );
+    } finally {
+      signal.removeEventListener('abort', abort);
+      await watch?.stop();
+    }
+  } finally {
+    await harness.close(ctx);
+  }
+}
 export async function sendChat(
   dir: string,
   input: Turn,
@@ -163,31 +283,7 @@ export async function sendChat(
       },
       ctx,
     );
-    const watch = await root.watch(ctx, { min: 100, max: 200 });
-    let previousPartial = '';
-    let previousRecords = '[]';
-    watch.start(async (call) => {
-      if (call.kind !== 'value' || signal.aborted) return;
-      const live = call.value.docs['pi.live'] as LiveState | undefined;
-      const partial = live?.generation?.message?.content
-        ?.map((part) => (part.type === 'text' ? part.text : ''))
-        .join('');
-      if (!live?.run) return;
-      const entries = call.value.entries;
-      const start = entries.findLastIndex(
-        (entry) => entry.kind === 'lure.input',
-      );
-      const records = project
-        ? projectEntries(entries.slice(start + 1), live).messages
-        : [];
-      // 正文逐字更新时不重复向渲染层发送已经展示的文件预览。
-      const key = JSON.stringify(records);
-      const changed = key !== previousRecords;
-      if (!changed && (partial ?? '') === previousPartial) return;
-      previousPartial = partial ?? '';
-      previousRecords = key;
-      progress({ partial: previousPartial, ...(changed && { records }) });
-    });
+    const watch = await watchProgress(root, signal, progress, !!project);
     const abort = () => {
       void root.abort(ctx).catch(() => {});
     };

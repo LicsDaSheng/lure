@@ -282,9 +282,11 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
     }
     const event = (content: string, stop: boolean) =>
       `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: body.model, created: 1, choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: stop ? 'stop' : null }] })}\n\n`;
-    res.write(event(`来自 ${body.model}`, false));
+    res.write(
+      event(received.length === 7 ? '恢复输出' : `来自 ${body.model}`, false),
+    );
     complete = () => res.end(`${event(' 的回答', true)}data: [DONE]\n\n`);
-    if (received.length > 1) complete();
+    if (received.length > 1 && received.length <= 4) complete();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -421,6 +423,55 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await second.click();
       await expect(page.getByText('已读取', { exact: true })).toBeVisible();
       expect(received).toHaveLength(4);
+      // 同一个 Agent 上同时中断两个会话，核查历史不得自行重放。
+      for (const text of ['并行甲', '并行乙']) {
+        await plus.click();
+        await input.fill(text);
+        await input.press('Enter');
+        await expect(
+          page.getByText('来自 chat-b', { exact: true }),
+        ).toBeVisible();
+      }
+      await page.reload();
+      await expect(
+        page.getByText('来自 chat-b', { exact: true }),
+      ).toBeVisible();
+      const a = sidebar.getByRole('button', { name: /并行甲/ });
+      await a.click();
+      await expect(
+        page.getByText('来自 chat-b', { exact: true }),
+      ).toBeVisible();
+      const pid = await app.evaluate(
+        ({ app }) =>
+          app.getAppMetrics().find((m) => m.name === 'Lure Agent')?.pid,
+      );
+      if (!pid) throw Error('未找到 Agent');
+      process.kill(pid, 'SIGKILL');
+      const discard = page.getByRole('button', { name: '放弃任务' });
+      await expect(discard).toBeVisible({ timeout: 15000 });
+      expect(received).toHaveLength(6);
+      await expect(page.getByText('离线验证成功')).toBeVisible();
+      await discard.click();
+      await expect(page.getByText('已停止生成。')).toBeVisible();
+      await sidebar.getByRole('button', { name: /并行乙/ }).click();
+      const resume = page.getByRole('button', { name: /恢复任务/ });
+      await expect(resume).toBeVisible();
+      expect(received).toHaveLength(6);
+      await resume.click();
+      await expect(page.getByText('恢复输出', { exact: true })).toBeVisible();
+      complete();
+      await expect(
+        page.getByText('恢复输出 的回答', { exact: true }),
+      ).toBeVisible();
+      expect(received).toHaveLength(7);
+      expect(
+        received[6]?.messages
+          .filter((m) => m.role === 'user')
+          .map((m) => m.content),
+      ).toEqual(['并行乙']);
+      await a.click();
+      await expect(discard).toHaveCount(0);
+      expect(received).toHaveLength(7);
     } finally {
       complete();
       await app.close();

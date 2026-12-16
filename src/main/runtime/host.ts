@@ -16,7 +16,7 @@ type CodexReply = Extract<WorkerReply, { type: `codex-${string}` }>;
 type ChatReply = Extract<WorkerReply, { type: `chat-${string}` }>;
 type ChatRequest = Extract<
   WorkerCommand,
-  { type: 'chat-send' | 'chat-history' | 'chat-levels' }
+  { type: 'chat-send' | 'chat-recover' | 'chat-history' | 'chat-levels' }
 >;
 type ChatValue = Extract<ChatReply, { type: 'chat-result' }>['value'];
 
@@ -26,9 +26,11 @@ interface Worker {
   postMessage(data: unknown): void;
   kill(): unknown;
 }
+export class SessionStorageError extends Error {}
 export class Host {
   private worker?: Worker;
   private ready = false;
+  private offline = false;
   private pending = new Map<
     string,
     { resolve: () => void; reject: () => void }
@@ -59,7 +61,10 @@ export class Host {
     this.codexPending.clear();
     for (const task of this.chats.values()) task.fail();
     this.chats.clear();
-    if (!this.closing) this.notify({ type: 'offline' });
+    if (!this.closing) {
+      this.offline = true;
+      this.notify({ type: 'offline' });
+    }
   }
   private connect() {
     const worker = this.start();
@@ -77,6 +82,10 @@ export class Host {
         if (this.proxyChange?.id === reply.requestId)
           this.proxyChange.finish(reply.ok);
       } else if (reply.type === 'pong' && this.ready) {
+        if (this.offline && this.pending.has(reply.requestId)) {
+          this.offline = false;
+          this.notify({ type: 'online' });
+        }
         this.pending.get(reply.requestId)?.resolve();
         this.pending.delete(reply.requestId);
       } else if (
@@ -179,19 +188,29 @@ export class Host {
         clear();
         reject(Error('会话操作未完成'));
       };
+      let stopping = false;
+      const unresponsive = () => {
+        if (worker !== this.worker) return;
+        // 失联的写入者未释放前不能再开该库，所有在途会话都按结果未知处理。
+        this.disconnect(worker);
+        worker.kill();
+      };
       const stop = () => {
+        if (stopping) return;
+        stopping = true;
+        clearTimeout(timer);
+        timer = setTimeout(unresponsive, this.timeout);
         try {
           worker.postMessage({ type: 'chat-stop', requestId });
         } catch {
-          fail();
+          unresponsive();
         }
       };
-      const timer = setTimeout(
-        () => {
-          stop();
-          fail();
-        },
-        cmd.type === 'chat-send' ? 600_000 : 30_000,
+      let timer = setTimeout(
+        stop,
+        cmd.type === 'chat-send' || cmd.type === 'chat-recover'
+          ? 600_000
+          : 30_000,
       );
       signal?.addEventListener('abort', stop, { once: true });
       this.chats.set(requestId, {
@@ -202,8 +221,12 @@ export class Host {
               partial: frame.partial,
               ...(frame.records && { records: frame.records }),
             });
-          else if (frame.type === 'chat-failed') fail();
-          else {
+          else if (frame.type === 'chat-failed') {
+            if (frame.reason === 'storage') {
+              clear();
+              reject(new SessionStorageError());
+            } else fail();
+          } else {
             clear();
             resolve(frame.value);
           }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { events } from './constants';
 
-const status = z.strictObject({ type: z.literal('offline') });
+const status = z.strictObject({ type: z.enum(['offline', 'online']) });
 export type Status = z.infer<typeof status>;
 type Listener = (event: unknown, value: unknown) => void;
 export function subscribe(

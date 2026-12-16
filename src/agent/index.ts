@@ -1,7 +1,8 @@
 import { setGlobalProxyFromEnv } from 'node:http';
+import type { ChatProgress } from '../shared/chat';
 import { workerCommand } from '../shared/ipc';
 import { proxyRuntime, proxySettings } from '../shared/proxy';
-import { capabilities, readChat, sendChat } from './chat';
+import { capabilities, readChat, recoverChat, sendChat } from './chat';
 import { codex } from './codex';
 import { probe } from './runtime';
 
@@ -54,7 +55,11 @@ async function start() {
         requestId: cmd.requestId,
         value: capabilities(),
       });
-    else if (cmd.type === 'chat-send' || cmd.type === 'chat-history') {
+    else if (
+      cmd.type === 'chat-recover' ||
+      cmd.type === 'chat-send' ||
+      cmd.type === 'chat-history'
+    ) {
       const { dir, requestId } = cmd;
       if (writers.has(dir) || jobs.has(requestId)) {
         port.postMessage({ type: 'chat-failed', requestId });
@@ -62,27 +67,38 @@ async function start() {
       }
       const cancel = new AbortController();
       writers.add(dir);
+      const progress = (frame: ChatProgress) =>
+        port.postMessage({ type: 'chat-progress', requestId, ...frame });
       const run = async () => {
         try {
           const value =
             cmd.type === 'chat-history'
               ? await readChat(dir)
-              : await sendChat(
-                  dir,
-                  cmd.input,
-                  cancel.signal,
-                  (frame) =>
-                    port.postMessage({
-                      type: 'chat-progress',
-                      requestId,
-                      ...frame,
-                    }),
-                  cmd.existing,
-                  cmd.project,
-                );
+              : cmd.type === 'chat-recover'
+                ? await recoverChat(
+                    dir,
+                    cmd.recoveryId,
+                    cmd.action,
+                    cancel.signal,
+                    cmd.project,
+                    cmd.provider,
+                    progress,
+                  )
+                : await sendChat(
+                    dir,
+                    cmd.input,
+                    cancel.signal,
+                    progress,
+                    cmd.existing,
+                    cmd.project,
+                  );
           port.postMessage({ type: 'chat-result', requestId, value });
         } catch {
-          port.postMessage({ type: 'chat-failed', requestId });
+          port.postMessage({
+            type: 'chat-failed',
+            requestId,
+            ...(cmd.type === 'chat-history' && { reason: 'storage' }),
+          });
         } finally {
           writers.delete(dir);
           jobs.delete(requestId);

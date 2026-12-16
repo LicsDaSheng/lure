@@ -4,17 +4,22 @@ import { z } from 'zod';
 import {
   type ChatProgress,
   type ChatSnapshot,
+  type chatEvent,
   chatSnapshot,
   levelsFor,
+  type RecoveryInput,
   type SendInput,
   thinkingCatalog,
 } from '../../shared/chat';
 import { ModelFailure } from '../models/discovery';
 import type { ModelService } from '../models/service';
 import type { Projects, Sessions } from '../repositories';
-import type { Host } from '../runtime/host';
+import { type Host, SessionStorageError } from '../runtime/host';
 
+type Operation = (SendInput & { runId: string }) | RecoveryInput;
 type Job = {
+  projectId: string;
+  view?: ChatSnapshot;
   runId?: string;
   cancel: AbortController;
   done: Promise<ChatSnapshot>;
@@ -28,9 +33,7 @@ export class ChatService {
     private sessions: Sessions,
     private models: ModelService,
     private host: Host,
-    private notify: (
-      frame: ChatProgress & { projectId: string; runId: string },
-    ) => void,
+    private notify: (frame: z.infer<typeof chatEvent>) => void,
   ) {}
   private async project(projectId: string) {
     const projectRoot = this.projects
@@ -53,18 +56,27 @@ export class ChatService {
   list() {
     return this.sessions.summaries();
   }
-  async history(projectId: string, sessionId?: string | null) {
-    const job = this.jobs.get(projectId);
-    if (job && sessionId !== undefined) throw new ModelFailure('busy');
-    return job?.done ?? this.start(projectId, undefined, sessionId);
+  async history(
+    projectId: string,
+    sessionId?: string | null,
+    waitFor?: string,
+  ) {
+    return this.start(projectId, sessionId, undefined, waitFor);
   }
   send(params: SendInput & { runId: string }) {
-    if (this.jobs.has(params.projectId)) throw new ModelFailure('busy');
-    return this.start(params.projectId, params, params.sessionId);
+    return this.start(params.projectId, params.sessionId, params);
   }
-  stop(projectId: string, runId: string) {
-    const job = this.jobs.get(projectId);
-    if (job?.runId === runId) job.cancel.abort();
+  recover(params: RecoveryInput) {
+    return this.start(params.projectId, params.sessionId, params);
+  }
+  stop(projectId: string, runId: string, sessionId?: string) {
+    for (const [id, job] of this.jobs)
+      if (
+        (!sessionId || sessionId === id) &&
+        job.projectId === projectId &&
+        job.runId === runId
+      )
+        job.cancel.abort();
   }
   close() {
     this.closed = true;
@@ -72,55 +84,172 @@ export class ChatService {
   }
   private start(
     projectId: string,
-    params?: SendInput & { runId: string },
     sessionId?: string | null,
-  ) {
+    params?: Operation,
+    waitFor?: string,
+  ): Promise<ChatSnapshot> {
     if (this.closed || !this.projects.list().some((p) => p.id === projectId))
       throw new ModelFailure('invalid');
-    const cancel = new AbortController();
-    const done = this.execute(
-      projectId,
-      cancel.signal,
-      params,
-      sessionId,
-    ).finally(() => this.jobs.delete(projectId));
-    this.jobs.set(projectId, { runId: params?.runId, done, cancel });
-    return done;
-  }
-  private async execute(
-    projectId: string,
-    signal: AbortSignal,
-    params?: SendInput & { runId: string },
-    sessionId?: string | null,
-  ): Promise<ChatSnapshot> {
     const previous =
       sessionId === null ? undefined : this.sessions.get(projectId, sessionId);
     if (sessionId && !previous) throw new ModelFailure('invalid');
     if (!previous && !params)
-      return { sessionId: null, messages: [], state: 'idle', truncated: false };
-    const id = previous ? z.uuid().parse(previous.id) : crypto.randomUUID();
-    const dir = join(this.root, 'sessions', id);
-    if (previous) {
+      return Promise.resolve({
+        sessionId: null,
+        messages: [],
+        state: 'idle',
+        truncated: false,
+      });
+    // 首次发送沿用已通过协议校验的运行 UUID，界面在首次增量前即可切换回来。
+    const id = z.uuid().parse(previous?.id ?? params?.runId);
+    const job = this.jobs.get(id);
+    if (job && !params && job.projectId === projectId) {
+      if (!job.view?.active || waitFor === job.runId) return job.done;
+      return Promise.resolve({
+        ...job.view,
+        active: { ...job.view.active, stopping: job.cancel.signal.aborted },
+      });
+    }
+    if (
+      job ||
+      (params && [...this.jobs.values()].some((j) => j.runId === params.runId))
+    )
+      throw new ModelFailure('busy');
+    const cancel = new AbortController();
+    const view: ChatSnapshot | undefined = params
+      ? {
+          sessionId: id,
+          messages: [],
+          state: 'idle',
+          truncated: false,
+          active: {
+            id: params.runId,
+            text: 'text' in params ? params.text : '',
+            action: 'action' in params ? params.action : undefined,
+            partial: '',
+            sequence: 0,
+            stopping: false,
+          },
+        }
+      : undefined;
+    const done = this.execute(
+      projectId,
+      id,
+      cancel.signal,
+      previous,
+      params,
+      view,
+    ).finally(() => this.jobs.delete(id));
+    this.jobs.set(id, { projectId, view, runId: params?.runId, done, cancel });
+    return done;
+  }
+  private async inspect(
+    id: string,
+    dir: string,
+    previous: NonNullable<ReturnType<Sessions['get']>>,
+    signal: AbortSignal,
+  ) {
+    try {
       if (
         previous.location !== `sessions/${id}` ||
-        !(await lstat(dir)).isDirectory() ||
-        !(await lstat(join(dir, 'session.sqlite'))).isFile()
+        !(await lstat(dir)).isDirectory()
       )
+        throw new SessionStorageError();
+      const file = await lstat(join(dir, 'session.sqlite'));
+      if (!file.isFile() || !file.size) throw new SessionStorageError();
+      const value = await this.host.chat(
+        { type: 'chat-history', requestId: crypto.randomUUID(), dir },
+        signal,
+      );
+      signal.throwIfAborted();
+      const snapshot = chatSnapshot.parse(value);
+      if (previous.status !== 'ready') this.sessions.reconcile(id, 'ready');
+      return { ...snapshot, sessionId: id };
+    } catch (error) {
+      // 握手或传输失败不能推断会话库损坏。
+      if (
+        error instanceof SessionStorageError ||
+        (error instanceof Error && 'code' in error)
+      ) {
+        if (!this.closed && !signal.aborted)
+          this.sessions.reconcile(id, 'failed');
         throw new ModelFailure('storage');
+      }
+      throw new ModelFailure('unavailable');
     }
-    signal.throwIfAborted();
+  }
+  private async resolvePending(
+    dir: string,
+    snapshot: ChatSnapshot,
+    params: RecoveryInput,
+    signal: AbortSignal,
+    progress: (frame: ChatProgress) => void,
+  ) {
+    const { projectId, sessionId, recoveryId, action } = params;
+    if (snapshot.state !== 'recovery' || snapshot.recoveryId !== recoveryId)
+      throw new ModelFailure('invalid');
+    const choice = snapshot.choice;
+    const resume = action === 'resume';
+    if (resume && !choice) throw new ModelFailure('invalid');
+    const project = resume ? await this.project(projectId) : undefined;
+    const provider =
+      resume && choice
+        ? await this.models.forChat(choice.providerId, choice.modelId)
+        : undefined;
+    const result = await this.host.chat(
+      {
+        type: 'chat-recover',
+        requestId: crypto.randomUUID(),
+        dir,
+        action,
+        recoveryId,
+        project,
+        provider,
+      },
+      signal,
+      progress,
+    );
+    return { ...chatSnapshot.parse(result), sessionId };
+  }
+  private async execute(
+    projectId: string,
+    id: string,
+    signal: AbortSignal,
+    previous: ReturnType<Sessions['get']>,
+    params?: Operation,
+    view?: ChatSnapshot,
+  ): Promise<ChatSnapshot> {
+    const dir = join(this.root, 'sessions', id);
     const requestId = crypto.randomUUID();
-    if (!params)
-      return {
-        ...chatSnapshot.parse(
-          await this.host.chat(
-            { type: 'chat-history', requestId, dir },
-            signal,
-          ),
-        ),
-        sessionId: id,
-      };
-    const { modelId, thinking, text, runId, providerId } = params;
+    const snapshot = previous
+      ? await this.inspect(id, dir, previous, signal)
+      : undefined;
+    if (snapshot && view) Object.assign(view, snapshot);
+    if (!params) {
+      if (!snapshot) throw new ModelFailure('invalid');
+      return snapshot;
+    }
+    const progress: (frame: ChatProgress) => void = (frame) => {
+      const active = view?.active;
+      if (!this.closed && !signal.aborted && active) {
+        active.partial = frame.partial;
+        if (frame.records) active.records = frame.records;
+        this.notify({
+          projectId,
+          sessionId: id,
+          runId: params.runId,
+          sequence: ++active.sequence,
+          ...frame,
+        });
+      }
+    };
+    if ('action' in params) {
+      if (!snapshot) throw new ModelFailure('invalid');
+      return this.resolvePending(dir, snapshot, params, signal, progress);
+    }
+    if (snapshot?.state === 'recovery') throw new ModelFailure('recovery');
+    const { modelId, thinking, text, providerId } = params;
+    if (view) view.choice = { modelId, thinking, providerId };
     const project = await this.project(projectId);
     const catalog = await this.levels();
     signal.throwIfAborted();
@@ -129,6 +258,7 @@ export class ChatService {
       throw new ModelFailure('invalid');
     signal.throwIfAborted();
     if (!previous) {
+      // 排他保留目录，不能把无索引的历史目录绑定到新项目。
       await mkdir(dir, { mode: 0o700 });
       signal.throwIfAborted();
       this.sessions.create(
@@ -138,6 +268,7 @@ export class ChatService {
       );
     }
     try {
+      signal.throwIfAborted();
       const value = await this.host.chat(
         {
           type: 'chat-send',
@@ -148,10 +279,7 @@ export class ChatService {
           input: { provider, modelId, thinking, text },
         },
         signal,
-        (frame) => {
-          if (!this.closed && !signal.aborted)
-            this.notify({ projectId, runId, ...frame });
-        },
+        progress,
       );
       const snapshot = chatSnapshot.parse(value);
       if (!this.closed) this.sessions.mark(id, 'ready');

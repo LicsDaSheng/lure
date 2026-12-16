@@ -24,6 +24,7 @@ const proxyBridge: Bridge['proxy'] = {
 const chatBridge = (): Bridge['chat'] => ({
   list: async () => [],
   history: async () => ({ messages: [], state: 'idle', truncated: false }),
+  recover: vi.fn(),
   send: vi.fn(),
   levels: async () => ({ levels: [] }),
   stop: vi.fn(),

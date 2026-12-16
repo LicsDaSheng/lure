@@ -51,9 +51,9 @@ export function App() {
   useEffect(() => {
     let active = true;
     setStatus(attempt ? '正在重连' : '正在验证');
-    const off = window.lure.agent.subscribe(() => {
-      active = false;
-      setStatus('连接中断');
+    const off = window.lure.agent.subscribe(({ type }) => {
+      active = type === 'online';
+      setStatus(active ? '离线验证成功' : '连接中断');
     });
     window.lure.system
       .health()

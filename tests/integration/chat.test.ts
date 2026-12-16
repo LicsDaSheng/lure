@@ -214,3 +214,82 @@ test('Codex 使用已授权凭据和选择的模型调用 Responses 接口', asy
     vi.unstubAllGlobals();
   }
 });
+
+test.each(['resume', 'discard'] as const)(
+  '中断后只读检查，确认 %s 不重复提交',
+  async (action) => {
+    const { BACKGROUND_CONTEXT: ctx } = await import(
+      '@earendil-works/chord/context'
+    );
+    const { openHarness } = await import('../../src/agent/sessions');
+    const { recoverChat } = await import('../../src/agent/chat');
+    const { createModels } = await import('@earendil-works/pi-ai/models');
+    const dir = temp();
+    const choice = {
+      providerId: crypto.randomUUID(),
+      modelId: 'fixture',
+      thinking: 'off' as const,
+    };
+    const provider = {
+      id: choice.providerId,
+      kind: 'openai_compatible' as const,
+      key: 'test',
+      baseUrl: 'https://fixture.invalid/v1',
+    };
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(
+          `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '恢复完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+      );
+    vi.stubGlobal('fetch', request);
+    try {
+      const harness = await openHarness(dir, { models: createModels() }, false);
+      const root = await harness.root(ctx, {
+        agent: { model: { provider: provider.id, modelId: 'fixture' } },
+      });
+      await root.submit(
+        {
+          type: 'input',
+          content: '只发送一次',
+          entry: { kind: 'lure.input', data: choice },
+        },
+        ctx,
+      );
+      await harness.close(ctx);
+      const pending = await readChat(dir);
+      expect(pending.state).toBe('recovery');
+      expect(pending.recoveryId).toBeTruthy();
+      const signal = new AbortController().signal;
+      await expect(
+        sendChat(
+          dir,
+          { provider, modelId: 'fixture', thinking: 'off', text: '另发' },
+          signal,
+          () => {},
+          true,
+        ),
+      ).rejects.toThrow('待恢复');
+      await expect(
+        recoverChat(dir, 'stale', action, signal, undefined, provider),
+      ).rejects.toThrow();
+      expect(request).not.toHaveBeenCalled();
+      const result = await recoverChat(
+        dir,
+        pending.recoveryId ?? '',
+        action,
+        signal,
+        undefined,
+        action === 'resume' ? provider : undefined,
+      );
+      expect(result.state).toBe(action === 'resume' ? 'idle' : 'aborted');
+      expect(request).toHaveBeenCalledTimes(action === 'resume' ? 1 : 0);
+      expect((await readChat(dir)).state).toBe('idle');
+      expect(result.messages.filter((m) => m.role === 'user')).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

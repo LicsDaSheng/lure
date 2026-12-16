@@ -3,8 +3,11 @@ import {
   type ChatSnapshot,
   type chatEvent,
   chatProgress,
+  chatProvider,
   chatSnapshot,
   projectContext,
+  type RecoveryInput,
+  recoveryInput,
   type SendInput,
   type SessionList,
   sendInput,
@@ -64,7 +67,10 @@ export const command = z.discriminatedUnion('op', [
   z.strictObject({
     requestId,
     op: z.literal('chat.history'),
-    params: projectTarget.extend({ sessionId: sessionTarget }),
+    params: projectTarget.extend({
+      sessionId: sessionTarget,
+      waitFor: z.uuid().optional(),
+    }),
   }),
   z.strictObject({
     requestId,
@@ -73,8 +79,16 @@ export const command = z.discriminatedUnion('op', [
   }),
   z.strictObject({
     requestId,
+    op: z.literal('chat.recover'),
+    params: recoveryInput,
+  }),
+  z.strictObject({
+    requestId,
     op: z.literal('chat.stop'),
-    params: projectTarget.extend({ runId: z.uuid() }),
+    params: projectTarget.extend({
+      runId: z.uuid(),
+      sessionId: z.uuid().optional(),
+    }),
   }),
   z.strictObject({ requestId, op: z.literal('chat.levels') }),
   z.strictObject({ requestId, op: z.literal('projects.list') }),
@@ -147,9 +161,11 @@ export interface Bridge {
     history(
       projectId: string,
       sessionId?: string | null,
+      waitFor?: string,
     ): Promise<ChatSnapshot>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
-    stop(projectId: string, runId: string): Promise<void>;
+    recover(input: RecoveryInput): Promise<ChatSnapshot>;
+    stop(projectId: string, runId: string, sessionId?: string): Promise<void>;
     levels(): Promise<ThinkingCatalog>;
     subscribe(fn: (frame: z.infer<typeof chatEvent>) => void): () => void;
   };
@@ -199,6 +215,15 @@ export const workerCommand = z.discriminatedUnion('type', [
     project: projectContext.required(),
     existing: z.boolean(),
   }),
+  z.strictObject({
+    type: z.literal('chat-recover'),
+    requestId,
+    dir: z.string().min(1),
+    action: recoveryInput.shape.action,
+    recoveryId: recoveryInput.shape.recoveryId,
+    project: projectContext.required().optional(),
+    provider: chatProvider.optional(),
+  }),
   z.strictObject({ type: z.literal('chat-stop'), requestId }),
   z.strictObject({ type: z.literal('chat-levels'), requestId }),
   z.strictObject({ type: z.literal('close') }),
@@ -233,7 +258,11 @@ export const workerReply = z.discriminatedUnion('type', [
     requestId,
     value: z.union([chatSnapshot, thinkingCatalog]),
   }),
-  z.strictObject({ type: z.literal('chat-failed'), requestId }),
+  z.strictObject({
+    type: z.literal('chat-failed'),
+    requestId,
+    reason: z.literal('storage').optional(),
+  }),
   z.strictObject({
     type: z.literal('codex-browser'),
     requestId,

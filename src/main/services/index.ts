@@ -33,13 +33,20 @@ export function service(
         return chat.list();
       case 'chat.history':
         if (!chat) throw new ModelFailure('unavailable');
-        return chat.history(cmd.params.projectId, cmd.params.sessionId);
+        return chat.history(
+          cmd.params.projectId,
+          cmd.params.sessionId,
+          cmd.params.waitFor,
+        );
       case 'chat.send':
         if (!chat) throw new ModelFailure('unavailable');
         return chat.send(cmd.params);
+      case 'chat.recover':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.recover(cmd.params);
       case 'chat.stop':
         if (!chat) throw new ModelFailure('unavailable');
-        chat.stop(cmd.params.projectId, cmd.params.runId);
+        chat.stop(cmd.params.projectId, cmd.params.runId, cmd.params.sessionId);
         return null;
       case 'chat.levels':
         if (!chat) throw new ModelFailure('unavailable');

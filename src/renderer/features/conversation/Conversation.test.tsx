@@ -42,6 +42,7 @@ function setup() {
   const send = vi.fn<Bridge['chat']['send']>();
   const stop = vi.fn<Bridge['chat']['stop']>().mockResolvedValue(undefined);
   const bridge: Bridge['chat'] = {
+    recover: vi.fn(),
     list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     levels: async () => ({
@@ -144,14 +145,26 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
     target: { value: '未发送的草稿' },
   });
   act(() => {
-    emit({ projectId, runId, partial: '项目一输出' });
-    emit({ projectId, runId: '旧请求', partial: '无效输出' });
+    emit({
+      projectId,
+      sessionId: runId,
+      sequence: 1,
+      runId,
+      partial: '项目一输出',
+    });
+    emit({
+      projectId,
+      sessionId: runId,
+      sequence: 2,
+      runId: '旧请求',
+      partial: '无效输出',
+    });
   });
   expect(screen.queryByText('项目一输出')).toBeNull();
   switchTo(projectId);
   expect(screen.getByText('项目一输出')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: '停止生成' }));
-  expect(stop).toHaveBeenCalledWith(projectId, runId);
+  expect(stop).toHaveBeenCalledWith(projectId, runId, runId);
   expect(screen.queryByText('已停止生成。')).toBeNull();
   finish({
     state: 'aborted',
@@ -196,6 +209,8 @@ test('默认展示工具状态、受限预览和最终结果', async () => {
   act(() =>
     emit({
       projectId,
+      sessionId: sent?.runId ?? '',
+      sequence: 1,
       runId: sent?.runId ?? '',
       partial: '',
       records: [record],
@@ -219,4 +234,154 @@ test('默认展示工具状态、受限预览和最终结果', async () => {
   expect(
     screen.getByText('<script>文本</script>').closest('details')?.open,
   ).toBe(false);
+});
+
+test('同项目切换时保留两个运行，后台输出与终态只更新对应会话', async () => {
+  const { chat, projectId, send, emit } = setup();
+  await screen.findByText('开始对话');
+  function deferred() {
+    type Snapshot = Awaited<ReturnType<Bridge['chat']['send']>>;
+    let resolve: (result: Snapshot) => void = () => {};
+    const promise = new Promise<Snapshot>((done) => {
+      resolve = done;
+    });
+    return { resolve, promise };
+  }
+  const a = deferred(),
+    b = deferred();
+  send.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+  const choice = { providerId, modelId: 'first', thinking: 'off' as const };
+  await act(async () => {
+    chat.patch(projectId, { draft: '甲' });
+    void chat.send(projectId, choice);
+    const first = chat.store.getState().threads[projectId]?.sessionId;
+    expect(first).toBeTruthy();
+    await chat.selectSession(projectId, null);
+    chat.patch(projectId, { draft: '乙' });
+    void chat.send(projectId, choice);
+    expect(send).toHaveBeenCalledTimes(2);
+    const runId = send.mock.calls[0]?.[0].runId ?? '';
+    emit({
+      projectId,
+      sessionId: runId,
+      sequence: 1,
+      runId,
+      partial: '甲输出',
+    });
+    expect(chat.store.getState().threads[projectId]?.run?.partial).toBe('');
+    await chat.selectSession(projectId, first ?? null);
+    expect(chat.store.getState().threads[projectId]?.run?.partial).toBe(
+      '甲输出',
+    );
+    b.resolve({ state: 'idle', messages: [], truncated: false });
+    await b.promise;
+    expect(chat.store.getState().threads[projectId]?.run?.id).toBe(runId);
+    a.resolve({ state: 'idle', messages: [], truncated: false });
+    await a.promise;
+  });
+});
+
+test.each(['resume', 'discard'] as const)(
+  '待恢复时禁止发送，只有明确选择 %s 后才处置原任务',
+  async (action) => {
+    const { chat, projectId, send } = setup();
+    await screen.findByText('开始对话');
+    const sessionId = crypto.randomUUID();
+    const choice = { providerId, modelId: 'first', thinking: 'off' as const };
+    const recover = vi.mocked(window.lure.chat.recover).mockResolvedValue({
+      sessionId,
+      state: action === 'discard' ? 'aborted' : 'idle',
+      truncated: false,
+      messages: [],
+      choice,
+    });
+    act(() =>
+      chat.patch(projectId, {
+        sessionId,
+        choice,
+        draft: '保留草稿',
+        snapshot: {
+          sessionId,
+          state: 'recovery',
+          truncated: false,
+          messages: [],
+          choice,
+          recoveryId: 'submission:1',
+        },
+      }),
+    );
+    expect(screen.getByRole('alert').textContent).toContain('不会撤销');
+    fireEvent.keyDown(screen.getByLabelText('消息'), { key: 'Enter' });
+    expect(recover).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: action === 'resume' ? /恢复任务/ : /放弃任务/,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(recover).toHaveBeenCalledWith({
+      projectId,
+      sessionId,
+      runId: expect.any(String),
+      action,
+      recoveryId: 'submission:1',
+    });
+    expect(chat.store.getState().threads[projectId]?.draft).toBe('保留草稿');
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+test('重开运行会话接回增量，跳帧时只读补齐工具记录，忽略旧帧', async () => {
+  const { chat, projectId, emit } = setup();
+  await screen.findByText('开始对话');
+  const sessionId = crypto.randomUUID(),
+    runId = crypto.randomUUID();
+  const active = {
+    id: runId,
+    text: '输入',
+    partial: '开始',
+    sequence: 1,
+    stopping: false,
+  };
+  const snapshot = {
+    sessionId,
+    state: 'idle' as const,
+    truncated: false,
+    messages: [],
+  };
+  const history = vi
+    .fn<Bridge['chat']['history']>()
+    .mockResolvedValueOnce({ ...snapshot, active })
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValue({
+      ...snapshot,
+      active: {
+        ...active,
+        partial: '输出',
+        sequence: 3,
+        records: [
+          {
+            id: 'tool',
+            role: 'tool',
+            name: 'read',
+            status: 'success',
+            path: 'a.txt',
+            text: '已读取',
+          },
+        ],
+      },
+    });
+  window.lure.chat.history = history;
+  await act(async () => {
+    await chat.selectSession(projectId, sessionId);
+  });
+  expect(history).toHaveBeenCalledWith(projectId, sessionId, runId);
+  const event = { projectId, sessionId, runId };
+  await act(async () => {
+    emit({ ...event, sequence: 3, partial: '输出' });
+    emit({ ...event, sequence: 2, partial: '旧输出' });
+  });
+  expect(screen.getByText('输出')).toBeDefined();
+  expect(screen.getByText('已读取')).toBeDefined();
 });

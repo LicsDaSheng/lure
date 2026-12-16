@@ -47,13 +47,15 @@ const api: Bridge = {
   },
   chat: {
     list: async () => sessionList.parse(await invoke('chat.list')),
-    history: async (projectId, sessionId) =>
+    history: async (projectId, sessionId, waitFor) =>
       chatSnapshot.parse(
-        await invoke('chat.history', { projectId, sessionId }),
+        await invoke('chat.history', { projectId, sessionId, waitFor }),
       ),
+    recover: async (input) =>
+      chatSnapshot.parse(await invoke('chat.recover', input)),
     send: async (input) => chatSnapshot.parse(await invoke('chat.send', input)),
-    stop: async (projectId, runId) => {
-      await invoke('chat.stop', { projectId, runId });
+    stop: async (projectId, runId, sessionId) => {
+      await invoke('chat.stop', { projectId, runId, sessionId });
     },
     levels: async () => thinkingCatalog.parse(await invoke('chat.levels')),
     subscribe: (fn) => {

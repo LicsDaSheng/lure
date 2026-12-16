@@ -67,6 +67,10 @@ export class Sessions extends Repository {
       .prepare('UPDATE sessions SET status=?,updated=? WHERE id=?')
       .run(status, Date.now(), id);
   }
+  // 核对索引不改变最近使用顺序。
+  reconcile(id: string, status: 'ready' | 'failed') {
+    this.db.prepare('UPDATE sessions SET status=? WHERE id=?').run(status, id);
+  }
   summaries() {
     return this.db
       .prepare(

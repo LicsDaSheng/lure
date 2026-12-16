@@ -1,44 +1,61 @@
 import { createStore } from 'zustand/vanilla';
 import type {
+  ActiveRun,
   ChatChoice,
   ChatSnapshot,
+  RecoveryInput,
   SessionList,
   ThinkingCatalog,
 } from '../../../shared/chat';
 
-type Draft = { draft: string; choice?: ChatChoice };
+type Draft = Pick<Thread, 'draft' | 'choice' | 'error' | 'unsaved'>;
 type Thread = {
   sessionId?: string | null;
   hasBlank?: boolean;
+  unsaved?: boolean;
   focusRequest?: number;
   snapshot?: ChatSnapshot;
   choice?: ChatChoice;
   draft: string;
   error?: string;
   loading?: boolean;
-  run?: {
-    records?: ChatSnapshot['messages'];
-    id: string;
-    text: string;
-    partial: string;
-    stopping: boolean;
-  };
+  run?: ActiveRun;
 };
+const loadError =
+  '无法加载对话，请检查 Agent 连接。若会话库缺失或损坏，请从备份恢复，不要覆盖原文件。';
 export const emptyThread: Thread = { draft: '' };
 export function createChatStore() {
   const store = createStore<{
     threads: Record<string, Thread>;
     sessions: SessionList;
+    running: string[];
     listFailed?: boolean;
     catalog?: ThinkingCatalog;
-  }>(() => ({ threads: {}, sessions: [] }));
+  }>(() => ({ threads: {}, sessions: [], running: [] }));
   const drafts = new Map<string, Draft>();
+  // 只保留在途会话的完整视图；终态释放后台消息和增量记录。
+  const jobs = new Map<string, { projectId: string; thread: Thread }>();
+  const local = new Map<string, SessionList[number]>();
   let revision = 0;
+  function publish(sessions = store.getState().sessions) {
+    const ids = new Set(sessions.map((s) => s.id));
+    store.setState({
+      sessions: [
+        ...[...local.values()].filter((s) => !ids.has(s.id)),
+        ...sessions,
+      ],
+      running: [...jobs.values()].map((j) => j.thread.sessionId ?? ''),
+    });
+  }
   async function refresh() {
     const request = ++revision;
     try {
       const sessions = await window.lure.chat.list();
-      if (request === revision) store.setState({ sessions, listFailed: false });
+      if (request === revision) {
+        for (const session of sessions) local.delete(session.id);
+        publish(sessions);
+        store.setState({ listFailed: false });
+      }
     } catch {
       if (request === revision) store.setState({ listFailed: true });
     }
@@ -61,22 +78,33 @@ export function createChatStore() {
         store.getState().catalog ?? window.lure.chat.levels(),
       ]);
       store.setState({ catalog });
+      const { active, ...history } = snapshot;
       patch(projectId, {
-        snapshot,
+        snapshot: history,
+        run: active,
         sessionId: snapshot.sessionId ?? thread.sessionId ?? null,
         choice: thread.choice ?? snapshot.choice,
         loading: false,
+        error: thread.error === loadError ? undefined : thread.error,
       });
+      if (active && snapshot.sessionId) {
+        const id = snapshot.sessionId;
+        jobs.set(active.id, { projectId, thread: current(projectId) });
+        publish();
+        void track(projectId, id, active.id, () =>
+          window.lure.chat.history(projectId, id, active.id),
+        );
+      }
     } catch {
       patch(projectId, {
         loading: false,
-        error: '无法加载对话，请检查 Agent 连接和本地会话。',
+        error: loadError,
       });
     }
   }
   async function selectSession(projectId: string, sessionId: string | null) {
     let thread = current(projectId);
-    if (thread.run || thread.loading) return;
+    if (thread.loading) return;
     // 从未打开过的项目直接点加号时，先取回其最近使用的模型和权限。
     if (
       sessionId === null &&
@@ -95,85 +123,223 @@ export function createChatStore() {
       return;
     }
     const blank = `blank:${projectId}`;
-    if (thread.sessionId !== undefined)
+    if (!thread.run && thread.sessionId !== undefined)
       drafts.set(thread.sessionId ?? blank, {
         draft: thread.draft,
+        error: thread.error,
+        unsaved: thread.unsaved,
         choice: thread.choice,
       });
+    const active = [...jobs.values()].find(
+      (j) => j.projectId === projectId && j.thread.sessionId === sessionId,
+    )?.thread;
     const saved = drafts.get(sessionId ?? blank);
     drafts.delete(sessionId ?? blank);
     patch(projectId, {
       sessionId,
-      hasBlank: sessionId === null || drafts.has(blank),
       focusRequest:
         sessionId === null ? (thread.focusRequest ?? 0) + 1 : undefined,
+      run: undefined,
+      unsaved: saved?.unsaved,
       draft: saved?.draft ?? '',
       choice: saved?.choice ?? (sessionId === null ? thread.choice : undefined),
-      error: undefined,
+      error: saved?.error,
       snapshot:
-        sessionId === null && store.getState().catalog
+        (sessionId === null || saved?.unsaved) && store.getState().catalog
           ? { messages: [], state: 'idle', truncated: false }
           : undefined,
+      ...active,
+      hasBlank: sessionId === null || drafts.has(blank),
     });
     await load(projectId);
   }
+  function update(runId: string, changes: Partial<Thread>) {
+    const job = jobs.get(runId);
+    if (!job) return;
+    job.thread = { ...job.thread, ...changes };
+    if (current(job.projectId).run?.id === runId) patch(job.projectId, changes);
+  }
+  async function reconcileProgress(
+    projectId: string,
+    sessionId: string,
+    runId: string,
+  ) {
+    try {
+      const { active } = await window.lure.chat.history(projectId, sessionId);
+      const run = jobs.get(runId)?.thread.run;
+      if (
+        run &&
+        !run.stopping &&
+        active?.id === runId &&
+        active.sequence >= run.sequence
+      )
+        update(runId, { run: active });
+    } catch {
+      /* 终态请求独立处理断线，补帧失败不能触发重发。 */
+    }
+  }
   function subscribe() {
     return window.lure.chat.subscribe(
-      ({ projectId, runId, partial, records }) => {
-        const { run } = current(projectId);
-        if (run?.id === runId && !run.stopping)
-          patch(projectId, {
-            run: { ...run, partial, records: records ?? run.records },
+      ({ projectId, sessionId, runId, sequence, partial, records }) => {
+        const job = jobs.get(runId);
+        const run = job?.thread.run;
+        if (
+          job?.projectId === projectId &&
+          job.thread.sessionId === sessionId &&
+          run &&
+          sequence > run.sequence &&
+          !run.stopping
+        ) {
+          update(runId, {
+            run: { ...run, sequence, partial, records: records ?? run.records },
           });
+          if (sequence > run.sequence + 1 && !records)
+            void reconcileProgress(projectId, sessionId, runId);
+        }
       },
     );
   }
-  async function send(projectId: string, choice: ChatChoice) {
-    const { draft: text, sessionId, run, snapshot } = current(projectId);
-    if (!snapshot || snapshot.state === 'recovery' || run || !text.trim())
+  async function execute(
+    projectId: string,
+    choice?: ChatChoice,
+    action?: RecoveryInput['action'],
+  ) {
+    const before = current(projectId);
+    const { draft, sessionId, snapshot } = before;
+    if (!snapshot || before.run) return;
+    const recoveryId = snapshot.recoveryId;
+    if (
+      action
+        ? !sessionId || !recoveryId || snapshot.state !== 'recovery'
+        : !choice || !draft.trim() || snapshot.state === 'recovery'
+    )
       return;
     const runId = crypto.randomUUID();
-    patch(projectId, {
-      choice,
-      run: { id: runId, text, partial: '', stopping: false },
-      draft: '',
-      error: undefined,
-    });
-    try {
-      const result = await window.lure.chat.send({
+    const fresh = !sessionId || before.unsaved;
+    const id = fresh ? runId : sessionId;
+    if (fresh) {
+      if (sessionId) {
+        local.delete(sessionId);
+        store.setState((state) => ({
+          sessions: state.sessions.filter((s) => s.id !== sessionId),
+        }));
+      }
+      local.set(id, {
+        id,
         projectId,
-        sessionId,
-        runId,
-        ...choice,
-        text,
+        title: Array.from(draft.trim().replace(/\s+/g, ' '))
+          .slice(0, 60)
+          .join(''),
       });
-      patch(projectId, {
+    }
+    const thread: Thread = {
+      ...before,
+      sessionId: id,
+      unsaved: false,
+      hasBlank: sessionId === null ? false : before.hasBlank,
+      choice: choice ?? snapshot.choice,
+      draft: action ? draft : '',
+      error: undefined,
+      run: {
+        id: runId,
+        sequence: 0,
+        action,
+        text: action ? '' : draft,
+        partial: '',
+        stopping: false,
+      },
+    };
+    jobs.set(runId, { projectId, thread });
+    patch(projectId, thread);
+    publish();
+    return track(
+      projectId,
+      id,
+      runId,
+      () =>
+        action && recoveryId
+          ? window.lure.chat.recover({
+              projectId,
+              sessionId: id,
+              runId,
+              action,
+              recoveryId,
+            })
+          : window.lure.chat.send({
+              projectId,
+              sessionId: fresh ? null : id,
+              runId,
+              ...(choice as ChatChoice),
+              text: draft,
+            }),
+      before,
+    );
+  }
+  async function track(
+    projectId: string,
+    id: string,
+    runId: string,
+    request: () => Promise<ChatSnapshot>,
+    before?: Thread,
+  ) {
+    try {
+      const result = await request();
+      update(runId, {
         snapshot: result,
-        sessionId: result.sessionId ?? sessionId,
-        hasBlank: sessionId === null ? false : current(projectId).hasBlank,
+        sessionId: result.sessionId ?? id,
         run: undefined,
       });
     } catch {
-      // 主进程中断后，提交是否已落盘未知；重读快照但不自动重发。
-      patch(projectId, { run: undefined, snapshot: undefined, draft: text });
-      await load(projectId);
-      if (current(projectId).snapshot)
-        patch(projectId, {
-          error: '发送未完成，请核对历史、模型配置和网络后再试。',
-        });
+      // 断线后只能按本次会话核查；绝不回退到项目最近会话或自动重发。
+      let unsaved = false;
+      let history: ChatSnapshot | undefined;
+      try {
+        unsaved =
+          !!before &&
+          (!before.sessionId || !!before.unsaved) &&
+          !(await window.lure.chat.list()).some((s) => s.id === id);
+        history = unsaved
+          ? before?.snapshot
+          : await window.lure.chat.history(projectId, id);
+      } catch {
+        /* 保留重载入口 */
+      }
+      update(runId, {
+        run: undefined,
+        unsaved,
+        snapshot: history,
+        draft: history?.state === 'recovery' ? '' : (before?.draft ?? ''),
+        error:
+          '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。',
+      });
     } finally {
+      const finished = jobs.get(runId)?.thread;
+      if (finished && current(projectId).sessionId !== id)
+        drafts.set(id, {
+          draft: finished.draft,
+          choice: finished.choice,
+          error: finished.error,
+          unsaved: finished.unsaved,
+        });
+      jobs.delete(runId);
+      publish();
       void refresh();
     }
   }
+  function send(projectId: string, choice: ChatChoice) {
+    return execute(projectId, choice);
+  }
+  function recover(projectId: string, action: RecoveryInput['action']) {
+    return execute(projectId, undefined, action);
+  }
   async function stop(projectId: string) {
-    const { run } = current(projectId);
-    if (!run || run.stopping) return;
-    patch(projectId, { run: { ...run, stopping: true } });
+    const { run, sessionId } = current(projectId);
+    if (!run || !sessionId || run.stopping) return;
+    update(run.id, { run: { ...run, stopping: true } });
     try {
-      await window.lure.chat.stop(projectId, run.id);
+      await window.lure.chat.stop(projectId, run.id, sessionId);
     } catch {
-      if (current(projectId).run?.id === run.id)
-        patch(projectId, { run, error: '停止请求未确认，请检查连接。' });
+      update(run.id, { run, error: '停止请求未确认，请检查连接。' });
     }
   }
   return {
@@ -182,6 +348,7 @@ export function createChatStore() {
     load,
     subscribe,
     send,
+    recover,
     stop,
     selectSession,
     refresh,

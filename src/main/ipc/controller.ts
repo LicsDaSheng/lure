@@ -25,6 +25,7 @@ export function controller(execute: (cmd: Command) => Promise<unknown>) {
           failure instanceof ProjectFailure) &&
         (failure.code === 'invalid' ||
           failure.code === 'busy' ||
+          failure.code === 'recovery' ||
           failure.code === 'unavailable')
           ? failure.code
           : op === 'system.health'

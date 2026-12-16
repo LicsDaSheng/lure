@@ -43,6 +43,7 @@ export async function openHarness(
   readOnly: boolean,
   existing = readOnly,
   project?: ProjectContext,
+  resuming = false,
 ): ReturnType<typeof Harness.open> {
   const db = await storage(dir, existing);
   try {
@@ -69,7 +70,10 @@ export async function openHarness(
         settings: {
           toolExecution: 'sequential',
           stream: { transport: 'sse', maxRetries: 0, timeoutMs: 120000 },
-          retry: { enabled: false },
+          // 硬中断计为一次失败，仅明确恢复时允许 SDK 继续一次生成。
+          retry: resuming
+            ? { enabled: true, maxRetries: 1, baseDelayMs: 100 }
+            : { enabled: false },
         },
       },
       ctx,

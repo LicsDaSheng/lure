@@ -83,15 +83,36 @@ export const projectContext = z.strictObject({
   identity: z.string().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;
+const recoveryAction = z.enum(['resume', 'discard']);
+export const activeRun = chatProgress.extend({
+  id: z.uuid(),
+  text: z.string(),
+  stopping: z.boolean(),
+  action: recoveryAction.optional(),
+  sequence: z.number().int().nonnegative(),
+});
+export type ActiveRun = z.infer<typeof activeRun>;
 export const chatSnapshot = z.strictObject({
   sessionId: sessionTarget,
   messages: z.array(chatMessage),
+  active: activeRun.optional(),
   choice: chatChoice.optional(),
   state: z.enum(['idle', 'failed', 'aborted', 'recovery']),
+  recoveryId: z.string().min(1).max(256).optional(),
   truncated: z.boolean(),
 });
 export type ChatSnapshot = z.infer<typeof chatSnapshot>;
+export const recoveryInput = z.strictObject({
+  projectId: z.uuid(),
+  sessionId: z.uuid(),
+  runId: z.uuid(),
+  action: recoveryAction,
+  recoveryId: z.string().min(1).max(256),
+});
+export type RecoveryInput = z.infer<typeof recoveryInput>;
 export const chatEvent = chatProgress.extend({
+  sessionId: z.uuid(),
+  sequence: activeRun.shape.sequence,
   projectId: z.uuid(),
   runId: z.uuid(),
 });

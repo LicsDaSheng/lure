@@ -8,6 +8,7 @@ export class ModelFailure extends Error {
     readonly code:
       | 'invalid'
       | 'busy'
+      | 'recovery'
       | 'storage'
       | 'auth'
       | 'manual'

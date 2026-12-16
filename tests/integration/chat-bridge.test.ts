@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { openApp } from '../../src/main/database';
 import { controller } from '../../src/main/ipc/controller';
@@ -131,11 +132,14 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     ).toMatchObject({ ok: false, error: 'invalid' });
     const progress = vi.fn();
     const unsubscribe = api.chat.subscribe(progress);
+    const streaming = request.getMockImplementation();
     const pending = api.chat.send(params);
     await vi.waitFor(() =>
       expect(progress).toHaveBeenCalledWith({
         projectId: id,
         runId: params.runId,
+        sessionId: params.runId,
+        sequence: expect.any(Number),
         partial: '正在输出',
       }),
     );
@@ -202,6 +206,123 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       fresh.sessionId,
     ]);
     expect(sessions.list(id)).toHaveLength(2);
+    if (!streaming || !first || !fresh.sessionId) throw Error('缺少测试会话');
+    request.mockImplementation(streaming);
+    const events = vi.fn();
+    const off = api.chat.subscribe(events);
+    const runA = crypto.randomUUID(),
+      runB = crypto.randomUUID();
+    const a = api.chat.send({ ...params, sessionId: first, runId: runA });
+    const b = api.chat.send({
+      ...params,
+      sessionId: fresh.sessionId,
+      runId: runB,
+    });
+    await vi.waitFor(() =>
+      expect(new Set(events.mock.calls.map(([frame]) => frame.runId))).toEqual(
+        new Set([runA, runB]),
+      ),
+    );
+    await api.chat.stop(id, runA, fresh.sessionId);
+    expect(await api.chat.history(id, first)).toMatchObject({
+      sessionId: first,
+      active: { id: runA, partial: '正在输出', stopping: false },
+    });
+    await api.chat.stop(id, runA, first);
+    expect((await a).state).toBe('aborted');
+    await expect(
+      api.chat.send({
+        ...params,
+        sessionId: fresh.sessionId,
+        runId: crypto.randomUUID(),
+      }),
+    ).rejects.toThrow('busy');
+    await api.chat.stop(id, runB);
+    expect((await b).state).toBe('aborted');
+    off();
+    sessions.mark(first, 'failed');
+    await api.chat.history(id, first);
+    expect(sessions.get(id, first)?.status).toBe('ready');
+    const missing = crypto.randomUUID();
+    sessions.create(missing, id, '缺失');
+    await expect(api.chat.history(id, missing)).rejects.toThrow('storage');
+    expect(sessions.get(id, missing)?.status).toBe('failed');
+    const orphan = crypto.randomUUID();
+    const orphanDir = join(root, 'sessions', orphan);
+    mkdirSync(orphanDir);
+    await expect(
+      api.chat.send({ ...params, sessionId: null, runId: orphan }),
+    ).rejects.toThrow('storage');
+    expect(sessions.get(id, orphan)).toBeUndefined();
+    const broken = crypto.randomUUID();
+    const brokenDir = join(root, 'sessions', broken);
+    mkdirSync(brokenDir);
+    sessions.create(broken, id, '损坏');
+    const file = join(brokenDir, 'session.sqlite');
+    writeFileSync(file, '不能覆盖的内容');
+    await expect(api.chat.history(id, broken)).rejects.toThrow('storage');
+    expect(sessions.get(id, broken)?.status).toBe('failed');
+    await expect(
+      api.chat.send({
+        ...params,
+        sessionId: broken,
+        runId: crypto.randomUUID(),
+      }),
+    ).rejects.toThrow('storage');
+    expect(readFileSync(file, 'utf8')).toBe('不能覆盖的内容');
+    const { BACKGROUND_CONTEXT: ctx } = await import(
+      '@earendil-works/chord/context'
+    );
+    const { openHarness } = await import('../../src/agent/sessions');
+    const { createModels } = await import('@earendil-works/pi-ai/models');
+    const stalled = crypto.randomUUID(),
+      dir = join(root, 'sessions', stalled);
+    mkdirSync(dir);
+    sessions.create(stalled, id, '中断');
+    const harness = await openHarness(dir, { models: createModels() }, false);
+    const conversation = await harness.root(ctx, {
+      agent: { model: { provider: providerId, modelId: 'fixture' } },
+    });
+    await conversation.submit(
+      {
+        type: 'input',
+        content: '中断',
+        entry: {
+          kind: 'lure.input',
+          data: { providerId, modelId: 'fixture', thinking: 'off' },
+        },
+      },
+      ctx,
+    );
+    await harness.close(ctx);
+    const calls = request.mock.calls.length;
+    const snapshot = await api.chat.history(id, stalled);
+    expect(snapshot.state).toBe('recovery');
+    expect(sessions.get(id, stalled)?.status).toBe('ready');
+    const resume = {
+      sessionId: stalled,
+      projectId: id,
+      runId: crypto.randomUUID(),
+      recoveryId: snapshot.recoveryId ?? '',
+      action: 'resume' as const,
+    };
+    await expect(
+      api.chat.recover({ ...resume, recoveryId: 'old' }),
+    ).rejects.toThrow('invalid');
+    await expect(
+      api.chat.send({
+        ...params,
+        sessionId: stalled,
+        runId: crypto.randomUUID(),
+      }),
+    ).rejects.toThrow('recovery');
+    models.setModelEnabled(providerId, 'fixture', false);
+    await expect(api.chat.recover(resume)).rejects.toThrow();
+    expect(
+      (await api.chat.recover({ ...resume, action: 'discard' })).state,
+    ).toBe('aborted');
+    await expect(api.chat.recover(resume)).rejects.toThrow('invalid');
+    expect(request).toHaveBeenCalledTimes(calls);
   } finally {
     chat.close();
     models.close();

@@ -261,9 +261,10 @@ function ProjectRow({
     (state) => state.threads[id]?.sessionId,
   );
   const hasBlank = useStore(chat.store, (state) => state.threads[id]?.hasBlank);
+  const running = useStore(chat.store, (state) => state.running);
   const busy = useStore(chat.store, (state) => {
     const t = state.threads[id];
-    return !!(t?.run || t?.loading);
+    return !!t?.loading;
   });
   function open(sessionId: string | null) {
     select(id);
@@ -323,6 +324,7 @@ function ProjectRow({
                 disabled={busy}
                 onClick={() => open(item.id)}
               >
+                {running.includes(item.id) ? '生成中 · ' : ''}
                 {item.title}
               </button>
             </li>
