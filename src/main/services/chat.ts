@@ -22,8 +22,6 @@ type Job = {
 export class ChatService {
   private readonly jobs = new Map<string, Job>();
   private closed = false;
-  private readonly grants = new Map<string, string>();
-  private readonly authorizing = new Set<string>();
   constructor(
     private root: string,
     private projects: Projects,
@@ -33,7 +31,6 @@ export class ChatService {
     private notify: (
       frame: ChatProgress & { projectId: string; runId: string },
     ) => void,
-    private confirm: (path: string) => Promise<boolean> = async () => false,
   ) {}
   private async project(projectId: string) {
     const projectRoot = this.projects
@@ -45,29 +42,6 @@ export class ChatService {
     if (!info.isDirectory()) throw new ModelFailure('invalid');
     return { projectRoot, identity: `${info.dev}:${info.ino}` };
   }
-  async fileAccess(projectId: string, enabled: boolean) {
-    if (
-      this.closed ||
-      this.jobs.has(projectId) ||
-      this.authorizing.has(projectId)
-    )
-      throw new ModelFailure('busy');
-    this.grants.delete(projectId);
-    if (!enabled) return false;
-    this.authorizing.add(projectId);
-    try {
-      const project = await this.project(projectId);
-      if (!(await this.confirm(project.projectRoot)) || this.closed)
-        return false;
-      if ((await this.project(projectId)).identity !== project.identity)
-        throw new ModelFailure('invalid');
-      this.grants.set(projectId, project.identity);
-      return true;
-    } finally {
-      this.authorizing.delete(projectId);
-    }
-  }
-
   async levels() {
     return thinkingCatalog.parse(
       await this.host.chat({
@@ -82,17 +56,10 @@ export class ChatService {
   async history(projectId: string, sessionId?: string | null) {
     const job = this.jobs.get(projectId);
     if (job && sessionId !== undefined) throw new ModelFailure('busy');
-    const snapshot = await (job?.done ??
-      this.start(projectId, undefined, sessionId));
-    // 授权只存在于本次应用运行期间，不写入 Durable 历史。
-    return { ...snapshot, fileAccess: this.grants.has(projectId) };
+    return job?.done ?? this.start(projectId, undefined, sessionId);
   }
   send(params: SendInput & { runId: string }) {
-    if (
-      this.jobs.has(params.projectId) ||
-      this.authorizing.has(params.projectId)
-    )
-      throw new ModelFailure('busy');
+    if (this.jobs.has(params.projectId)) throw new ModelFailure('busy');
     return this.start(params.projectId, params, params.sessionId);
   }
   stop(projectId: string, runId: string) {
@@ -155,10 +122,6 @@ export class ChatService {
       };
     const { modelId, thinking, text, runId, providerId } = params;
     const project = await this.project(projectId);
-    if (params.fileAccess && this.grants.get(projectId) !== project.identity) {
-      this.grants.delete(projectId);
-      throw new ModelFailure('invalid');
-    }
     const catalog = await this.levels();
     signal.throwIfAborted();
     const provider = await this.models.forChat(providerId, modelId);
@@ -178,7 +141,7 @@ export class ChatService {
       const value = await this.host.chat(
         {
           type: 'chat-send',
-          project: { ...project, fileAccess: params.fileAccess === true },
+          project,
           requestId,
           dir,
           existing: !!previous,

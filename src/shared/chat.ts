@@ -51,22 +51,21 @@ export const sessionTarget = z.uuid().nullable().optional();
 export const sendInput = chatChoice.extend({
   sessionId: sessionTarget,
   projectId: z.uuid(),
-  fileAccess: z.boolean().optional(),
   text: chatText,
 });
 export type SendInput = z.infer<typeof sendInput>;
-export const fileRecord = z.strictObject({
+export const toolRecord = z.strictObject({
   id: z.string(),
   role: z.literal('tool'),
-  name: z.enum(['read', 'edit', 'write']),
+  name: z.enum(['read', 'edit', 'write', 'bash']),
   path: z.string().max(512),
   status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),
   text: z.string().max(200),
   preview: z.string().max(4096).optional(),
 });
-export type FileRecord = z.infer<typeof fileRecord>;
+export type ToolRecord = z.infer<typeof toolRecord>;
 export const chatMessage = z.union([
-  fileRecord,
+  toolRecord,
   z.strictObject({
     id: z.string(),
     role: z.enum(['user', 'assistant']),
@@ -81,13 +80,11 @@ export const chatProgress = z.strictObject({
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({
   projectRoot: z.string().min(1),
-  fileAccess: z.boolean(),
   identity: z.string().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;
 export const chatSnapshot = z.strictObject({
   sessionId: sessionTarget,
-  fileAccess: z.boolean().optional(),
   messages: z.array(chatMessage),
   choice: chatChoice.optional(),
   state: z.enum(['idle', 'failed', 'aborted', 'recovery']),

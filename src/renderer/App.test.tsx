@@ -24,7 +24,6 @@ const proxyBridge: Bridge['proxy'] = {
 const chatBridge = (): Bridge['chat'] => ({
   list: async () => [],
   history: async () => ({ messages: [], state: 'idle', truncated: false }),
-  fileAccess: vi.fn(),
   send: vi.fn(),
   levels: async () => ({ levels: [] }),
   stop: vi.fn(),
@@ -222,7 +221,6 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
     state: 'idle',
     messages: [{ id: '1', role: 'assistant', text: '历史回答' }],
     truncated: false,
-    fileAccess: true,
   });
   window.lure = {
     proxy: proxyBridge,
@@ -247,11 +245,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
   await screen.findByText('开始对话');
   expect(screen.queryByText('历史回答')).toBeNull();
   expect(input().value).toBe('');
-  expect(
-    screen
-      .getByRole('button', { name: '项目读写' })
-      .getAttribute('aria-pressed'),
-  ).toBe('true');
+  expect(screen.queryByRole('button', { name: '项目读写' })).toBeNull();
   fireEvent.change(input(), { target: { value: '空白对话草稿' } });
   fireEvent.click(sidebar.getByRole('button', { name: '第一条消息' }));
   await screen.findByText('历史回答');

@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { afterEach, expect, test, vi } from 'vitest';
 import { readChat, sendChat } from '../../src/agent/chat';
 import { temp } from '../fixtures/temp';
@@ -61,9 +62,8 @@ afterEach(() => vi.unstubAllGlobals());
 const run = (root: string, dir = temp(), progress = vi.fn()) =>
   sendChat(dir, input, new AbortController().signal, progress, false, {
     projectRoot: root,
-    fileAccess: true,
   });
-test('仅注册项目文件工具，按顺序读改写；实时和只读历史都展示结果，不回传写入正文', async () => {
+test('默认注册项目工具，按顺序读改写；实时和只读历史都展示结果，不回传写入正文', async () => {
   const root = realpathSync(temp()),
     dir = temp();
   writeFileSync(join(root, 'a.txt'), '原文');
@@ -78,6 +78,7 @@ test('仅注册项目文件工具，按顺序读改写；实时和只读历史�
   const progress = vi.fn();
   const result = await run(root, dir, progress);
   expect(bodies[0]?.tools?.map((t) => t.function.name).sort()).toEqual([
+    'bash',
     'edit',
     'read',
     'write',
@@ -105,6 +106,9 @@ test('仅注册项目文件工具，按顺序读改写；实时和只读历史�
   writeFileSync(join(root, 'sub/b.txt'), '后续修改');
   expect(await readChat(dir)).toEqual(result);
   expect(bodies).toHaveLength(2);
+  expect(JSON.stringify(bodies[1]?.messages)).toContain(
+    'Successfully wrote to sub/b.txt',
+  );
   expect(readFileSync(join(root, 'sub/b.txt'), 'utf8')).toBe('后续修改');
   const next = await sendChat(
     dir,
@@ -112,7 +116,7 @@ test('仅注册项目文件工具，按顺序读改写；实时和只读历史�
     new AbortController().signal,
     () => {},
     true,
-    { projectRoot: root, fileAccess: false },
+    undefined,
   );
   expect(next.state).toBe('idle');
   expect(bodies.at(-1)?.tools ?? []).toHaveLength(0);
@@ -163,7 +167,6 @@ test('两个项目并行，读取同名文件互不串目录，预览限长', as
 });
 
 test('写入中停止时不派发后续工具，未确认的写入不标记成功，历史重开不重放', async () => {
-  const { ProjectEnv } = await import('../../src/agent/tools/project');
   const root = realpathSync(temp()),
     dir = temp();
   const bodies = gateway([
@@ -172,24 +175,24 @@ test('写入中停止时不派发后续工具，未确认的写入不标记成�
     ['write', { path: 'c', content: '不得继续' }],
   ]);
   const controller = new AbortController();
-  const original = ProjectEnv.prototype.save;
+  const original = NodeExecutionEnv.prototype.writeFile;
   const save = vi
-    .spyOn(ProjectEnv.prototype, 'save')
+    .spyOn(NodeExecutionEnv.prototype, 'writeFile')
     .mockImplementation(async function (
-      this: InstanceType<typeof ProjectEnv>,
+      this: NodeExecutionEnv,
       path,
-      target,
       text,
-      signal,
+      context,
     ) {
-      if (path === 'b') {
+      const signal = context.abortSignal;
+      if (path === join(root, 'b')) {
         controller.abort();
         if (signal && !signal.aborted)
           await new Promise<void>((resolve) =>
             signal.addEventListener('abort', () => resolve(), { once: true }),
           );
       }
-      return original.call(this, path, target, text, signal);
+      return original.call(this, path, text, context);
     });
   try {
     const result = await sendChat(
@@ -198,7 +201,7 @@ test('写入中停止时不派发后续工具，未确认的写入不标记成�
       controller.signal,
       () => {},
       false,
-      { projectRoot: root, fileAccess: true },
+      { projectRoot: root },
     );
     expect(result.state).toBe('aborted');
     expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
@@ -214,16 +217,81 @@ test('写入中停止时不派发后续工具，未确认的写入不标记成�
   }
 });
 
-test('保存前重新检查目录，不能经被替换的父目录在项目外创建临时文件', async () => {
-  const { ProjectEnv } = await import('../../src/agent/tools/project');
-  const { renameSync, utimesSync, statSync } = await import('node:fs');
+test('每次工具调用前重查父目录，拒绝写入被替换为链接的目录', async () => {
   const root = realpathSync(temp()),
-    outside = temp();
-  const env = new ProjectEnv({ projectRoot: root, fileAccess: true }, root);
-  const before = await env.load('dir/a', true);
-  renameSync(join(root, 'dir'), join(root, 'moved'));
-  symlinkSync(outside, join(root, 'dir'), 'dir');
-  utimesSync(outside, 100, 100);
-  await expect(env.save('dir/a', before, '内容')).rejects.toThrow();
-  expect(statSync(outside).mtimeMs).toBe(100000);
+    outside = realpathSync(temp());
+  mkdirSync(join(root, 'dir'));
+  gateway([
+    ['write', { path: 'dir/a', content: '原文' }],
+    ['bash', { command: `mv dir moved && ln -s '${outside}' dir` }],
+    ['write', { path: 'dir/a', content: '越界' }],
+  ]);
+  const result = await run(root);
+  expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
+    { status: 'success' },
+    { status: 'success' },
+    { status: 'failed' },
+  ]);
+  expect(readFileSync(join(root, 'moved/a'), 'utf8')).toBe('原文');
+  expect(() => readFileSync(join(outside, 'a'))).toThrow(/ENOENT/);
+});
+test('项目命令返回输出、错误与退出码，历史重开不重复执行', async () => {
+  const root = realpathSync(temp()),
+    dir = temp();
+  gateway([
+    ['bash', { command: 'printf hello >> result; cat result' }],
+    ['bash', { command: 'echo bad >&2; exit 7' }],
+  ]);
+  const result = await run(root, dir);
+  expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
+    { name: 'bash', status: 'success', preview: 'hello', text: '退出码 0' },
+    { name: 'bash', status: 'failed', preview: 'bad\n', text: '退出码 7' },
+  ]);
+  expect(await readChat(dir)).toEqual(result);
+  expect(readFileSync(join(root, 'result'), 'utf8')).toBe('hello');
+});
+test('本机 Shell 使用项目工作目录和开发工具路径，文件工具仍限制项目外链接', async () => {
+  const root = realpathSync(temp()),
+    bin = realpathSync(temp());
+  writeFileSync(join(bin, 'fixture-tool'), '#!/bin/sh\nprintf "%s" "$PWD"', {
+    mode: 0o755,
+  });
+  symlinkSync(join(bin, 'fixture-tool'), join(root, 'link'));
+  vi.stubEnv('SHELL', '/bin/sh');
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  try {
+    gateway([
+      ['bash', { command: 'printf "%s:" "$0"; fixture-tool' }],
+      ['bash', { command: 'cat link' }],
+      ['read', { path: 'link' }],
+    ]);
+    const result = await run(root);
+    expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
+      { status: 'success', preview: `/bin/sh:${root}` },
+      { status: 'success', preview: expect.stringContaining('#!/bin/sh') },
+      { status: 'failed' },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+test('命令超时和输出截断会通知模型，不影响后续工具', async () => {
+  const bodies = gateway([
+    ['bash', { command: 'sleep 2', timeout: 0.1 }],
+    ['bash', { command: 'printf "%70000s" x' }],
+    ['bash', { command: 'echo done; exit 9' }],
+  ]);
+  const result = await run(realpathSync(temp()));
+  const records = result.messages.filter((m) => m.role === 'tool');
+  expect(records).toMatchObject([
+    { status: 'failed', text: '命令执行超时' },
+    { status: 'success', text: '退出码 0，输出已截断，预览已截断' },
+    { status: 'failed', text: '退出码 9' },
+  ]);
+  expect(records[1]?.preview).toHaveLength(4096);
+  const messages = JSON.stringify(
+    bodies[1]?.messages.filter((m) => m.role === 'tool'),
+  );
+  expect(messages).toContain('Full output:');
+  expect(messages).toContain('Command exited with code 9');
 });

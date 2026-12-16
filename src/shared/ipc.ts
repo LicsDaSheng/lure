@@ -76,11 +76,6 @@ export const command = z.discriminatedUnion('op', [
     op: z.literal('chat.stop'),
     params: projectTarget.extend({ runId: z.uuid() }),
   }),
-  z.strictObject({
-    requestId,
-    op: z.literal('chat.fileAccess'),
-    params: projectTarget.extend({ enabled: z.boolean() }),
-  }),
   z.strictObject({ requestId, op: z.literal('chat.levels') }),
   z.strictObject({ requestId, op: z.literal('projects.list') }),
   z.strictObject({ requestId, op: z.literal('projects.open') }),
@@ -148,7 +143,6 @@ export const response = z.discriminatedUnion('ok', [
 ]);
 export interface Bridge {
   chat: {
-    fileAccess(projectId: string, enabled: boolean): Promise<boolean>;
     list(): Promise<SessionList>;
     history(
       projectId: string,

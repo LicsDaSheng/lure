@@ -46,8 +46,6 @@ const api: Bridge = {
       preferences.parse(await invoke('settings.update', params)),
   },
   chat: {
-    fileAccess: async (projectId, enabled) =>
-      (await invoke('chat.fileAccess', { projectId, enabled })) === true,
     list: async () => sessionList.parse(await invoke('chat.list')),
     history: async (projectId, sessionId) =>
       chatSnapshot.parse(

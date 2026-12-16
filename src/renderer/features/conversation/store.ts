@@ -16,8 +16,6 @@ type Thread = {
   draft: string;
   error?: string;
   loading?: boolean;
-  fileAccess?: boolean;
-  authorizing?: boolean;
   run?: {
     records?: ChatSnapshot['messages'];
     id: string;
@@ -66,7 +64,6 @@ export function createChatStore() {
       patch(projectId, {
         snapshot,
         sessionId: snapshot.sessionId ?? thread.sessionId ?? null,
-        fileAccess: snapshot.fileAccess === true,
         choice: thread.choice ?? snapshot.choice,
         loading: false,
       });
@@ -79,7 +76,7 @@ export function createChatStore() {
   }
   async function selectSession(projectId: string, sessionId: string | null) {
     let thread = current(projectId);
-    if (thread.run || thread.loading || thread.authorizing) return;
+    if (thread.run || thread.loading) return;
     // 从未打开过的项目直接点加号时，先取回其最近使用的模型和权限。
     if (
       sessionId === null &&
@@ -131,40 +128,9 @@ export function createChatStore() {
       },
     );
   }
-  async function toggleFiles(projectId: string) {
-    const thread = current(projectId);
-    if (thread.run || thread.authorizing) return;
-    patch(projectId, { authorizing: true, error: undefined });
-    try {
-      const fileAccess = await window.lure.chat.fileAccess(
-        projectId,
-        !thread.fileAccess,
-      );
-      patch(projectId, { fileAccess, authorizing: false });
-    } catch {
-      patch(projectId, {
-        authorizing: false,
-        fileAccess: false,
-        error: '无法更改项目读写权限，请检查项目目录。',
-      });
-    }
-  }
   async function send(projectId: string, choice: ChatChoice) {
-    const {
-      draft: text,
-      sessionId,
-      run,
-      snapshot,
-      authorizing,
-      fileAccess,
-    } = current(projectId);
-    if (
-      authorizing ||
-      !snapshot ||
-      snapshot.state === 'recovery' ||
-      run ||
-      !text.trim()
-    )
+    const { draft: text, sessionId, run, snapshot } = current(projectId);
+    if (!snapshot || snapshot.state === 'recovery' || run || !text.trim())
       return;
     const runId = crypto.randomUUID();
     patch(projectId, {
@@ -179,7 +145,6 @@ export function createChatStore() {
         sessionId,
         runId,
         ...choice,
-        ...(fileAccess && { fileAccess }),
         text,
       });
       patch(projectId, {
@@ -218,7 +183,6 @@ export function createChatStore() {
     subscribe,
     send,
     stop,
-    toggleFiles,
     selectSession,
     refresh,
   };

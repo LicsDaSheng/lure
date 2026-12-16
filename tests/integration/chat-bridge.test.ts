@@ -52,7 +52,6 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
   });
   const argv = process.argv;
   const host = new Host(() => worker, vi.fn());
-  const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   const chat = new ChatService(
     root,
     projects,
@@ -60,7 +59,6 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     models,
     host,
     (frame) => bus.emit(chatEvents, {}, frame),
-    confirm,
   );
   const handle = controller(
     service(new Settings(db), host, models, undefined, chat),
@@ -123,18 +121,14 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     models.setModelEnabled(providerId, 'fixture', false);
     await expect(api.chat.send(params)).rejects.toThrow('invalid');
     models.setModelEnabled(providerId, 'fixture', true);
-    await expect(
-      api.chat.send({ ...params, fileAccess: true }),
-    ).rejects.toThrow('invalid');
-    expect(await api.chat.fileAccess(id, true)).toBe(false);
-    expect(await api.chat.fileAccess(id, true)).toBe(true);
-    expect((await api.chat.history(id)).fileAccess).toBe(true);
-    expect(await api.chat.fileAccess(id, false)).toBe(false);
-    expect((await api.chat.history(id)).fileAccess).toBe(false);
-    await expect(
-      api.chat.send({ ...params, fileAccess: true }),
-    ).rejects.toThrow('invalid');
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(api.chat).not.toHaveProperty('fileAccess');
+    expect(
+      await handle(true, {
+        op: 'chat.fileAccess',
+        requestId: crypto.randomUUID(),
+        params: { projectId: id, enabled: true },
+      }),
+    ).toMatchObject({ ok: false, error: 'invalid' });
     const progress = vi.fn();
     const unsubscribe = api.chat.subscribe(progress);
     const pending = api.chat.send(params);

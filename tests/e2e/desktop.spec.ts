@@ -203,7 +203,7 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
   }
 });
 
-test('兼容网关端到端：输入、切换模型与思考强度、消息流、授权文件操作和重开历史', async () => {
+test('兼容网关端到端：输入、切换模型与思考强度、消息流、默认文件和命令操作和重开历史', async () => {
   const dir = temp();
   const project = temp();
   const received: {
@@ -231,7 +231,11 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
     const body = JSON.parse(Buffer.concat(chunks).toString());
     received.push(body);
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    if (body.tools?.length && body.messages.at(-1)?.role === 'user') {
+    if (
+      body.tools?.length &&
+      body.messages.at(-1)?.role === 'user' &&
+      JSON.stringify(body.messages.at(-1)).includes('请写入')
+    ) {
       const delta = {
         role: 'assistant',
         tool_calls: [
@@ -254,6 +258,17 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
             function: {
               name: 'read',
               arguments: JSON.stringify({ path: 'note.txt' }),
+            },
+          },
+          {
+            index: 2,
+            id: 'bash_1',
+            type: 'function',
+            function: {
+              name: 'bash',
+              arguments: JSON.stringify({
+                command: 'test "$0" = /bin/sh && wc -c < note.txt',
+              }),
             },
           },
         ],
@@ -282,7 +297,12 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         ...(executablePath ? [] : ['.']),
         `--user-data-dir=${join(dir, 'chromium')}`,
       ],
-      env: { ...process.env, NODE_ENV: 'test', LURE_TEST_ROOT: dir },
+      env: {
+        ...process.env,
+        SHELL: '/bin/sh',
+        NODE_ENV: 'test',
+        LURE_TEST_ROOT: dir,
+      },
     });
     try {
       const page = await app.firstWindow();
@@ -351,16 +371,9 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       ).toBeVisible();
       await expect(thinking).toHaveValue('high');
       expect(received).toHaveLength(2);
-      await app.evaluate(({ dialog }) => {
-        dialog.showMessageBox = async () => ({
-          response: 1,
-          checkboxChecked: false,
-        });
-      });
-      const access = page.getByRole('button', { name: '项目读写' });
-      await expect(access).toHaveAttribute('aria-pressed', 'false');
-      await access.click();
-      await expect(access).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: '项目读写' })).toHaveCount(
+        0,
+      );
       const sidebar = page.getByRole('complementary', { name: '项目列表' });
       const plus = sidebar.getByRole('button', { name: '新建对话' });
       const first = sidebar.getByRole('button', { name: '第一问 more' });
@@ -369,13 +382,13 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await expect(page.getByText('开始对话')).toBeVisible();
       await expect(input).toBeFocused();
       await expect(thinking).toHaveValue('high');
-      await expect(access).toHaveAttribute('aria-pressed', 'true');
       expect(await page.evaluate(() => window.lure.chat.list())).toHaveLength(
         1,
       );
       await input.fill('请写入并读取 note.txt');
       await input.press('Enter');
-      await expect(page.getByText('已创建', { exact: true })).toBeVisible();
+      await expect(page.getByText('退出码 0', { exact: true })).toBeVisible();
+      await expect(page.getByText('已写入', { exact: true })).toBeVisible();
       await expect(page.getByText('已读取', { exact: true })).toBeVisible();
       await expect(
         page.getByRole('button', { name: '发送消息' }),
@@ -385,7 +398,6 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       );
       writeFileSync(join(project, 'note.txt'), '外部修改');
       await page.reload();
-      await expect(access).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByText('note.txt', { exact: true })).toHaveCount(2);
       await page.getByText('已读取', { exact: true }).click();
       await expect(page.getByText('项目内写入', { exact: true })).toBeVisible();

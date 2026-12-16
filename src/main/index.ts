@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -42,7 +42,33 @@ function start() {
         [mkdtempSync(join(tmpdir(), 'lure-check-'))],
         {
           serviceName: 'Lure Agent',
-          env: { LURE_PROXY_SETTINGS: JSON.stringify(settings.proxy()) },
+          env: {
+            // 仅转发开发工具所需的环境，不把主进程的全部密钥传给 Agent。
+            ...Object.fromEntries(
+              [
+                'PATH',
+                'USER',
+                'LOGNAME',
+                'LANG',
+                'LC_ALL',
+                'TMPDIR',
+                'SSH_AUTH_SOCK',
+                'SystemRoot',
+                'ComSpec',
+                'USERPROFILE',
+                'TEMP',
+                'TMP',
+                'PATHEXT',
+                'APPDATA',
+                'LOCALAPPDATA',
+              ].flatMap((key) =>
+                process.env[key] === undefined ? [] : [[key, process.env[key]]],
+              ),
+            ),
+            HOME: homedir(),
+            SHELL: process.env.SHELL || userInfo().shell || '/bin/sh',
+            LURE_PROXY_SETTINGS: JSON.stringify(settings.proxy()),
+          },
         },
       ),
     (event) => {
@@ -75,19 +101,6 @@ function start() {
     host,
     (frame) => {
       if (win && !win.isDestroyed()) win.webContents.send(chatEvents, frame);
-    },
-    async (path) => {
-      const parent = win;
-      if (!parent || parent.isDestroyed() || quitting) return false;
-      const result = await dialog.showMessageBox(parent, {
-        type: 'question',
-        buttons: ['取消', '允许读写'],
-        defaultId: 0,
-        cancelId: 0,
-        message: '允许 Agent 读写此项目的文本文件？',
-        detail: `${path}\n\n本次应用运行期间，Agent 可直接创建、覆盖和修改项目文件，不会逐次确认。读取的内容可能发送给所选模型服务商，并保存在会话历史中。可随时在输入框下方关闭后续读写。`,
-      });
-      return result.response === 1 && !parent.isDestroyed() && !quitting;
     },
   );
   const handle = controller(

@@ -263,7 +263,7 @@ function ProjectRow({
   const hasBlank = useStore(chat.store, (state) => state.threads[id]?.hasBlank);
   const busy = useStore(chat.store, (state) => {
     const t = state.threads[id];
-    return !!(t?.run || t?.loading || t?.authorizing);
+    return !!(t?.run || t?.loading);
   });
   function open(sessionId: string | null) {
     select(id);

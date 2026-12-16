@@ -42,7 +42,6 @@ function setup() {
   const send = vi.fn<Bridge['chat']['send']>();
   const stop = vi.fn<Bridge['chat']['stop']>().mockResolvedValue(undefined);
   const bridge: Bridge['chat'] = {
-    fileAccess: async (_, enabled) => enabled,
     list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     levels: async () => ({
@@ -166,13 +165,10 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
   );
 });
 
-test('项目读写默认关闭，授权后按序展示工具状态、受限预览和最终结果', async () => {
+test('默认展示工具状态、受限预览和最终结果', async () => {
   const { projectId, send, emit } = setup();
   await screen.findByText('开始对话');
-  const toggle = screen.getByRole('button', { name: '项目读写' });
-  expect(toggle.getAttribute('aria-pressed')).toBe('false');
-  fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('true'));
+  expect(screen.queryByRole('button', { name: '项目读写' })).toBeNull();
   fireEvent.change(screen.getByLabelText('模型'), {
     target: { value: JSON.stringify([providerId, 'first']) },
   });
@@ -188,7 +184,7 @@ test('项目读写默认关闭，授权后按序展示工具状态、受限预�
   );
   fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
   const sent = send.mock.calls[0]?.[0];
-  expect(sent?.fileAccess).toBe(true);
+  expect(sent).not.toHaveProperty('fileAccess');
   const record = {
     id: 'call',
     role: 'tool' as const,

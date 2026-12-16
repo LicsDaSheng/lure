@@ -33,7 +33,11 @@ function Message({ message }: { message: ChatSnapshot['messages'][number] }) {
   const title = (
     <>
       <strong>
-        {{ read: '读取', edit: '修改', write: '写入' }[message.name]}
+        {
+          { read: '读取', edit: '修改', write: '写入', bash: '执行' }[
+            message.name
+          ]
+        }
       </strong>{' '}
       <code>{message.path}</code>{' '}
       <span>
@@ -128,7 +132,6 @@ export function Conversation({
     snapshot &&
     snapshot.state !== 'recovery' &&
     !run &&
-    !thread.authorizing &&
     active &&
     !!draft.trim();
   function send() {
@@ -321,22 +324,6 @@ export function Conversation({
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              className="model-button"
-              aria-label="项目读写"
-              aria-pressed={!!thread.fileAccess}
-              disabled={
-                !!run ||
-                !snapshot ||
-                thread.authorizing ||
-                snapshot.state === 'recovery'
-              }
-              onClick={() => void chat.toggleFiles(projectId)}
-            >
-              项目读写 ·{' '}
-              {thread.authorizing ? '确认中' : thread.fileAccess ? '开' : '关'}
-            </button>
             {run ? (
               <button
                 aria-label="停止生成"
