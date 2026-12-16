@@ -9,6 +9,7 @@ import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
 import {
   type Conversation,
+  type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -159,16 +160,28 @@ export async function readChat(dir: string) {
   }
 }
 
+export type Steer = (text: string) => Promise<void>;
+function steerFor(root: Conversation, signal: AbortSignal): Steer {
+  return async (text) => {
+    signal.throwIfAborted();
+    // 仅确认入队；由 Pi 原子判断是否仍在运行，绝不在空闲时另起任务。
+    await root.submit(
+      { type: 'input', content: text, whenBusy: 'steer', whenIdle: 'reject' },
+      ctx,
+    );
+  };
+}
+
 async function watchProgress(
   root: Conversation,
   signal: AbortSignal,
   progress: (frame: ChatProgress) => void,
-  includeTools: boolean,
   shown = new Set<string>(),
 ) {
   const watch = await root.watch(ctx, { min: 100, max: 200 });
   let previousPartial = '';
   let previousRecords = '[]';
+  let previousQueue = '[]';
   watch.start(async (call) => {
     if (call.kind !== 'value' || signal.aborted) return;
     const live = call.value.docs['pi.live'] as LiveState | undefined;
@@ -176,20 +189,33 @@ async function watchProgress(
       ?.map((part) => (part.type === 'text' ? part.text : ''))
       .join('');
     if (!live?.run) return;
+    const inbox = call.value.docs['pi.inbox'] as InboxState | undefined;
+    const queued = (inbox?.items ?? []).flatMap((item) =>
+      item.mode === 'steer' && typeof item.content === 'string'
+        ? [{ id: String(item.id), text: item.content }]
+        : [],
+    );
+    const queueKey = JSON.stringify(queued);
+    const queueChanged = queueKey !== previousQueue;
     const entries = call.value.entries;
     const start = entries.findLastIndex((entry) => entry.kind === 'lure.input');
-    const records = includeTools
-      ? projectEntries(entries.slice(start + 1), live).messages.filter(
-          (m) => !shown.has(m.id),
-        )
-      : [];
+    const records = projectEntries(
+      entries.slice(start + 1),
+      live,
+    ).messages.filter((m) => !shown.has(m.id));
     // 正文逐字更新时不重复向渲染层发送已经展示的文件预览。
     const key = JSON.stringify(records);
     const changed = key !== previousRecords;
-    if (!changed && (partial ?? '') === previousPartial) return;
+    if (!changed && !queueChanged && (partial ?? '') === previousPartial)
+      return;
     previousPartial = partial ?? '';
     previousRecords = key;
-    progress({ partial: previousPartial, ...(changed && { records }) });
+    previousQueue = queueKey;
+    progress({
+      partial: previousPartial,
+      ...(changed && { records }),
+      ...(queueChanged && { queued }),
+    });
   });
   return watch;
 }
@@ -202,6 +228,7 @@ export async function recoverChat(
   project?: ProjectContext,
   provider?: ChatProvider,
   progress?: (frame: ChatProgress) => void,
+  onReady?: (steer: Steer) => void,
 ) {
   const snapshot = await readChat(dir);
   if (snapshot.recoveryId !== recoveryId) throw Error('恢复状态已变化');
@@ -238,7 +265,6 @@ export async function recoverChat(
           root,
           signal,
           progress,
-          !!project,
           new Set(snapshot.messages.map((m) => m.id)),
         )
       : undefined;
@@ -251,16 +277,17 @@ export async function recoverChat(
         : undefined;
       signal.throwIfAborted();
       harness.resume();
+      onReady?.(steerFor(root, signal));
       const result = await submission?.wait(ctx);
       await harness.waitForIdle(ctx);
       if (await pendingId(harness)) throw Error('仍有待恢复任务');
       return await transcript(
         harness,
         root,
-        !result || result.status === 'done'
-          ? 'idle'
-          : result.reason === 'aborted'
-            ? 'aborted'
+        signal.aborted || result?.reason === 'aborted'
+          ? 'aborted'
+          : !result || result.status === 'done'
+            ? 'idle'
             : 'failed',
       );
     } finally {
@@ -278,6 +305,7 @@ export async function sendChat(
   progress: (frame: ChatProgress) => void,
   existing = false,
   project?: ProjectContext,
+  onReady?: (steer: Steer) => void,
 ) {
   const source = chatModels(input);
   const harness = await openHarness(dir, source, false, existing, project);
@@ -315,7 +343,7 @@ export async function sendChat(
       },
       ctx,
     );
-    const watch = await watchProgress(root, signal, progress, !!project, shown);
+    const watch = await watchProgress(root, signal, progress, shown);
     const abort = () => {
       void root.abort(ctx).catch(() => {});
     };
@@ -341,14 +369,17 @@ export async function sendChat(
       );
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) abort();
+      else onReady?.(steerFor(root, signal));
       const result = await submission.wait(ctx);
+      // 最终回答边界才被接纳的 steer 会开启下一轮，原 submission 已经完成。
+      await root.waitForIdle(ctx);
       return await transcript(
         harness,
         root,
-        result.status === 'done'
-          ? 'idle'
-          : result.reason === 'aborted'
-            ? 'aborted'
+        signal.aborted || result.reason === 'aborted'
+          ? 'aborted'
+          : result.status === 'done'
+            ? 'idle'
             : 'failed',
       );
     } finally {

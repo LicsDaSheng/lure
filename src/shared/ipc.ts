@@ -10,9 +10,11 @@ import {
   recoveryInput,
   type SendInput,
   type SessionList,
+  type SteerInput,
   sendInput,
   sessionList,
   sessionTarget,
+  steerInput,
   type ThinkingCatalog,
   thinkingCatalog,
   turn,
@@ -84,6 +86,11 @@ export const command = z.discriminatedUnion('op', [
     requestId,
     op: z.literal('chat.send'),
     params: sendInput.extend({ runId: z.uuid() }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.steer'),
+    params: steerInput,
   }),
   z.strictObject({
     requestId,
@@ -187,6 +194,7 @@ export interface Bridge {
       waitFor?: string,
     ): Promise<ChatSnapshot>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
+    steer(input: SteerInput): Promise<void>;
     recover(input: RecoveryInput): Promise<ChatSnapshot>;
     stop(projectId: string, runId: string, sessionId?: string): Promise<void>;
     levels(): Promise<ThinkingCatalog>;
@@ -252,6 +260,12 @@ export const workerCommand = z.discriminatedUnion('type', [
     project: projectContext.required().optional(),
     provider: chatProvider.optional(),
   }),
+  z.strictObject({
+    type: z.literal('chat-steer'),
+    requestId,
+    targetId: requestId,
+    text: steerInput.shape.text,
+  }),
   z.strictObject({ type: z.literal('chat-stop'), requestId }),
   z.strictObject({ type: z.literal('chat-levels'), requestId }),
   z.strictObject({ type: z.literal('close') }),
@@ -277,6 +291,7 @@ export const workerReply = z.discriminatedUnion('type', [
     ok: z.boolean(),
   }),
   z.strictObject({ type: z.literal('pong'), requestId }),
+  z.strictObject({ type: z.literal('chat-ready'), requestId }),
   chatProgress.extend({
     type: z.literal('chat-progress'),
     requestId,
@@ -284,7 +299,7 @@ export const workerReply = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('chat-result'),
     requestId,
-    value: z.union([chatSnapshot, thinkingCatalog]),
+    value: z.union([chatSnapshot, thinkingCatalog, z.null()]),
   }),
   z.strictObject({
     type: z.literal('chat-failed'),

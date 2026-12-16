@@ -46,6 +46,7 @@ function setup(
   let emit: Parameters<Bridge['chat']['subscribe']>[0] = () => {};
   const send = vi.fn<Bridge['chat']['send']>();
   const stop = vi.fn<Bridge['chat']['stop']>().mockResolvedValue(undefined);
+  const steer = vi.fn<Bridge['chat']['steer']>().mockResolvedValue(undefined);
   const bridge: Bridge['chat'] = {
     recover: vi.fn(),
     list: async () => [],
@@ -57,6 +58,7 @@ function setup(
       ],
     }),
     send,
+    steer,
     stop,
     subscribe: (fn) => {
       emit = fn;
@@ -88,6 +90,7 @@ function setup(
     projectId,
     chat,
     send,
+    steer,
     stop,
     emit,
     switchTo: (id: string) => view.rerender(renderChat(id)),
@@ -241,6 +244,72 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
   expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe(
     '未发送的草稿',
   );
+});
+
+test('生成中可以继续输入，补充消息按当前运行发送，保留独立停止和会话草稿', async () => {
+  const { chat, projectId, send, steer, emit } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  send.mockReturnValue(new Promise(() => {}));
+  fireEvent.change(screen.getByLabelText('模型'), {
+    target: { value: JSON.stringify([providerId, 'first']) },
+  });
+  const input = screen.getByLabelText('消息') as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: '原始请求' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  const runId = send.mock.calls[0]?.[0].runId ?? '';
+  const target = { projectId, sessionId: runId, runId };
+  expect(input.readOnly).toBe(false);
+  expect((screen.getByLabelText('模型') as HTMLSelectElement).disabled).toBe(
+    true,
+  );
+  fireEvent.change(input, { target: { value: '补充要求' } });
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+  expect(steer).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(steer).toHaveBeenCalledOnce();
+  expect(steer).toHaveBeenCalledWith({ ...target, text: '补充要求' });
+  await waitFor(() => expect(input.value).toBe(''));
+  act(() =>
+    emit({
+      ...target,
+      sequence: 1,
+      partial: '原回复',
+      queued: [{ id: '1', text: '补充要求' }],
+    }),
+  );
+  expect(screen.getByLabelText('待处理的补充消息').textContent).toContain(
+    '补充要求',
+  );
+  act(() =>
+    emit({
+      ...target,
+      sequence: 2,
+      partial: '新回复',
+      queued: [],
+      records: [
+        { id: '2', role: 'assistant', text: '原回复' },
+        { id: '3', role: 'user', text: '补充要求' },
+      ],
+    }),
+  );
+  expect(screen.queryByLabelText('待处理的补充消息')).toBeNull();
+  expect(screen.getAllByText('补充要求')).toHaveLength(1);
+  expect(screen.getByText('新回复')).toBeTruthy();
+  steer.mockRejectedValueOnce(Error('已结束'));
+  fireEvent.change(input, { target: { value: '后续草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送补充消息' }));
+  await screen.findByRole('alert');
+  await act(async () => {
+    await chat.selectSession(projectId, null);
+    await chat.selectSession(projectId, runId);
+  });
+  expect(input.value).toBe('后续草稿');
+  fireEvent.click(screen.getByRole('button', { name: '停止生成' }));
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(steer).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledOnce();
 });
 
 test('默认展示工具状态、受限预览和最终结果', async () => {

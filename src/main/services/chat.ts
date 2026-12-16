@@ -9,6 +9,7 @@ import {
   levelsFor,
   type RecoveryInput,
   type SendInput,
+  type SteerInput,
   thinkingCatalog,
 } from '../../shared/chat';
 import { ModelFailure } from '../models/discovery';
@@ -21,6 +22,7 @@ type Job = {
   projectId: string;
   view?: ChatSnapshot;
   runId?: string;
+  ready: Promise<string | undefined>;
   cancel: AbortController;
   done: Promise<ChatSnapshot>;
 };
@@ -70,6 +72,35 @@ export class ChatService {
   }
   send(params: SendInput & { runId: string }) {
     return this.start(params.projectId, params.sessionId, params);
+  }
+  async steer({ projectId, sessionId, runId, text }: SteerInput) {
+    const job = this.jobs.get(sessionId);
+    if (
+      !job ||
+      job.projectId !== projectId ||
+      job.runId !== runId ||
+      job.view?.active?.action === 'discard' ||
+      job.cancel.signal.aborted
+    )
+      throw new ModelFailure('invalid');
+    // 首条消息可能还在准备模型或打开会话；只等待这一次运行就绪。
+    const targetId = await job.ready;
+    if (
+      !targetId ||
+      this.jobs.get(sessionId) !== job ||
+      job.cancel.signal.aborted
+    )
+      throw new ModelFailure('invalid');
+    try {
+      await this.host.chat({
+        type: 'chat-steer',
+        requestId: crypto.randomUUID(),
+        targetId,
+        text,
+      });
+    } catch {
+      throw new ModelFailure('unavailable');
+    }
   }
   recover(params: RecoveryInput) {
     return this.start(params.projectId, params.sessionId, params);
@@ -137,15 +168,30 @@ export class ChatService {
           },
         }
       : undefined;
+    let markReady!: (targetId?: string) => void;
+    const ready = new Promise<string | undefined>((resolve) => {
+      markReady = resolve;
+    });
     const done = this.execute(
       projectId,
       id,
       cancel.signal,
       previous,
+      markReady,
       params,
       view,
-    ).finally(() => this.jobs.delete(id));
-    this.jobs.set(id, { projectId, view, runId: params?.runId, done, cancel });
+    ).finally(() => {
+      markReady();
+      this.jobs.delete(id);
+    });
+    this.jobs.set(id, {
+      projectId,
+      view,
+      runId: params?.runId,
+      done,
+      cancel,
+      ready,
+    });
     return done;
   }
   private async inspect(
@@ -189,6 +235,7 @@ export class ChatService {
     params: RecoveryInput,
     signal: AbortSignal,
     progress: (frame: ChatProgress) => void,
+    markReady: (targetId: string) => void,
   ) {
     const { projectId, sessionId, recoveryId, action } = params;
     if (snapshot.state !== 'recovery' || snapshot.recoveryId !== recoveryId)
@@ -213,6 +260,7 @@ export class ChatService {
       },
       signal,
       progress,
+      markReady,
     );
     return { ...chatSnapshot.parse(result), sessionId };
   }
@@ -221,6 +269,7 @@ export class ChatService {
     id: string,
     signal: AbortSignal,
     previous: ReturnType<Sessions['get']>,
+    markReady: (targetId: string) => void,
     params?: Operation,
     view?: ChatSnapshot,
   ): Promise<ChatSnapshot> {
@@ -239,6 +288,7 @@ export class ChatService {
       if (!this.closed && !signal.aborted && active) {
         active.partial = frame.partial;
         if (frame.records) active.records = frame.records;
+        if (frame.queued) active.queued = frame.queued;
         this.notify({
           projectId,
           sessionId: id,
@@ -250,7 +300,14 @@ export class ChatService {
     };
     if ('action' in params) {
       if (!snapshot) throw new ModelFailure('invalid');
-      return this.resolvePending(dir, snapshot, params, signal, progress);
+      return this.resolvePending(
+        dir,
+        snapshot,
+        params,
+        signal,
+        progress,
+        markReady,
+      );
     }
     if (snapshot?.state === 'recovery') throw new ModelFailure('recovery');
     const { modelId, thinking, text, providerId, maxTurns, continueId } =
@@ -291,6 +348,7 @@ export class ChatService {
         },
         signal,
         progress,
+        markReady,
       );
       const snapshot = chatSnapshot.parse(value);
       if (!this.closed) this.sessions.mark(id, 'ready');

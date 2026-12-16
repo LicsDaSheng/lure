@@ -114,15 +114,15 @@ export function Conversation({
   const active = !!choice && levels.includes(choice.thinking);
   const canSend =
     ready &&
-    snapshot &&
-    snapshot.state !== 'recovery' &&
-    !run &&
-    active &&
-    !!draft.trim();
+    !!draft.trim() &&
+    (run
+      ? !run.stopping && run.action !== 'discard' && !thread.steering
+      : snapshot && snapshot.state !== 'recovery' && active);
   function send() {
-    if (!canSend || !choice) return;
+    if (!canSend) return;
     follow.current = true;
-    void chat.send(projectId, choice);
+    if (run) void chat.steer(projectId);
+    else if (choice) void chat.send(projectId, choice);
   }
   return (
     <div className="conversation-body">
@@ -247,11 +247,16 @@ export function Conversation({
           <textarea
             ref={input}
             aria-label="消息"
-            placeholder={isBlank ? '随心输入' : '和 Lure 一起工作'}
+            placeholder={
+              run && !run.stopping && run.action !== 'discard'
+                ? '输入补充消息，按 Enter 引导当前任务'
+                : isBlank
+                  ? '随心输入'
+                  : '和 Lure 一起工作'
+            }
             rows={2}
             maxLength={64000}
             value={draft}
-            readOnly={!!run}
             onChange={(event) =>
               chat.patch(projectId, { draft: event.target.value })
             }
@@ -340,7 +345,7 @@ export function Conversation({
                 ))}
               </select>
             </div>
-            {run ? (
+            {run && (
               <button
                 aria-label="停止生成"
                 className="chat-submit chat-stop"
@@ -350,16 +355,16 @@ export function Conversation({
               >
                 <Square size={13} fill="currentColor" aria-hidden="true" />
               </button>
-            ) : (
-              <button
-                aria-label="发送消息"
-                className="chat-submit"
-                type="submit"
-                disabled={!canSend}
-              >
-                <Play fill="currentColor" size={12} aria-hidden="true" />
-              </button>
             )}
+            <button
+              aria-label={run ? '发送补充消息' : '发送消息'}
+              title={run ? '发送补充消息' : '发送消息'}
+              className="chat-submit"
+              type="submit"
+              disabled={!canSend}
+            >
+              <Play fill="currentColor" size={12} aria-hidden="true" />
+            </button>
           </div>
         </form>
       </div>

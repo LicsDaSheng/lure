@@ -155,6 +155,18 @@ export function Timeline({
           ))}
         </section>
       ))}
+      {run?.queued?.map(({ id, text }) => (
+        <article
+          key={`queued:${id}`}
+          className="chat-user-message"
+          aria-label="待处理的补充消息"
+        >
+          <div className="chat-user-bubble">
+            <div className="chat-hint">等待处理</div>
+            {text}
+          </div>
+        </article>
+      ))}
       {run && !run.partial && (
         <p className="chat-progress" role="status">
           {progressLabel(run)}

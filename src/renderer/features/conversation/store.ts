@@ -20,6 +20,7 @@ type Thread = {
   draft: string;
   error?: string;
   loading?: boolean;
+  steering?: boolean;
   run?: ActiveRun;
 };
 const loadError =
@@ -65,8 +66,12 @@ export function createChatStore() {
     return store.getState().threads[id] ?? emptyThread;
   }
   function patch(id: string, changes: Partial<Thread>) {
+    const thread = { ...current(id), ...changes };
+    // 运行中的草稿也属于该会话，切换回来时从同一个 job 还原。
+    const job = thread.run && jobs.get(thread.run.id);
+    if (job) job.thread = thread;
     store.setState((state) => ({
-      threads: { ...state.threads, [id]: { ...current(id), ...changes } },
+      threads: { ...state.threads, [id]: thread },
     }));
   }
   async function load(projectId: string) {
@@ -141,6 +146,7 @@ export function createChatStore() {
       focusRequest:
         sessionId === null ? (thread.focusRequest ?? 0) + 1 : undefined,
       run: undefined,
+      steering: false,
       unsaved: saved?.unsaved,
       draft: saved?.draft ?? '',
       choice: saved?.choice ?? (sessionId === null ? thread.choice : undefined),
@@ -181,7 +187,7 @@ export function createChatStore() {
   }
   function subscribe() {
     return window.lure.chat.subscribe(
-      ({ projectId, sessionId, runId, sequence, partial, records }) => {
+      ({ projectId, sessionId, runId, sequence, partial, records, queued }) => {
         const job = jobs.get(runId);
         const run = job?.thread.run;
         if (
@@ -192,9 +198,15 @@ export function createChatStore() {
           !run.stopping
         ) {
           update(runId, {
-            run: { ...run, sequence, partial, records: records ?? run.records },
+            run: {
+              ...run,
+              sequence,
+              partial,
+              records: records ?? run.records,
+              queued: queued ?? run.queued,
+            },
           });
-          if (sequence > run.sequence + 1 && !records)
+          if (sequence > run.sequence + 1 && (!records || !queued))
             void reconcileProgress(projectId, sessionId, runId);
         }
       },
@@ -301,6 +313,7 @@ export function createChatStore() {
         snapshot: result,
         sessionId: result.sessionId ?? id,
         run: undefined,
+        steering: false,
       });
     } catch {
       // 断线后只能按本次会话核查；绝不回退到项目最近会话或自动重发。
@@ -319,9 +332,12 @@ export function createChatStore() {
       }
       update(runId, {
         run: undefined,
+        steering: false,
         unsaved,
         snapshot: history,
-        draft: history?.state === 'recovery' ? '' : (before?.draft ?? ''),
+        draft:
+          jobs.get(runId)?.thread.draft ||
+          (history?.state === 'recovery' ? '' : (before?.draft ?? '')),
         error:
           '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。',
       });
@@ -346,6 +362,37 @@ export function createChatStore() {
   ) {
     return execute(projectId, choice, undefined, options);
   }
+  async function steer(projectId: string) {
+    const { run, sessionId, draft, steering } = current(projectId);
+    if (
+      !run ||
+      !sessionId ||
+      run.stopping ||
+      run.action === 'discard' ||
+      steering ||
+      !draft.trim()
+    )
+      return;
+    const runId = run.id;
+    update(runId, { steering: true, error: undefined });
+    try {
+      await window.lure.chat.steer({
+        projectId,
+        sessionId,
+        runId,
+        text: draft,
+      });
+      update(runId, {
+        steering: false,
+        ...(jobs.get(runId)?.thread.draft === draft && { draft: '' }),
+      });
+    } catch {
+      update(runId, {
+        steering: false,
+        error: '补充消息未确认，请核对对话后再试。',
+      });
+    }
+  }
   function recover(projectId: string, action: RecoveryInput['action']) {
     return execute(projectId, undefined, action);
   }
@@ -365,6 +412,7 @@ export function createChatStore() {
     load,
     subscribe,
     send,
+    steer,
     recover,
     stop,
     selectSession,

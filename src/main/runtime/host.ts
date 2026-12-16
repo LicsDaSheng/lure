@@ -16,7 +16,14 @@ type CodexReply = Extract<WorkerReply, { type: `codex-${string}` }>;
 type ChatReply = Extract<WorkerReply, { type: `chat-${string}` }>;
 type ChatRequest = Extract<
   WorkerCommand,
-  { type: 'chat-send' | 'chat-recover' | 'chat-history' | 'chat-levels' }
+  {
+    type:
+      | 'chat-send'
+      | 'chat-steer'
+      | 'chat-recover'
+      | 'chat-history'
+      | 'chat-levels';
+  }
 >;
 type ChatValue = Extract<ChatReply, { type: 'chat-result' }>['value'];
 
@@ -94,6 +101,7 @@ export class Host {
         reply.type !== 'pong'
       ) {
         if (
+          reply.type === 'chat-ready' ||
           reply.type === 'chat-progress' ||
           reply.type === 'chat-result' ||
           reply.type === 'chat-failed'
@@ -172,7 +180,10 @@ export class Host {
     cmd: ChatRequest,
     signal?: AbortSignal,
     progress?: (frame: ChatProgress) => void,
+    onReady?: (requestId: string) => void,
   ) {
+    if (cmd.type === 'chat-steer' && !this.chats.has(cmd.targetId))
+      throw Error('任务已结束');
     if (!this.ready) await this.health();
     signal?.throwIfAborted();
     const worker = this.worker;
@@ -207,7 +218,7 @@ export class Host {
         }
       };
       let timer = setTimeout(
-        stop,
+        cmd.type === 'chat-steer' ? fail : stop,
         cmd.type === 'chat-send' || cmd.type === 'chat-recover'
           ? 600_000
           : 30_000,
@@ -216,10 +227,12 @@ export class Host {
       this.chats.set(requestId, {
         fail,
         reply: (frame) => {
-          if (frame.type === 'chat-progress')
+          if (frame.type === 'chat-ready') onReady?.(requestId);
+          else if (frame.type === 'chat-progress')
             progress?.({
               partial: frame.partial,
               ...(frame.records && { records: frame.records }),
+              ...(frame.queued && { queued: frame.queued }),
             });
           else if (frame.type === 'chat-failed') {
             if (frame.reason === 'storage') {

@@ -83,11 +83,20 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     value: port,
     configurable: true,
   });
+  let finish = () => {};
   const request = vi.fn<typeof fetch>().mockImplementation(
     async () =>
       new Response(
         new ReadableStream({
           start(stream) {
+            finish = () => {
+              stream.enqueue(
+                new TextEncoder().encode(
+                  `data: ${JSON.stringify({ id: 'fixture', model: 'fixture', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+                ),
+              );
+              stream.close();
+            };
             stream.enqueue(
               new TextEncoder().encode(
                 `data: ${JSON.stringify({ id: 'fixture', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '正在输出' }, finish_reason: null }] })}\n\n`,
@@ -229,6 +238,62 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     request.mockImplementation(streaming);
     const events = vi.fn();
     const off = api.chat.subscribe(events);
+    // 首帧前就能提交，确认入队不必等当前回复结束。
+    const target = {
+      projectId: id,
+      sessionId: first,
+      runId: crypto.randomUUID(),
+    };
+    const guided = api.chat.send({ ...params, ...target, text: '正在处理' });
+    const steer = { ...target, text: '补充说明' };
+    await api.chat.steer(steer);
+    await expect(
+      api.chat.steer({ ...steer, projectId: other }),
+    ).rejects.toThrow('invalid');
+    await expect(
+      api.chat.steer({ ...steer, sessionId: fresh.sessionId }),
+    ).rejects.toThrow('invalid');
+    await expect(
+      api.chat.steer({ ...steer, runId: crypto.randomUUID() }),
+    ).rejects.toThrow('invalid');
+    await vi.waitFor(async () => {
+      expect((await api.chat.history(id, first)).active).toMatchObject({
+        id: target.runId,
+        partial: '正在输出',
+        queued: [{ text: steer.text }],
+      });
+    });
+    const callsBeforeSteer = request.mock.calls.length;
+    finish();
+    await vi.waitFor(async () => {
+      expect(request).toHaveBeenCalledTimes(callsBeforeSteer + 1);
+      expect((await api.chat.history(id, first)).active).toMatchObject({
+        id: target.runId,
+        partial: '正在输出',
+        queued: [],
+        records: [
+          { role: 'assistant', text: '正在输出' },
+          { role: 'user', text: steer.text },
+        ],
+      });
+    });
+    expect(
+      JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body)).messages.at(-1),
+    ).toMatchObject({ role: 'user', content: steer.text });
+    finish();
+    const result = await guided;
+    expect(result.state).toBe('idle');
+    expect(result.messages.slice(-4).map((m) => m.text)).toEqual([
+      '正在处理',
+      '正在输出',
+      steer.text,
+      '正在输出',
+    ]);
+    await expect(api.chat.steer(steer)).rejects.toThrow('invalid');
+    expect((await api.chat.history(id, first)).messages).toEqual(
+      result.messages,
+    );
+    events.mockClear();
     const runA = crypto.randomUUID(),
       runB = crypto.randomUUID();
     const a = api.chat.send({ ...params, sessionId: first, runId: runA });
@@ -247,8 +312,17 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       sessionId: first,
       active: { id: runA, partial: '正在输出', stopping: false },
     });
+    const withdrawn = { ...target, runId: runA, text: '停止时撤回' };
+    await api.chat.steer(withdrawn);
+    expect(
+      (await api.chat.history(id, fresh.sessionId)).active?.queued,
+    ).toBeUndefined();
     await api.chat.stop(id, runA, first);
+    await expect(api.chat.steer(withdrawn)).rejects.toThrow('invalid');
     expect((await a).state).toBe('aborted');
+    const stopped = await api.chat.history(id, first);
+    expect(stopped.state).toBe('idle');
+    expect(stopped.messages.some((m) => m.text === withdrawn.text)).toBe(false);
     await expect(
       api.chat.send({
         ...params,

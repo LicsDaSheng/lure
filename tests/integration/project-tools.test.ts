@@ -383,6 +383,34 @@ test('工具调用默认上限为 200 轮，超过十二轮后仍可完成', asy
     await harness.close(ctx);
   }
 });
+test('steer 在工具轮结束后依次加入下一次模型请求，不等整个任务结束', async () => {
+  const projectRoot = realpathSync(temp());
+  writeFileSync(join(projectRoot, 'a'), '内容');
+  const bodies = gateway([['read', { path: 'a' }]], 2);
+  const pending: Promise<void>[] = [];
+  const result = await sendChat(
+    temp(),
+    input,
+    new AbortController().signal,
+    vi.fn(),
+    false,
+    { projectRoot },
+    (steer) => pending.push(steer('先看内容'), steer('再做总结')),
+  );
+  await Promise.all(pending);
+  expect(result.state).toBe('idle');
+  expect(bodies).toHaveLength(3);
+  for (const [i, content] of ['先看内容', '再做总结'].entries()) {
+    expect(bodies[i + 1]?.messages.slice(-2)).toMatchObject([
+      { role: 'tool' },
+      { role: 'user', content },
+    ]);
+  }
+  expect(
+    result.messages.filter((m) => m.role === 'user').map((m) => m.text),
+  ).toEqual([input.text, '先看内容', '再做总结']);
+});
+
 test('触顶后重开可用原工具结果继续，清除旧上限且不重发输入', async () => {
   const project = { projectRoot: realpathSync(temp()) },
     dir = temp();

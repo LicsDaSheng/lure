@@ -61,6 +61,13 @@ export const sendInput = chatChoice.extend({
   ...executionOptions,
 });
 export type SendInput = z.infer<typeof sendInput>;
+export const steerInput = z.strictObject({
+  projectId: z.uuid(),
+  sessionId: z.uuid(),
+  runId: z.uuid(),
+  text: chatText,
+});
+export type SteerInput = z.infer<typeof steerInput>;
 export const toolRecord = z.strictObject({
   id: z.string(),
   role: z.literal('tool'),
@@ -87,6 +94,9 @@ export const chatMessage = z.union([
 export const chatProgress = z.strictObject({
   partial: z.string(),
   records: z.array(chatMessage).optional(),
+  queued: z
+    .array(z.strictObject({ id: z.string(), text: chatText }))
+    .optional(),
 });
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({

@@ -2,7 +2,13 @@ import { setGlobalProxyFromEnv } from 'node:http';
 import type { ChatProgress } from '../shared/chat';
 import { workerCommand } from '../shared/ipc';
 import { proxyRuntime, proxySettings } from '../shared/proxy';
-import { capabilities, readChat, recoverChat, sendChat } from './chat';
+import {
+  capabilities,
+  readChat,
+  recoverChat,
+  type Steer,
+  sendChat,
+} from './chat';
 import { codex } from './codex';
 import { probe } from './runtime';
 
@@ -22,7 +28,7 @@ async function start() {
   const oauth = codex((reply) => port.postMessage(reply));
   const jobs = new Map<
     string,
-    { cancel: AbortController; done: Promise<void> }
+    { cancel: AbortController; done: Promise<void>; steer?: Steer }
   >();
   const writers = new Set<string>();
   let closing = false;
@@ -49,7 +55,16 @@ async function start() {
     } else if (cmd.type === 'ping')
       port.postMessage({ type: 'pong', requestId: cmd.requestId });
     else if (cmd.type === 'chat-stop') jobs.get(cmd.requestId)?.cancel.abort();
-    else if (cmd.type === 'chat-levels')
+    else if (cmd.type === 'chat-steer') {
+      const { requestId, targetId, text } = cmd;
+      const steer = jobs.get(targetId)?.steer;
+      const fail = () => port.postMessage({ type: 'chat-failed', requestId });
+      if (!steer) return fail();
+      void steer(text).then(
+        () => port.postMessage({ type: 'chat-result', requestId, value: null }),
+        fail,
+      );
+    } else if (cmd.type === 'chat-levels')
       port.postMessage({
         type: 'chat-result',
         requestId: cmd.requestId,
@@ -66,6 +81,12 @@ async function start() {
         return;
       }
       const cancel = new AbortController();
+      const onReady = (steer: Steer) => {
+        const job = jobs.get(requestId);
+        if (!job || cancel.signal.aborted) return;
+        job.steer = steer;
+        port.postMessage({ type: 'chat-ready', requestId });
+      };
       writers.add(dir);
       const progress = (frame: ChatProgress) =>
         port.postMessage({ type: 'chat-progress', requestId, ...frame });
@@ -83,6 +104,7 @@ async function start() {
                     cmd.project,
                     cmd.provider,
                     progress,
+                    onReady,
                   )
                 : await sendChat(
                     dir,
@@ -91,6 +113,7 @@ async function start() {
                     progress,
                     cmd.existing,
                     cmd.project,
+                    onReady,
                   );
           port.postMessage({ type: 'chat-result', requestId, value });
         } catch {
