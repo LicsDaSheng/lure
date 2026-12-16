@@ -115,3 +115,19 @@ button:disabled {cursor:wait}
 .proxy-fields { padding: 0 20px 20px; gap: 12px; font-size: 0.875rem; }
 .proxy-fields input { display: block; margin-top: 6px; font-weight: 400; }
 .proxy-settings [role=alert] { color: var(--error); }
+
+.file-record { font-size: 0.875rem; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.file-record summary { cursor: pointer; }
+.file-record summary:focus-visible { outline: 2px solid var(--ring); }
+.file-record code { margin-inline: 6px; }
+.file-record span { color: var(--muted-foreground); }
+.file-record:is([data-status='failed'], [data-status='unconfirmed']) span { color: var(--error); }
+.file-record pre { margin-top: 8px; padding: 10px; border-radius: 6px; background: var(--background); max-height: 16rem; overflow: auto; white-space: pre-wrap; }
+
+.workspace-project-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px; }
+.workspace-new-chat { width: 32px; justify-content: center; color: var(--muted-foreground); border-radius: 8px; }
+.workspace-sessions { margin: 2px 0 8px 16px; padding-left: 8px; border-left: 1px solid var(--divider); }
+.workspace-sessions button { display: block; width: 100%; padding: 6px 10px; border-radius: 7px; font-size: 0.84rem; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted-foreground); }
+.workspace-new-chat:hover:not(:disabled), .workspace-sessions button:hover:not(:disabled) { background: var(--hover); color: var(--foreground); }
+.workspace-sessions button[aria-current='true'] { background: var(--selected); color: var(--foreground); font-weight: 600; }
+.workspace-new-chat:disabled, .workspace-sessions button:disabled:not([aria-current]) { opacity: 0.6; }

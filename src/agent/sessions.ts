@@ -7,7 +7,10 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import type { ProjectContext } from '../shared/chat';
 import { offline } from './models';
+import { fileExtension } from './tools';
+import { ProjectEnv } from './tools/project';
 
 async function storage(dir: string, existing: boolean) {
   const file = join(dir, 'session.sqlite');
@@ -38,16 +41,22 @@ export async function openHarness(
   source: Pick<ReturnType<typeof offline>, 'models'>,
   readOnly: boolean,
   existing = readOnly,
+  project?: ProjectContext,
 ): ReturnType<typeof Harness.open> {
   const db = await storage(dir, existing);
   try {
+    const registry = createRegistry();
+    const access = !readOnly && project?.fileAccess;
+    if (access) registry.install(fileExtension);
     return await Harness.open(
       db,
       {
         models: source.models,
-        registry: createRegistry(),
+        registry,
+        env: access ? ({ cwd }) => new ProjectEnv(project, cwd) : undefined,
         readOnly,
         settings: {
+          toolExecution: 'sequential',
           stream: { transport: 'sse', maxRetries: 0, timeoutMs: 120000 },
           retry: { enabled: false },
         },

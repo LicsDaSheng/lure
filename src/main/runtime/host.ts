@@ -1,3 +1,4 @@
+import type { ChatProgress } from '../../shared/chat';
 import type { Status } from '../../shared/events';
 import {
   type WorkerCommand,
@@ -161,7 +162,7 @@ export class Host {
   async chat(
     cmd: ChatRequest,
     signal?: AbortSignal,
-    progress?: (partial: string) => void,
+    progress?: (frame: ChatProgress) => void,
   ) {
     if (!this.ready) await this.health();
     signal?.throwIfAborted();
@@ -196,7 +197,11 @@ export class Host {
       this.chats.set(requestId, {
         fail,
         reply: (frame) => {
-          if (frame.type === 'chat-progress') progress?.(frame.partial);
+          if (frame.type === 'chat-progress')
+            progress?.({
+              partial: frame.partial,
+              ...(frame.records && { records: frame.records }),
+            });
           else if (frame.type === 'chat-failed') fail();
           else {
             clear();

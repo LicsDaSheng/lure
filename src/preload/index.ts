@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { chatEvent, chatSnapshot, thinkingCatalog } from '../shared/chat';
+import {
+  chatEvent,
+  chatSnapshot,
+  sessionList,
+  thinkingCatalog,
+} from '../shared/chat';
 import { channel, chatEvents, modelEvents } from '../shared/constants';
 import { subscribe } from '../shared/events';
 import {
@@ -41,8 +46,13 @@ const api: Bridge = {
       preferences.parse(await invoke('settings.update', params)),
   },
   chat: {
-    history: async (projectId) =>
-      chatSnapshot.parse(await invoke('chat.history', { projectId })),
+    fileAccess: async (projectId, enabled) =>
+      (await invoke('chat.fileAccess', { projectId, enabled })) === true,
+    list: async () => sessionList.parse(await invoke('chat.list')),
+    history: async (projectId, sessionId) =>
+      chatSnapshot.parse(
+        await invoke('chat.history', { projectId, sessionId }),
+      ),
     send: async (input) => chatSnapshot.parse(await invoke('chat.send', input)),
     stop: async (projectId, runId) => {
       await invoke('chat.stop', { projectId, runId });

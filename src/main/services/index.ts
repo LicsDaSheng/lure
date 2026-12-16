@@ -28,9 +28,15 @@ export function service(
         return settings.get();
       case 'settings.update':
         return settings.update(cmd.params);
+      case 'chat.fileAccess':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.fileAccess(cmd.params.projectId, cmd.params.enabled);
+      case 'chat.list':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.list();
       case 'chat.history':
         if (!chat) throw new ModelFailure('unavailable');
-        return chat.history(cmd.params.projectId);
+        return chat.history(cmd.params.projectId, cmd.params.sessionId);
       case 'chat.send':
         if (!chat) throw new ModelFailure('unavailable');
         return chat.send(cmd.params);

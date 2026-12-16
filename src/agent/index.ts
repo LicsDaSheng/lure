@@ -78,6 +78,7 @@ async function start() {
                       ...frame,
                     }),
                   cmd.existing,
+                  cmd.project,
                 );
           port.postMessage({ type: 'chat-result', requestId, value });
         } catch {

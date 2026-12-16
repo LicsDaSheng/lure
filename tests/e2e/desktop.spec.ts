@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
@@ -202,7 +203,7 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
   }
 });
 
-test('兼容网关端到端：输入、切换模型与思考强度、消息流和重开历史', async () => {
+test('兼容网关端到端：输入、切换模型与思考强度、消息流、授权文件操作和重开历史', async () => {
   const dir = temp();
   const project = temp();
   const received: {
@@ -230,6 +231,40 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
     const body = JSON.parse(Buffer.concat(chunks).toString());
     received.push(body);
     res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (body.tools?.length && body.messages.at(-1)?.role === 'user') {
+      const delta = {
+        role: 'assistant',
+        tool_calls: [
+          {
+            index: 0,
+            id: 'write_1',
+            type: 'function',
+            function: {
+              name: 'write',
+              arguments: JSON.stringify({
+                path: 'note.txt',
+                content: '项目内写入',
+              }),
+            },
+          },
+          {
+            index: 1,
+            id: 'read_1',
+            type: 'function',
+            function: {
+              name: 'read',
+              arguments: JSON.stringify({ path: 'note.txt' }),
+            },
+          },
+        ],
+      };
+      const chunk = (delta: object, finish_reason: string | null) =>
+        `data: ${JSON.stringify({ id: 'files', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      res.end(
+        `${chunk(delta, null)}${chunk({}, 'tool_calls')}data: [DONE]\n\n`,
+      );
+      return;
+    }
     const event = (content: string, stop: boolean) =>
       `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: body.model, created: 1, choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: stop ? 'stop' : null }] })}\n\n`;
     res.write(event(`来自 ${body.model}`, false));
@@ -316,6 +351,64 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       ).toBeVisible();
       await expect(thinking).toHaveValue('high');
       expect(received).toHaveLength(2);
+      await app.evaluate(({ dialog }) => {
+        dialog.showMessageBox = async () => ({
+          response: 1,
+          checkboxChecked: false,
+        });
+      });
+      const access = page.getByRole('button', { name: '项目读写' });
+      await expect(access).toHaveAttribute('aria-pressed', 'false');
+      await access.click();
+      await expect(access).toHaveAttribute('aria-pressed', 'true');
+      const sidebar = page.getByRole('complementary', { name: '项目列表' });
+      const plus = sidebar.getByRole('button', { name: '新建对话' });
+      const first = sidebar.getByRole('button', { name: '第一问 more' });
+      await expect(first).toHaveAttribute('aria-current', 'true');
+      await plus.click();
+      await expect(page.getByText('开始对话')).toBeVisible();
+      await expect(input).toBeFocused();
+      await expect(thinking).toHaveValue('high');
+      await expect(access).toHaveAttribute('aria-pressed', 'true');
+      expect(await page.evaluate(() => window.lure.chat.list())).toHaveLength(
+        1,
+      );
+      await input.fill('请写入并读取 note.txt');
+      await input.press('Enter');
+      await expect(page.getByText('已创建', { exact: true })).toBeVisible();
+      await expect(page.getByText('已读取', { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: '发送消息' }),
+      ).toBeVisible();
+      expect(readFileSync(join(project, 'note.txt'), 'utf8')).toBe(
+        '项目内写入',
+      );
+      writeFileSync(join(project, 'note.txt'), '外部修改');
+      await page.reload();
+      await expect(access).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByText('note.txt', { exact: true })).toHaveCount(2);
+      await page.getByText('已读取', { exact: true }).click();
+      await expect(page.getByText('项目内写入', { exact: true })).toBeVisible();
+      expect(readFileSync(join(project, 'note.txt'), 'utf8')).toBe('外部修改');
+      expect(received).toHaveLength(4);
+      expect(received[2]?.model).toBe('chat-b');
+      expect(
+        received[2]?.messages
+          .filter((m) => m.role === 'user')
+          .map((m) => m.content),
+      ).toEqual(['请写入并读取 note.txt']);
+      const second = sidebar.getByRole('button', {
+        name: '请写入并读取 note.txt',
+      });
+      await expect(second).toHaveAttribute('aria-current', 'true');
+      await first.click();
+      await expect(
+        page.getByText('来自 chat-a 的回答', { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText('已读取', { exact: true })).toHaveCount(0);
+      await second.click();
+      await expect(page.getByText('已读取', { exact: true })).toBeVisible();
+      expect(received).toHaveLength(4);
     } finally {
       complete();
       await app.close();

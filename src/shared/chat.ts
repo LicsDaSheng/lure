@@ -42,28 +42,61 @@ export const chatText = z
   .string()
   .max(64000)
   .refine((value) => !!value.trim());
+export const sessionList = z.array(
+  z.strictObject({ id: z.uuid(), projectId: z.uuid(), title: z.string() }),
+);
+export type SessionList = z.infer<typeof sessionList>;
+// 未指定时进入最近的对话；null 明确表示新对话，不得回退到历史。
+export const sessionTarget = z.uuid().nullable().optional();
 export const sendInput = chatChoice.extend({
+  sessionId: sessionTarget,
   projectId: z.uuid(),
+  fileAccess: z.boolean().optional(),
   text: chatText,
 });
 export type SendInput = z.infer<typeof sendInput>;
-export const chatMessage = z.strictObject({
+export const fileRecord = z.strictObject({
   id: z.string(),
-  role: z.enum(['user', 'assistant']),
-  text: z.string(),
-  modelId: z.string().optional(),
+  role: z.literal('tool'),
+  name: z.enum(['read', 'edit', 'write']),
+  path: z.string().max(512),
+  status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),
+  text: z.string().max(200),
+  preview: z.string().max(4096).optional(),
 });
+export type FileRecord = z.infer<typeof fileRecord>;
+export const chatMessage = z.union([
+  fileRecord,
+  z.strictObject({
+    id: z.string(),
+    role: z.enum(['user', 'assistant']),
+    text: z.string(),
+    modelId: z.string().optional(),
+  }),
+]);
+export const chatProgress = z.strictObject({
+  partial: z.string(),
+  records: z.array(chatMessage).optional(),
+});
+export type ChatProgress = z.infer<typeof chatProgress>;
+export const projectContext = z.strictObject({
+  projectRoot: z.string().min(1),
+  fileAccess: z.boolean(),
+  identity: z.string().optional(),
+});
+export type ProjectContext = z.infer<typeof projectContext>;
 export const chatSnapshot = z.strictObject({
+  sessionId: sessionTarget,
+  fileAccess: z.boolean().optional(),
   messages: z.array(chatMessage),
   choice: chatChoice.optional(),
   state: z.enum(['idle', 'failed', 'aborted', 'recovery']),
   truncated: z.boolean(),
 });
 export type ChatSnapshot = z.infer<typeof chatSnapshot>;
-export const chatEvent = z.strictObject({
+export const chatEvent = chatProgress.extend({
   projectId: z.uuid(),
   runId: z.uuid(),
-  partial: z.string(),
 });
 // 以下类型仅用于主进程与 Agent 之间的私有请求。
 export const chatProvider = z.strictObject({

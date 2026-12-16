@@ -67,6 +67,24 @@ export class Sessions extends Repository {
       .prepare('UPDATE sessions SET status=?,updated=? WHERE id=?')
       .run(status, Date.now(), id);
   }
+  summaries() {
+    return this.db
+      .prepare(
+        'SELECT id,projectId,title FROM sessions ORDER BY updated DESC,rowid DESC',
+      )
+      .all();
+  }
+  get(project: string, id?: string) {
+    return id === undefined
+      ? this.db
+          .prepare(
+            'SELECT * FROM sessions WHERE projectId=? ORDER BY updated DESC,rowid DESC LIMIT 1',
+          )
+          .get(project)
+      : this.db
+          .prepare('SELECT * FROM sessions WHERE projectId=? AND id=?')
+          .get(project, id);
+  }
   list(project: string) {
     return this.db
       .prepare('SELECT * FROM sessions WHERE projectId=? ORDER BY updated DESC')

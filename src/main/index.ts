@@ -76,6 +76,19 @@ function start() {
     (frame) => {
       if (win && !win.isDestroyed()) win.webContents.send(chatEvents, frame);
     },
+    async (path) => {
+      const parent = win;
+      if (!parent || parent.isDestroyed() || quitting) return false;
+      const result = await dialog.showMessageBox(parent, {
+        type: 'question',
+        buttons: ['取消', '允许读写'],
+        defaultId: 0,
+        cancelId: 0,
+        message: '允许 Agent 读写此项目的文本文件？',
+        detail: `${path}\n\n本次应用运行期间，Agent 可直接创建、覆盖和修改项目文件，不会逐次确认。读取的内容可能发送给所选模型服务商，并保存在会话历史中。可随时在输入框下方关闭后续读写。`,
+      });
+      return result.response === 1 && !parent.isDestroyed() && !quitting;
+    },
   );
   const handle = controller(
     service(settings, host, models, projects, chat, proxy),

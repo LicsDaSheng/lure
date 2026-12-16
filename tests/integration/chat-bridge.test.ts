@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { realpathSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import { openApp } from '../../src/main/database';
 import { controller } from '../../src/main/ipc/controller';
@@ -17,7 +18,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
   const db = openApp(root);
   const projects = new Projects(db);
   const id = crypto.randomUUID();
-  projects.add(id, root, '测试');
+  projects.add(id, realpathSync(temp()), '测试');
   const sessions = new Sessions(db);
   const models = new ModelService(new ModelRepository(db), {
     vault: {
@@ -51,6 +52,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
   });
   const argv = process.argv;
   const host = new Host(() => worker, vi.fn());
+  const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   const chat = new ChatService(
     root,
     projects,
@@ -58,6 +60,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     models,
     host,
     (frame) => bus.emit(chatEvents, {}, frame),
+    confirm,
   );
   const handle = controller(
     service(new Settings(db), host, models, undefined, chat),
@@ -120,6 +123,18 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     models.setModelEnabled(providerId, 'fixture', false);
     await expect(api.chat.send(params)).rejects.toThrow('invalid');
     models.setModelEnabled(providerId, 'fixture', true);
+    await expect(
+      api.chat.send({ ...params, fileAccess: true }),
+    ).rejects.toThrow('invalid');
+    expect(await api.chat.fileAccess(id, true)).toBe(false);
+    expect(await api.chat.fileAccess(id, true)).toBe(true);
+    expect((await api.chat.history(id)).fileAccess).toBe(true);
+    expect(await api.chat.fileAccess(id, false)).toBe(false);
+    expect((await api.chat.history(id)).fileAccess).toBe(false);
+    await expect(
+      api.chat.send({ ...params, fileAccess: true }),
+    ).rejects.toThrow('invalid');
+    expect(confirm).toHaveBeenCalledTimes(2);
     const progress = vi.fn();
     const unsubscribe = api.chat.subscribe(progress);
     const pending = api.chat.send(params);
@@ -142,6 +157,57 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     expect(JSON.stringify(reopened)).not.toContain('fixture-key');
     expect(sessions.list(id)).toMatchObject([{ status: 'ready' }]);
     expect(request).toHaveBeenCalledOnce();
+    const first = reopened.sessionId;
+    expect(first).toBeTruthy();
+    expect(await api.chat.list()).toEqual([
+      { id: first, projectId: id, title: '第一问' },
+    ]);
+    const other = crypto.randomUUID();
+    projects.add(other, realpathSync(temp()), '另一个项目');
+    await expect(api.chat.history(other, first)).rejects.toThrow('invalid');
+    await expect(
+      api.chat.send({ ...params, projectId: other, sessionId: first }),
+    ).rejects.toThrow('invalid');
+    expect((await api.chat.history(id, null)).messages).toEqual([]);
+    expect(sessions.list(id)).toHaveLength(1);
+    request.mockImplementation(
+      async () =>
+        new Response(
+          `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '已完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+    );
+    const fresh = await api.chat.send({
+      ...params,
+      runId: crypto.randomUUID(),
+      sessionId: null,
+      text: '第二个话题',
+    });
+    expect(fresh.sessionId).not.toBe(first);
+    expect(JSON.stringify(fresh.messages)).not.toContain('第一问');
+    expect(JSON.stringify(request.mock.calls.at(-1)?.[1]?.body)).not.toContain(
+      '第一问',
+    );
+    expect((await api.chat.list()).map((s) => s.title)).toEqual([
+      '第二个话题',
+      '第一问',
+    ]);
+    expect((await api.chat.history(id, first)).messages).toEqual(
+      reopened.messages,
+    );
+    const resumed = await api.chat.send({
+      ...params,
+      runId: crypto.randomUUID(),
+      sessionId: first,
+      text: '接着讨论',
+    });
+    expect(resumed.sessionId).toBe(first);
+    expect(JSON.stringify(resumed.messages)).not.toContain('第二个话题');
+    expect((await api.chat.list()).map((s) => s.id)).toEqual([
+      first,
+      fresh.sessionId,
+    ]);
+    expect(sessions.list(id)).toHaveLength(2);
   } finally {
     chat.close();
     models.close();

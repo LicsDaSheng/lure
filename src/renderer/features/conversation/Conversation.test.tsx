@@ -42,6 +42,8 @@ function setup() {
   const send = vi.fn<Bridge['chat']['send']>();
   const stop = vi.fn<Bridge['chat']['stop']>().mockResolvedValue(undefined);
   const bridge: Bridge['chat'] = {
+    fileAccess: async (_, enabled) => enabled,
+    list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     levels: async () => ({
       levels: [
@@ -162,4 +164,63 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
   expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe(
     '未发送的草稿',
   );
+});
+
+test('项目读写默认关闭，授权后按序展示工具状态、受限预览和最终结果', async () => {
+  const { projectId, send, emit } = setup();
+  await screen.findByText('开始对话');
+  const toggle = screen.getByRole('button', { name: '项目读写' });
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('true'));
+  fireEvent.change(screen.getByLabelText('模型'), {
+    target: { value: JSON.stringify([providerId, 'first']) },
+  });
+  fireEvent.change(screen.getByLabelText('消息'), {
+    target: { value: '读取' },
+  });
+  let done: (value: Awaited<ReturnType<Bridge['chat']['send']>>) => void =
+    () => {};
+  send.mockReturnValueOnce(
+    new Promise((r) => {
+      done = r;
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
+  const sent = send.mock.calls[0]?.[0];
+  expect(sent?.fileAccess).toBe(true);
+  const record = {
+    id: 'call',
+    role: 'tool' as const,
+    name: 'read' as const,
+    path: 'a.txt',
+    text: '正在读取',
+    status: 'running' as const,
+  };
+  act(() =>
+    emit({
+      projectId,
+      runId: sent?.runId ?? '',
+      partial: '',
+      records: [record],
+    }),
+  );
+  expect(screen.getByText('正在读取')).toBeDefined();
+  done({
+    state: 'idle',
+    truncated: false,
+    messages: [
+      {
+        ...record,
+        status: 'success',
+        text: '已读取',
+        preview: '<script>文本</script>',
+      },
+    ],
+  });
+  await screen.findByText('已读取');
+  expect(screen.getAllByText('a.txt')).toHaveLength(1);
+  expect(
+    screen.getByText('<script>文本</script>').closest('details')?.open,
+  ).toBe(false);
 });

@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import {
   type ChatChoice,
+  type ChatSnapshot,
   levelsFor,
   type Thinking,
 } from '../../../shared/chat';
@@ -20,6 +21,39 @@ const labels: Record<Thinking, string> = {
 };
 function choiceKey(choice: Pick<ChatChoice, 'providerId' | 'modelId'>) {
   return JSON.stringify([choice.providerId, choice.modelId]);
+}
+function Message({ message }: { message: ChatSnapshot['messages'][number] }) {
+  if (message.role !== 'tool')
+    return (
+      <article className={`chat-message ${message.role}`}>
+        <h3>{message.role === 'user' ? '你' : (message.modelId ?? '助手')}</h3>
+        <div>{message.text}</div>
+      </article>
+    );
+  const title = (
+    <>
+      <strong>
+        {{ read: '读取', edit: '修改', write: '写入' }[message.name]}
+      </strong>{' '}
+      <code>{message.path}</code>{' '}
+      <span>
+        {message.status === 'failed' ? '失败：' : ''}
+        {message.text}
+      </span>
+    </>
+  );
+  return (
+    <article className="file-record" data-status={message.status}>
+      {message.preview !== undefined ? (
+        <details>
+          <summary>{title}</summary>
+          <pre>{message.preview || '（空内容）'}</pre>
+        </details>
+      ) : (
+        title
+      )}
+    </article>
+  );
 }
 export function Conversation({
   projectId,
@@ -40,8 +74,20 @@ export function Conversation({
   );
   const catalog = useStore(chat.store, (state) => state.catalog);
   const { draft, run, snapshot, error, choice } = thread;
+  const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  useEffect(() => {
+    if (thread.focusRequest && thread.sessionId === null)
+      input.current?.focus();
+  }, [thread.focusRequest, thread.sessionId]);
+  useEffect(() => {
+    if (thread.sessionId !== undefined) {
+      follow.current = true;
+      const box = log.current;
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+  }, [thread.sessionId]);
   useEffect(() => {
     void chat.load(projectId);
   }, [chat, projectId]);
@@ -82,6 +128,7 @@ export function Conversation({
     snapshot &&
     snapshot.state !== 'recovery' &&
     !run &&
+    !thread.authorizing &&
     active &&
     !!draft.trim();
   function send() {
@@ -118,15 +165,7 @@ export function Conversation({
             <p className="chat-hint">显示最近 100 条记录</p>
           )}
           {snapshot?.messages.map((message) => (
-            <article
-              key={message.id}
-              className={`chat-message ${message.role}`}
-            >
-              <h3>
-                {message.role === 'user' ? '你' : (message.modelId ?? '助手')}
-              </h3>
-              <div>{message.text}</div>
-            </article>
+            <Message key={message.id} message={message} />
           ))}
           {run && (
             <>
@@ -134,6 +173,9 @@ export function Conversation({
                 <h3>你</h3>
                 <div>{run.text}</div>
               </article>
+              {run.records?.map((message) => (
+                <Message key={message.id} message={message} />
+              ))}
               <article className="chat-message assistant">
                 <h3>{choice?.modelId}</h3>
                 <div>
@@ -192,6 +234,7 @@ export function Conversation({
           }}
         >
           <textarea
+            ref={input}
             aria-label="消息"
             placeholder="输入消息，Enter 发送，Shift + Enter 换行"
             rows={3}
@@ -278,6 +321,22 @@ export function Conversation({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              className="model-button"
+              aria-label="项目读写"
+              aria-pressed={!!thread.fileAccess}
+              disabled={
+                !!run ||
+                !snapshot ||
+                thread.authorizing ||
+                snapshot.state === 'recovery'
+              }
+              onClick={() => void chat.toggleFiles(projectId)}
+            >
+              项目读写 ·{' '}
+              {thread.authorizing ? '确认中' : thread.fileAccess ? '开' : '关'}
+            </button>
             {run ? (
               <button
                 aria-label="停止生成"

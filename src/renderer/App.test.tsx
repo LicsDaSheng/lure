@@ -22,7 +22,9 @@ const proxyBridge: Bridge['proxy'] = {
   test: vi.fn(),
 };
 const chatBridge = (): Bridge['chat'] => ({
+  list: async () => [],
   history: async () => ({ messages: [], state: 'idle', truncated: false }),
+  fileAccess: vi.fn(),
   send: vi.fn(),
   levels: async () => ({ levels: [] }),
   stop: vi.fn(),
@@ -208,4 +210,53 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
   ).toBeDefined();
   fireEvent.click(within(projects).getByRole('button', { name: '设置' }));
   await screen.findByRole('heading', { name: '通用设置' });
+});
+
+it('项目下新建对话不发送，切换历史保留各自的草稿', async () => {
+  const project = { id: crypto.randomUUID(), name: '项目甲', path: '/demo' };
+  const id = crypto.randomUUID();
+  const chat = chatBridge();
+  chat.list = async () => [{ id, title: '第一条消息', projectId: project.id }];
+  chat.history = async () => ({
+    sessionId: id,
+    state: 'idle',
+    messages: [{ id: '1', role: 'assistant', text: '历史回答' }],
+    truncated: false,
+    fileAccess: true,
+  });
+  window.lure = {
+    proxy: proxyBridge,
+    chat,
+    projects: { list: async () => [project], open: async () => null },
+    models: modelBridge(),
+    settings: {
+      get: async () => ({ theme: 'light' }),
+      update: async (params) => params,
+    },
+    system: { health: async () => ({ main: true, agent: true }) },
+    agent: { subscribe: () => () => {} },
+  };
+  render(<App />);
+  await screen.findByText('历史回答');
+  const sidebar = within(
+    screen.getByRole('complementary', { name: '项目列表' }),
+  );
+  const input = () => screen.getByLabelText('消息') as HTMLTextAreaElement;
+  fireEvent.change(input(), { target: { value: '历史草稿' } });
+  fireEvent.click(sidebar.getByRole('button', { name: '新建对话' }));
+  await screen.findByText('开始对话');
+  expect(screen.queryByText('历史回答')).toBeNull();
+  expect(input().value).toBe('');
+  expect(
+    screen
+      .getByRole('button', { name: '项目读写' })
+      .getAttribute('aria-pressed'),
+  ).toBe('true');
+  fireEvent.change(input(), { target: { value: '空白对话草稿' } });
+  fireEvent.click(sidebar.getByRole('button', { name: '第一条消息' }));
+  await screen.findByText('历史回答');
+  expect(input().value).toBe('历史草稿');
+  fireEvent.click(sidebar.getByRole('button', { name: '新对话' }));
+  expect(input().value).toBe('空白对话草稿');
+  expect(chat.send).not.toHaveBeenCalled();
 });

@@ -4,11 +4,14 @@ import {
   Folder,
   FolderPlus,
   MessageSquare,
+  Plus,
   RefreshCw,
   Settings,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useStore } from 'zustand';
 import logo from '../../../../assets/logo.svg';
+import type { SessionList } from '../../../shared/chat';
 import type { ModelSnapshot } from '../../../shared/models';
 import type { Project } from '../../../shared/projects';
 import { Conversation } from '../conversation/Conversation';
@@ -37,6 +40,11 @@ export function Workspace({
   status,
   retryAgent,
 }: Props) {
+  const sessions = useStore(chat.store, (state) => state.sessions);
+  const listFailed = useStore(chat.store, (state) => state.listFailed);
+  useEffect(() => {
+    if (!loadingConfiguration) void chat.refresh();
+  }, [chat, loadingConfiguration]);
   const [projects, setProjects] = useState<Project[]>();
   const [listError, setListError] = useState(false);
   const reload = useRef<() => void>(() => {});
@@ -146,23 +154,24 @@ export function Workspace({
           )}
           {!!projects?.length && (
             <ul className="workspace-project-list">
-              {projects.map((project) => (
-                <li key={project.id}>
-                  <button
-                    className="workspace-project-item"
-                    type="button"
-                    aria-current={
-                      current?.id === project.id ? 'true' : undefined
-                    }
-                    onClick={() => select(project.id)}
-                  >
-                    <Folder size={17} aria-hidden="true" />
-                    <span className="workspace-project-label">
-                      <strong>{project.name}</strong>
-                      <span title={project.path}>{project.path}</span>
-                    </span>
+              {listFailed && (
+                <li>
+                  <button type="button" onClick={() => void chat.refresh()}>
+                    重新加载对话列表
                   </button>
                 </li>
+              )}
+              {projects.map((project) => (
+                <ProjectRow
+                  key={project.id}
+                  project={project}
+                  chat={chat}
+                  active={current?.id === project.id}
+                  select={select}
+                  sessions={sessions.filter(
+                    (item) => item.projectId === project.id,
+                  )}
+                />
               ))}
             </ul>
           )}
@@ -230,5 +239,96 @@ export function Workspace({
         </section>
       )}
     </main>
+  );
+}
+
+function ProjectRow({
+  project,
+  chat,
+  active,
+  select,
+  sessions,
+}: {
+  project: Project;
+  chat: ChatStore;
+  active: boolean;
+  select: Props['select'];
+  sessions: SessionList;
+}) {
+  const { id } = project;
+  const selected = useStore(
+    chat.store,
+    (state) => state.threads[id]?.sessionId,
+  );
+  const hasBlank = useStore(chat.store, (state) => state.threads[id]?.hasBlank);
+  const busy = useStore(chat.store, (state) => {
+    const t = state.threads[id];
+    return !!(t?.run || t?.loading || t?.authorizing);
+  });
+  function open(sessionId: string | null) {
+    select(id);
+    void chat.selectSession(id, sessionId);
+  }
+  return (
+    <li>
+      <div className="workspace-project-row">
+        <button
+          className="workspace-project-item"
+          type="button"
+          aria-current={active ? 'true' : undefined}
+          onClick={() => select(id)}
+        >
+          <Folder size={17} aria-hidden="true" />
+          <span className="workspace-project-label">
+            <strong>{project.name}</strong>
+            <span title={project.path}>{project.path}</span>
+          </span>
+        </button>
+        <button
+          className="workspace-new-chat"
+          aria-label="新建对话"
+          title={`在 ${project.name} 中新建对话`}
+          disabled={busy}
+          type="button"
+          onClick={() => open(null)}
+        >
+          <Plus size={17} aria-hidden="true" />
+        </button>
+      </div>
+      {(hasBlank || sessions.length > 0) && (
+        <ul
+          className="workspace-sessions"
+          aria-label={`${project.name} 的对话`}
+        >
+          {hasBlank && (
+            <li>
+              <button
+                type="button"
+                aria-current={active && selected === null ? 'true' : undefined}
+                disabled={busy}
+                onClick={() => open(null)}
+              >
+                新对话
+              </button>
+            </li>
+          )}
+          {sessions.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                title={item.title}
+                aria-current={
+                  active && selected === item.id ? 'true' : undefined
+                }
+                disabled={busy}
+                onClick={() => open(item.id)}
+              >
+                {item.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }

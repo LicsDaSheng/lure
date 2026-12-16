@@ -2,9 +2,14 @@ import { z } from 'zod';
 import {
   type ChatSnapshot,
   type chatEvent,
+  chatProgress,
   chatSnapshot,
+  projectContext,
   type SendInput,
+  type SessionList,
   sendInput,
+  sessionList,
+  sessionTarget,
   type ThinkingCatalog,
   thinkingCatalog,
   turn,
@@ -54,8 +59,12 @@ export const command = z.discriminatedUnion('op', [
   z.strictObject({ requestId, op: z.literal('system.health') }),
   z.strictObject({
     requestId,
+    op: z.literal('chat.list'),
+  }),
+  z.strictObject({
+    requestId,
     op: z.literal('chat.history'),
-    params: projectTarget,
+    params: projectTarget.extend({ sessionId: sessionTarget }),
   }),
   z.strictObject({
     requestId,
@@ -66,6 +75,11 @@ export const command = z.discriminatedUnion('op', [
     requestId,
     op: z.literal('chat.stop'),
     params: projectTarget.extend({ runId: z.uuid() }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.fileAccess'),
+    params: projectTarget.extend({ enabled: z.boolean() }),
   }),
   z.strictObject({ requestId, op: z.literal('chat.levels') }),
   z.strictObject({ requestId, op: z.literal('projects.list') }),
@@ -123,8 +137,10 @@ export const response = z.discriminatedUnion('ok', [
       projectList,
       projectSelection,
       chatSnapshot,
+      sessionList,
       thinkingCatalog,
       refreshState,
+      z.boolean(),
       z.null(),
     ]),
   }),
@@ -132,7 +148,12 @@ export const response = z.discriminatedUnion('ok', [
 ]);
 export interface Bridge {
   chat: {
-    history(projectId: string): Promise<ChatSnapshot>;
+    fileAccess(projectId: string, enabled: boolean): Promise<boolean>;
+    list(): Promise<SessionList>;
+    history(
+      projectId: string,
+      sessionId?: string | null,
+    ): Promise<ChatSnapshot>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
     stop(projectId: string, runId: string): Promise<void>;
     levels(): Promise<ThinkingCatalog>;
@@ -181,6 +202,7 @@ export const workerCommand = z.discriminatedUnion('type', [
     requestId,
     dir: z.string().min(1),
     input: turn,
+    project: projectContext.required(),
     existing: z.boolean(),
   }),
   z.strictObject({ type: z.literal('chat-stop'), requestId }),
@@ -208,10 +230,9 @@ export const workerReply = z.discriminatedUnion('type', [
     ok: z.boolean(),
   }),
   z.strictObject({ type: z.literal('pong'), requestId }),
-  z.strictObject({
+  chatProgress.extend({
     type: z.literal('chat-progress'),
     requestId,
-    partial: z.string(),
   }),
   z.strictObject({
     type: z.literal('chat-result'),
