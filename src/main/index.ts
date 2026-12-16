@@ -65,6 +65,20 @@ function start() {
                 process.env[key] === undefined ? [] : [[key, process.env[key]]],
               ),
             ),
+            // 从 Finder 启动时，macOS 的 PATH 可能不包含 Homebrew 目录。
+            ...(process.platform === 'darwin'
+              ? {
+                  PATH: [
+                    ...new Set([
+                      '/opt/homebrew/bin',
+                      '/usr/local/bin',
+                      ...(
+                        process.env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin'
+                      ).split(':'),
+                    ]),
+                  ].join(':'),
+                }
+              : {}),
             HOME: homedir(),
             SHELL: process.env.SHELL || userInfo().shell || '/bin/sh',
             LURE_PROXY_SETTINGS: JSON.stringify(settings.proxy()),
