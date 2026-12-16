@@ -244,6 +244,25 @@
 .project-status-state, .project-status [data-change=added] { color: var(--success); }
 .project-status-state[data-dirty=true], .project-status [data-change=modified] { color: var(--warning); }
 .project-status :is([data-change=deleted], [data-change=conflicted]) { color: var(--error); }
+.message-queue {
+  max-height: min(28vh, 240px); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--sidebar); border: 1px solid var(--border); border-radius: 14px; padding: 4px 10px;
+}
+.message-queue section { padding-block: 4px; }
+.message-queue section + section { border-top: 1px solid var(--border); }
+.queue-heading, .message-queue li { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+.queue-heading { font-weight: 500; color: var(--sidebar-text); }
+.message-queue button { min-height: 24px; border-radius: 5px; }
+.message-queue button:focus-visible { outline-offset: -2px; }
+.message-queue button:hover:not(:disabled) { background: var(--hover); }
+.queue-heading button { margin-left: auto; padding-inline: 6px; color: var(--primary); }
+.message-queue li { align-items: flex-start; line-height: 24px; }
+.message-queue li > span { min-width: 14px; text-align: right; color: var(--muted-foreground); }
+.queue-text { flex: 1; min-width: 0; text-align: left; padding-inline: 4px; font-size: 13px; }
+.queue-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-text[aria-expanded=true] span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.queue-withdraw { flex: none; width: 24px; justify-content: center; color: var(--sidebar-text); }
+.queue-withdraw:disabled { opacity: .5; }
 .chat-composer {
   background: var(--content); border: 1px solid var(--border); border-radius: 22px;
   box-shadow: var(--shadow);
@@ -284,9 +303,10 @@
 }
 .chat-submit { flex: none; margin-left: 10px; width: 28px; min-height: 28px; height: 28px; justify-content: center; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); }
 .chat-submit:hover:not(:disabled) { background: var(--primary-hover); }
-.chat-stop { background: var(--selected); color: var(--foreground); }
-.chat-stop:hover:not(:disabled) { background: var(--hover); }
-.chat-submit:disabled { background: var(--primary); color: var(--primary-foreground); opacity: .7; cursor: default; }
+.chat-stop, .chat-follow-up { background: var(--selected); color: var(--foreground); }
+.chat-follow-up { color: var(--primary); }
+.chat-stop:hover:not(:disabled), .chat-follow-up:hover:not(:disabled) { background: var(--hover); }
+.chat-submit:disabled { opacity: .7; cursor: default; }
 @media (prefers-reduced-motion: no-preference) {
   .workspace-page button, .chat-picker, .chat-composer { transition: background-color 120ms, border-color 120ms, transform 120ms; }
   .chat-submit:active:not(:disabled) { transform: scale(.95); }

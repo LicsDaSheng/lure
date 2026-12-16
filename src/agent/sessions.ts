@@ -69,7 +69,8 @@ export async function openHarness(
         readOnly,
         settings: {
           toolExecution: 'sequential',
-          // 失败后不把尚未处理的补充消息留给下次发送或恢复。
+          followUpMode: 'one-at-a-time',
+          // 失败后撤回尚未处理的补充和后续消息，不留给下次发送或恢复。
           afterFailedRun: 'withdraw',
           stream: { transport: 'sse', maxRetries: 0, timeoutMs: 120000 },
           // 硬中断计为一次失败，仅明确恢复时允许 SDK 继续一次生成。

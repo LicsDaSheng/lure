@@ -36,7 +36,7 @@ const chatBridge = (): Bridge['chat'] => ({
   older: vi.fn(),
   recover: vi.fn(),
   send: vi.fn(),
-  steer: vi.fn(),
+  queue: vi.fn(),
   levels: async () => ({ levels: [] }),
   stop: vi.fn(),
   subscribe: () => () => {},

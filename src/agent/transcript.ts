@@ -67,7 +67,7 @@ export function projectEntries(
   const calls = new Map<string, ToolRecord>();
   let choice: ChatSnapshot['choice'];
   for (const entry of entries) {
-    if (entry.kind === 'lure.input')
+    if (entry.kind === 'lure.input' || entry.kind === 'lure.followUp')
       choice = chatChoice.safeParse(entry.data).data;
     for (const message of entry.model ?? []) {
       const id = String(entry.id);

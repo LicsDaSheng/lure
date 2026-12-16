@@ -46,7 +46,7 @@ function setup(
   let emit: Parameters<Bridge['chat']['subscribe']>[0] = () => {};
   const send = vi.fn<Bridge['chat']['send']>();
   const stop = vi.fn<Bridge['chat']['stop']>().mockResolvedValue(undefined);
-  const steer = vi.fn<Bridge['chat']['steer']>().mockResolvedValue(undefined);
+  const queue = vi.fn<Bridge['chat']['queue']>().mockResolvedValue(undefined);
   const bridge: Bridge['chat'] = {
     recover: vi.fn(),
     list: async () => [],
@@ -59,7 +59,7 @@ function setup(
       ],
     }),
     send,
-    steer,
+    queue,
     stop,
     subscribe: (fn) => {
       emit = fn;
@@ -91,7 +91,7 @@ function setup(
     projectId,
     chat,
     send,
-    steer,
+    queue,
     stop,
     emit,
     switchTo: (id: string) => view.rerender(renderChat(id)),
@@ -248,7 +248,7 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
 });
 
 test('生成中可以继续输入，补充消息按当前运行发送，保留独立停止和会话草稿', async () => {
-  const { chat, projectId, send, steer, emit } = setup();
+  const { chat, projectId, send, queue, emit } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
   send.mockReturnValue(new Promise(() => {}));
   fireEvent.change(screen.getByLabelText('模型'), {
@@ -266,18 +266,21 @@ test('生成中可以继续输入，补充消息按当前运行发送，保留�
   fireEvent.change(input, { target: { value: '补充要求' } });
   fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
   fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
-  expect(steer).not.toHaveBeenCalled();
+  expect(queue).not.toHaveBeenCalled();
   fireEvent.keyDown(input, { key: 'Enter' });
   fireEvent.keyDown(input, { key: 'Enter' });
-  expect(steer).toHaveBeenCalledOnce();
-  expect(steer).toHaveBeenCalledWith({ ...target, text: '补充要求' });
+  expect(queue).toHaveBeenCalledOnce();
+  expect(queue).toHaveBeenCalledWith({
+    ...target,
+    operation: { mode: 'steer', text: '补充要求' },
+  });
   await waitFor(() => expect(input.value).toBe(''));
   act(() =>
     emit({
       ...target,
       sequence: 1,
       partial: '原回复',
-      queued: [{ id: '1', text: '补充要求' }],
+      queued: [{ id: '1', mode: 'steer', text: '补充要求' }],
     }),
   );
   expect(screen.getByLabelText('待处理的补充消息').textContent).toContain(
@@ -298,7 +301,7 @@ test('生成中可以继续输入，补充消息按当前运行发送，保留�
   expect(screen.queryByLabelText('待处理的补充消息')).toBeNull();
   expect(screen.getAllByText('补充要求')).toHaveLength(1);
   expect(screen.getByText('新回复')).toBeTruthy();
-  steer.mockRejectedValueOnce(Error('已结束'));
+  queue.mockRejectedValueOnce(Error('已结束'));
   fireEvent.change(input, { target: { value: '后续草稿' } });
   fireEvent.click(screen.getByRole('button', { name: '发送补充消息' }));
   await screen.findByRole('alert');
@@ -309,7 +312,97 @@ test('生成中可以继续输入，补充消息按当前运行发送，保留�
   expect(input.value).toBe('后续草稿');
   fireEvent.click(screen.getByRole('button', { name: '停止生成' }));
   fireEvent.keyDown(input, { key: 'Enter' });
-  expect(steer).toHaveBeenCalledTimes(2);
+  expect(queue).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+test('后续执行仅在运行中可用，按模式展示、展开、跨会话恢复并单条撤回', async () => {
+  const { chat, projectId, send, queue, emit } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  send.mockReturnValue(new Promise(() => {}));
+  fireEvent.change(screen.getByLabelText('模型'), {
+    target: { value: JSON.stringify([providerId, 'first']) },
+  });
+  const input = screen.getByLabelText('消息') as HTMLTextAreaElement;
+  const shortcut = { key: 'Enter', altKey: true };
+  fireEvent.change(input, { target: { value: '重构登录' } });
+  expect(screen.queryByLabelText('后续执行')).toBeNull();
+  fireEvent.keyDown(input, shortcut);
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  const runId = send.mock.calls[0]?.[0].runId ?? '';
+  const target = { projectId, sessionId: runId, runId };
+  fireEvent.change(input, { target: { value: '补测试' } });
+  fireEvent.keyDown(input, { ...shortcut, isComposing: true });
+  fireEvent.keyDown(input, { ...shortcut, shiftKey: true });
+  fireEvent.keyDown(input, { ...shortcut, repeat: true });
+  expect(queue).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, shortcut);
+  expect(queue).toHaveBeenCalledWith({
+    ...target,
+    operation: { mode: 'followUp', text: '补测试' },
+  });
+  fireEvent.change(input, { target: { value: '更新文档' } });
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText('后续执行') as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
+  fireEvent.click(screen.getByLabelText('后续执行'));
+  expect(queue).toHaveBeenLastCalledWith({
+    ...target,
+    operation: { mode: 'followUp', text: '更新文档' },
+  });
+  await waitFor(() => expect(input.value).toBe(''));
+  expect(document.activeElement).toBe(input);
+  const queued = ['补测试', '更新文档', '检查样式', '最终报告'].map(
+    (text, index) => ({
+      id: String(index + 2),
+      mode: 'followUp' as const,
+      text,
+    }),
+  );
+  act(() =>
+    emit({
+      ...target,
+      sequence: 1,
+      partial: '处理中',
+      queued: [{ id: '1', mode: 'steer', text: '不加依赖' }, ...queued],
+    }),
+  );
+  expect(screen.getByLabelText('待处理的补充消息').textContent).toContain(
+    '不加依赖',
+  );
+  expect(screen.queryByText('最终报告')).toBeNull();
+  fireEvent.click(screen.getByText('展开全部'));
+  expect(screen.getByText('最终报告')).toBeTruthy();
+  await act(async () => chat.selectSession(projectId, null));
+  expect(screen.queryByText('补测试')).toBeNull();
+  await act(async () => chat.selectSession(projectId, runId));
+  fireEvent.change(input, { target: { value: '保留草稿' } });
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText('撤回第 2 条后续消息'));
+  });
+  expect(queue).toHaveBeenLastCalledWith({
+    ...target,
+    operation: { mode: 'withdraw', id: '3' },
+  });
+  expect(input.value).toBe('保留草稿');
+  act(() =>
+    emit({
+      ...target,
+      sequence: 2,
+      partial: '开始测试',
+      queued: queued.slice(2),
+      records: [
+        { id: '7', role: 'assistant', text: '重构完成' },
+        { id: '8', role: 'user', text: '补测试' },
+      ],
+    }),
+  );
+  expect(screen.queryByText('更新文档')).toBeNull();
+  expect(screen.getAllByText('补测试')).toHaveLength(1);
+  expect(screen.getByText('后续执行 · 2')).toBeTruthy();
   expect(send).toHaveBeenCalledOnce();
 });
 

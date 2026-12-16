@@ -19,7 +19,7 @@ type ChatRequest = Extract<
   {
     type:
       | 'chat-send'
-      | 'chat-steer'
+      | 'chat-queue'
       | 'chat-recover'
       | 'chat-history'
       | 'chat-older'
@@ -183,7 +183,7 @@ export class Host {
     progress?: (frame: ChatProgress) => void,
     onReady?: (requestId: string) => void,
   ) {
-    if (cmd.type === 'chat-steer' && !this.chats.has(cmd.targetId))
+    if (cmd.type === 'chat-queue' && !this.chats.has(cmd.targetId))
       throw Error('任务已结束');
     if (!this.ready) await this.health();
     signal?.throwIfAborted();
@@ -219,7 +219,7 @@ export class Host {
         }
       };
       let timer = setTimeout(
-        cmd.type === 'chat-steer' ? fail : stop,
+        cmd.type === 'chat-queue' ? fail : stop,
         cmd.type === 'chat-send' || cmd.type === 'chat-recover'
           ? 600_000
           : 30_000,

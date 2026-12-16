@@ -4,6 +4,7 @@ import type {
   ChatChoice,
   ChatSnapshot,
   ExecutionOptions,
+  QueueOperation,
   RecoveryInput,
   SessionList,
   ThinkingCatalog,
@@ -21,7 +22,7 @@ type Thread = {
   error?: string;
   loading?: boolean;
   olderStatus?: 'loading' | 'failed';
-  steering?: boolean;
+  queueing?: boolean;
   run?: ActiveRun;
 };
 const loadError =
@@ -191,7 +192,7 @@ export function createChatStore() {
       focusRequest:
         sessionId === null ? (thread.focusRequest ?? 0) + 1 : undefined,
       run: undefined,
-      steering: false,
+      queueing: false,
       unsaved: saved?.unsaved,
       draft: saved?.draft ?? '',
       choice: saved?.choice ?? (sessionId === null ? thread.choice : undefined),
@@ -360,7 +361,7 @@ export function createChatStore() {
         olderStatus: undefined,
         sessionId: result.sessionId ?? id,
         run: undefined,
-        steering: false,
+        queueing: false,
       });
     } catch {
       // 断线后只能按本次会话核查；绝不回退到项目最近会话或自动重发。
@@ -379,7 +380,7 @@ export function createChatStore() {
       }
       update(runId, {
         run: undefined,
-        steering: false,
+        queueing: false,
         unsaved,
         snapshot: history,
         olderStatus: undefined,
@@ -410,34 +411,35 @@ export function createChatStore() {
   ) {
     return execute(projectId, choice, undefined, options);
   }
-  async function steer(projectId: string) {
-    const { run, sessionId, draft, steering } = current(projectId);
+  async function queue(projectId: string, operation: QueueOperation) {
+    const { run, sessionId, draft, queueing } = current(projectId);
     if (
       !run ||
       !sessionId ||
       run.stopping ||
       run.action === 'discard' ||
-      steering ||
-      !draft.trim()
+      queueing
     )
       return;
+    if (operation.mode === 'withdraw') {
+      if (!run.queued?.some((item) => item.id === operation.id)) return;
+    } else if (!draft.trim() || draft !== operation.text) return;
     const runId = run.id;
-    update(runId, { steering: true, error: undefined });
+    update(runId, { queueing: true, error: undefined });
     try {
-      await window.lure.chat.steer({
-        projectId,
-        sessionId,
-        runId,
-        text: draft,
-      });
+      await window.lure.chat.queue({ projectId, sessionId, runId, operation });
       update(runId, {
-        steering: false,
-        ...(jobs.get(runId)?.thread.draft === draft && { draft: '' }),
+        queueing: false,
+        ...(operation.mode !== 'withdraw' &&
+          jobs.get(runId)?.thread.draft === draft && { draft: '' }),
       });
     } catch {
       update(runId, {
-        steering: false,
-        error: '补充消息未确认，请核对对话后再试。',
+        queueing: false,
+        error:
+          operation.mode === 'withdraw'
+            ? '撤回未确认，消息可能已开始处理，请核对对话。'
+            : `${operation.mode === 'steer' ? '补充' : '后续'}消息未确认，请核对对话后再试。`,
       });
     }
   }
@@ -461,7 +463,7 @@ export function createChatStore() {
     loadOlder,
     subscribe,
     send,
-    steer,
+    queue,
     recover,
     stop,
     selectSession,

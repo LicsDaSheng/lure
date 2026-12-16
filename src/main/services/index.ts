@@ -48,9 +48,9 @@ export function service(
       case 'chat.send':
         if (!chat) throw new ModelFailure('unavailable');
         return chat.send(cmd.params);
-      case 'chat.steer':
+      case 'chat.queue':
         if (!chat) throw new ModelFailure('unavailable');
-        await chat.steer(cmd.params);
+        await chat.queue(cmd.params);
         return null;
       case 'chat.recover':
         if (!chat) throw new ModelFailure('unavailable');

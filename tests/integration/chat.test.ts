@@ -259,6 +259,63 @@ test('Codex 使用已授权凭据和选择的模型调用 Responses 接口', asy
   }
 });
 
+test('第一轮成功后后续任务失败，返回失败原因且不执行剩余消息', async () => {
+  const dir = temp();
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      new Response(
+        `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '完成第一轮' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: 'failed' } }, { status: 401 }),
+    );
+  vi.stubGlobal('fetch', request);
+  const admitted: Promise<void>[] = [];
+  try {
+    const result = await sendChat(
+      dir,
+      {
+        provider: {
+          id: crypto.randomUUID(),
+          kind: 'openai_compatible',
+          baseUrl: 'https://fixture.invalid/v1',
+          key: 'fixture',
+        },
+        text: '第一轮',
+        modelId: 'fixture',
+        thinking: 'off',
+      },
+      new AbortController().signal,
+      vi.fn(),
+      false,
+      undefined,
+      (queue) => {
+        admitted.push(
+          queue({ mode: 'followUp', text: '会失败' }),
+          queue({ mode: 'followUp', text: '应撤回' }),
+        );
+      },
+    );
+    await Promise.all(admitted);
+    expect(result).toMatchObject({
+      state: 'failed',
+      failure: 'model_error',
+      skippedFollowUps: 1,
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    const history = await readChat(dir);
+    expect(history.state).toBe('failed');
+    expect(
+      history.messages.filter((m) => m.role === 'user').map((m) => m.text),
+    ).toEqual(['第一轮', '会失败']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test.each(['resume', 'discard'] as const)(
   '中断后只读检查，确认 %s 不重复提交',
   async (action) => {
@@ -282,11 +339,12 @@ test.each(['resume', 'discard'] as const)(
     };
     const request = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(
-        new Response(
-          `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '恢复完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
-          { headers: { 'Content-Type': 'text/event-stream' } },
-        ),
+      .mockImplementation(
+        async () =>
+          new Response(
+            `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '恢复完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          ),
       );
     vi.stubGlobal('fetch', request);
     try {
@@ -294,17 +352,30 @@ test.each(['resume', 'discard'] as const)(
       const root = await harness.root(ctx, {
         agent: { model: { provider: provider.id, modelId: 'fixture' } },
       });
-      await root.submit(
-        {
-          type: 'input',
-          content: '只发送一次',
-          entry: { kind: 'lure.input', data: choice },
-        },
-        ctx,
-      );
+      // 同时提交，模拟第一轮未结束且已有后续消息的中断点。
+      await Promise.all([
+        root.submit(
+          {
+            type: 'input',
+            content: '只发送一次',
+            entry: { kind: 'lure.input', data: choice },
+          },
+          ctx,
+        ),
+        root.submit(
+          {
+            type: 'input',
+            content: '排队的消息',
+            whenBusy: 'followUp',
+            whenIdle: 'reject',
+          },
+          ctx,
+        ),
+      ]);
       await harness.close(ctx);
       const pending = await readChat(dir);
       expect(pending.state).toBe('recovery');
+      expect(pending.pendingFollowUps).toBe(1);
       expect(pending.recoveryId).toBeTruthy();
       const signal = new AbortController().signal;
       await expect(
@@ -329,9 +400,14 @@ test.each(['resume', 'discard'] as const)(
         action === 'resume' ? provider : undefined,
       );
       expect(result.state).toBe(action === 'resume' ? 'idle' : 'aborted');
-      expect(request).toHaveBeenCalledTimes(action === 'resume' ? 1 : 0);
+      expect(request).toHaveBeenCalledTimes(action === 'resume' ? 2 : 0);
       expect((await readChat(dir)).state).toBe('idle');
-      expect(result.messages.filter((m) => m.role === 'user')).toHaveLength(1);
+      expect(
+        result.messages.filter((m) => m.role === 'user').map((m) => m.text),
+      ).toEqual(
+        action === 'resume' ? ['只发送一次', '排队的消息'] : ['只发送一次'],
+      );
+      expect(result.skippedFollowUps).toBe(action === 'resume' ? undefined : 1);
     } finally {
       vi.unstubAllGlobals();
     }

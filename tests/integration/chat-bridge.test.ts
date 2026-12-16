@@ -245,22 +245,25 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       runId: crypto.randomUUID(),
     };
     const guided = api.chat.send({ ...params, ...target, text: '正在处理' });
-    const steer = { ...target, text: '补充说明' };
-    await api.chat.steer(steer);
+    const steer = {
+      ...target,
+      operation: { mode: 'steer' as const, text: '补充说明' },
+    };
+    await api.chat.queue(steer);
     await expect(
-      api.chat.steer({ ...steer, projectId: other }),
+      api.chat.queue({ ...steer, projectId: other }),
     ).rejects.toThrow('invalid');
     await expect(
-      api.chat.steer({ ...steer, sessionId: fresh.sessionId }),
+      api.chat.queue({ ...steer, sessionId: fresh.sessionId }),
     ).rejects.toThrow('invalid');
     await expect(
-      api.chat.steer({ ...steer, runId: crypto.randomUUID() }),
+      api.chat.queue({ ...steer, runId: crypto.randomUUID() }),
     ).rejects.toThrow('invalid');
     await vi.waitFor(async () => {
       expect((await api.chat.history(id, first)).active).toMatchObject({
         id: target.runId,
         partial: '正在输出',
-        queued: [{ text: steer.text }],
+        queued: [steer.operation],
       });
     });
     // 运行中仍能独立翻页，不能通过会话 ID 跨项目读取。
@@ -282,23 +285,60 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         queued: [],
         records: [
           { role: 'assistant', text: '正在输出' },
-          { role: 'user', text: steer.text },
+          { role: 'user', text: steer.operation.text },
         ],
       });
     });
     expect(
       JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body)).messages.at(-1),
-    ).toMatchObject({ role: 'user', content: steer.text });
+    ).toMatchObject({ role: 'user', content: steer.operation.text });
+    const followUp = (text: string) =>
+      api.chat.queue({ ...target, operation: { mode: 'followUp', text } });
+    await followUp('下一问');
+    await followUp('不再需要');
+    await vi.waitFor(async () => {
+      expect((await api.chat.history(id, first)).active?.queued).toMatchObject([
+        { mode: 'followUp', text: '下一问' },
+        { mode: 'followUp', text: '不再需要' },
+      ]);
+    });
+    const items = (await api.chat.history(id, first)).active?.queued;
+    const withdraw = (index: number) =>
+      api.chat.queue({
+        ...target,
+        operation: { mode: 'withdraw', id: items?.[index]?.id ?? '' },
+      });
+    await withdraw(1);
+    await expect(withdraw(1)).rejects.toThrow();
+    finish();
+    await vi.waitFor(async () => {
+      expect(request).toHaveBeenCalledTimes(callsBeforeSteer + 2);
+      expect((await api.chat.history(id, first)).active).toMatchObject({
+        id: target.runId,
+        partial: '正在输出',
+        queued: [],
+        records: [
+          { role: 'assistant' },
+          { role: 'user', text: steer.operation.text },
+          { role: 'assistant' },
+          { role: 'user', text: '下一问' },
+        ],
+      });
+    });
+    await expect(withdraw(0)).rejects.toThrow();
     finish();
     const result = await guided;
     expect(result.state).toBe('idle');
-    expect(result.messages.slice(-4).map((m) => m.text)).toEqual([
+    expect(result.messages.slice(-6).map((m) => m.text)).toEqual([
       '正在处理',
       '正在输出',
-      steer.text,
+      steer.operation.text,
+      '正在输出',
+      '下一问',
       '正在输出',
     ]);
-    await expect(api.chat.steer(steer)).rejects.toThrow('invalid');
+    await expect(api.chat.queue(steer)).rejects.toThrow('invalid');
+    await expect(followUp('迟到的消息')).rejects.toThrow('invalid');
     expect((await api.chat.history(id, first)).messages).toEqual(
       result.messages,
     );
@@ -321,17 +361,24 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       sessionId: first,
       active: { id: runA, partial: '正在输出', stopping: false },
     });
-    const withdrawn = { ...target, runId: runA, text: '停止时撤回' };
-    await api.chat.steer(withdrawn);
+    const withdrawn = {
+      ...target,
+      runId: runA,
+      operation: { mode: 'followUp' as const, text: '停止时撤回' },
+    };
+    await api.chat.queue(withdrawn);
+    await api.chat.queue({ ...steer, runId: runA });
     expect(
       (await api.chat.history(id, fresh.sessionId)).active?.queued,
     ).toBeUndefined();
     await api.chat.stop(id, runA, first);
-    await expect(api.chat.steer(withdrawn)).rejects.toThrow('invalid');
-    expect((await a).state).toBe('aborted');
+    await expect(api.chat.queue(withdrawn)).rejects.toThrow('invalid');
+    expect(await a).toMatchObject({ state: 'aborted', skippedFollowUps: 1 });
     const stopped = await api.chat.history(id, first);
     expect(stopped.state).toBe('idle');
-    expect(stopped.messages.some((m) => m.text === withdrawn.text)).toBe(false);
+    expect(
+      stopped.messages.some((m) => m.text === withdrawn.operation.text),
+    ).toBe(false);
     await expect(
       api.chat.send({
         ...params,

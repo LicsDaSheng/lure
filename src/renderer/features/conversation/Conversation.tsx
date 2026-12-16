@@ -1,13 +1,15 @@
-import { Play, Square } from 'lucide-react';
+import { ListPlus, Play, Square } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import {
   type ChatChoice,
   type ChatSnapshot,
   levelsFor,
+  type QueuedMessage,
   type Thinking,
 } from '../../../shared/chat';
 import type { ModelSnapshot } from '../../../shared/models';
+import { MessageQueue } from './MessageQueue';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
 import { type ChatStore, emptyThread } from './store';
@@ -143,17 +145,25 @@ export function Conversation({
       ? levelsFor(catalog, selected.kind, selected.modelId)
       : [];
   const active = !!choice && levels.includes(choice.thinking);
+  const shortcut = navigator.platform.startsWith('Mac')
+    ? '⌥ Enter'
+    : 'Alt + Enter';
+  const canQueue =
+    ready &&
+    !!run &&
+    !run.stopping &&
+    run.action !== 'discard' &&
+    !thread.queueing;
   const canSend =
     ready &&
     !!draft.trim() &&
-    (run
-      ? !run.stopping && run.action !== 'discard' && !thread.steering
-      : snapshot && snapshot.state !== 'recovery' && active);
-  function send() {
-    if (!canSend) return;
+    (run ? canQueue : snapshot && snapshot.state !== 'recovery' && active);
+  function send(mode: QueuedMessage['mode'] = 'steer') {
+    if (!canSend || (!run && mode === 'followUp')) return;
     follow.current = true;
-    if (run) void chat.steer(projectId);
+    if (run) void chat.queue(projectId, { mode, text: draft });
     else if (choice) void chat.send(projectId, choice);
+    input.current?.focus();
   }
   return (
     <div className="conversation-body">
@@ -236,10 +246,16 @@ export function Conversation({
         {!run && snapshot?.state === 'aborted' && (
           <p role="status">已停止生成。</p>
         )}
+        {!run && snapshot?.skippedFollowUps && (
+          <p role="status">{snapshot.skippedFollowUps} 条后续消息未执行。</p>
+        )}
         {!run && snapshot?.state === 'recovery' && (
           <div className="model-actions">
             <p role="alert">
-              任务意外中断。请先核查文件和命令结果，恢复可能重复执行操作。放弃不会撤销已有更改。
+              任务意外中断。
+              {snapshot.pendingFollowUps &&
+                `尚有 ${snapshot.pendingFollowUps} 条后续消息，恢复后将按顺序执行，放弃则撤回。`}
+              请先核查文件和命令结果，恢复可能重复执行操作。放弃不会撤销已有更改。
             </p>
             <button
               type="button"
@@ -280,6 +296,16 @@ export function Conversation({
             兼容网关的思考档位取决于模型支持；关闭时不发送强度参数。
           </p>
         )}
+        {run?.queued?.length ? (
+          <MessageQueue
+            key={run.id}
+            items={run.queued}
+            disabled={!canQueue}
+            withdraw={(id) =>
+              void chat.queue(projectId, { mode: 'withdraw', id })
+            }
+          />
+        ) : null}
         <ProjectStatus project={welcome.project} running={!!run} />
         <form
           className="chat-composer"
@@ -293,7 +319,7 @@ export function Conversation({
             aria-label="消息"
             placeholder={
               run && !run.stopping && run.action !== 'discard'
-                ? '输入补充消息，按 Enter 引导当前任务'
+                ? `Enter 补充当前任务，${shortcut} 后续执行`
                 : isBlank
                   ? '随心输入'
                   : '和 Lure 一起工作'
@@ -312,7 +338,7 @@ export function Conversation({
                 event.nativeEvent.keyCode !== 229
               ) {
                 event.preventDefault();
-                if (!event.repeat) send();
+                if (!event.repeat) send(event.altKey ? 'followUp' : 'steer');
               }
             }}
           />
@@ -392,6 +418,7 @@ export function Conversation({
             {run && (
               <button
                 aria-label="停止生成"
+                title="停止当前任务并撤回待处理消息"
                 className="chat-submit chat-stop"
                 type="button"
                 disabled={run.stopping || run.action === 'discard'}
@@ -400,9 +427,22 @@ export function Conversation({
                 <Square size={13} fill="currentColor" aria-hidden="true" />
               </button>
             )}
+            {run && (
+              <button
+                aria-label="后续执行"
+                aria-keyshortcuts="Alt+Enter"
+                title={`添加到后续任务（${shortcut}）`}
+                className="chat-submit chat-follow-up"
+                type="button"
+                disabled={!canSend}
+                onClick={() => send('followUp')}
+              >
+                <ListPlus size={17} aria-hidden="true" />
+              </button>
+            )}
             <button
               aria-label={run ? '发送补充消息' : '发送消息'}
-              title={run ? '发送补充消息' : '发送消息'}
+              title={run ? '补充当前任务（Enter）' : '发送消息'}
               className="chat-submit"
               type="submit"
               disabled={!canSend}

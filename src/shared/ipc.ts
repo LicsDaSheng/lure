@@ -9,15 +9,16 @@ import {
   chatSnapshot,
   entryId,
   projectContext,
+  type QueueInput,
+  queueInput,
+  queueOperation,
   type RecoveryInput,
   recoveryInput,
   type SendInput,
   type SessionList,
-  type SteerInput,
   sendInput,
   sessionList,
   sessionTarget,
-  steerInput,
   type ThinkingCatalog,
   thinkingCatalog,
   turn,
@@ -97,8 +98,8 @@ export const command = z.discriminatedUnion('op', [
   }),
   z.strictObject({
     requestId,
-    op: z.literal('chat.steer'),
-    params: steerInput,
+    op: z.literal('chat.queue'),
+    params: queueInput,
   }),
   z.strictObject({
     requestId,
@@ -208,7 +209,7 @@ export interface Bridge {
       maxEntryId: number,
     ): Promise<ChatPage>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
-    steer(input: SteerInput): Promise<void>;
+    queue(input: QueueInput): Promise<void>;
     recover(input: RecoveryInput): Promise<ChatSnapshot>;
     stop(projectId: string, runId: string, sessionId?: string): Promise<void>;
     levels(): Promise<ThinkingCatalog>;
@@ -281,10 +282,10 @@ export const workerCommand = z.discriminatedUnion('type', [
     provider: chatProvider.optional(),
   }),
   z.strictObject({
-    type: z.literal('chat-steer'),
+    type: z.literal('chat-queue'),
     requestId,
     targetId: requestId,
-    text: steerInput.shape.text,
+    operation: queueOperation,
   }),
   z.strictObject({ type: z.literal('chat-stop'), requestId }),
   z.strictObject({ type: z.literal('chat-levels'), requestId }),

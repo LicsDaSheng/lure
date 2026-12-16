@@ -11,19 +11,23 @@ import {
   type Conversation,
   type EntryId,
   type EntryRecord,
+  InboxDoc,
   type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
+  type SubmissionId,
 } from '@earendil-works/pi-durable';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import {
+  type ChatChoice,
   type ChatPage,
   type ChatProgress,
   type ChatProvider,
   type ChatSnapshot,
   levelsFor,
   type ProjectContext,
+  type QueueOperation,
   type ThinkingCatalog,
   type Turn,
 } from '../shared/chat';
@@ -213,23 +217,83 @@ export function readOlder(dir: string, maxEntryId: number) {
 export function readChat(dir: string) {
   return withHistory(dir, async (harness, root) => {
     const recoveryId = await pendingId(harness);
+    const pendingFollowUps = recoveryId
+      ? (await followUpIds(harness)).length
+      : 0;
     return {
       ...(await transcript(harness, root, recoveryId ? 'recovery' : 'idle')),
+      ...(pendingFollowUps && { pendingFollowUps }),
       recoveryId,
     };
   });
 }
 
-export type Steer = (text: string) => Promise<void>;
-function steerFor(root: Conversation, signal: AbortSignal): Steer {
-  return async (text) => {
+async function followUpIds(harness: Session) {
+  const inbox = await harness.snapshot(InboxDoc, ROOT_CONVERSATION_ID, ctx);
+  return (inbox?.items ?? []).flatMap((item) =>
+    item.mode === 'followUp' ? [item.id] : [],
+  );
+}
+
+export type QueueHandler = (operation: QueueOperation) => Promise<void>;
+function queueFor(
+  harness: Session,
+  root: Conversation,
+  signal: AbortSignal,
+  choice: ChatChoice,
+  recovered: SubmissionId[] = [],
+) {
+  // 仅为终态统计保留提交 ID。展示与调度始终以 Durable inbox 为准。
+  const followUps = new Set(recovered);
+  const handle: QueueHandler = async (operation) => {
     signal.throwIfAborted();
+    if (operation.mode === 'withdraw') {
+      const inbox = await harness.snapshot(InboxDoc, root.id, ctx);
+      const item = inbox?.items.find(
+        (item) => String(item.id) === operation.id,
+      );
+      // 检查后消息可能已经进入对话，原子撤回只作用于仍然排队的消息。
+      if (
+        !item ||
+        item.mode === 'write' ||
+        (await harness.abortSubmission(item.id, ctx, root.id)) !== 'aborted'
+      )
+        throw Error('消息已不在队列中');
+      followUps.delete(item.id);
+      return;
+    }
+    const { mode, text } = operation;
     // 仅确认入队；由 Pi 原子判断是否仍在运行，绝不在空闲时另起任务。
-    await root.submit(
-      { type: 'input', content: text, whenBusy: 'steer', whenIdle: 'reject' },
+    const submission = await root.submit(
+      {
+        type: 'input',
+        content: text,
+        whenBusy: mode,
+        whenIdle: 'reject',
+        // 跨页重开仍能找到模型配置，不改变原始 lure.input 流式记录起点。
+        ...(mode === 'followUp' && {
+          entry: { kind: 'lure.followUp', data: choice },
+        }),
+      },
       ctx,
     );
+    if (mode === 'followUp') followUps.add(submission.id);
   };
+  async function finish(state: ChatSnapshot['state']) {
+    const result = await transcript(harness, root, state);
+    if (result.state === 'failed' || result.state === 'aborted') {
+      let skipped = 0;
+      for (const id of followUps) {
+        const submission = await harness.submission(id, ctx);
+        const record = await submission?.status(ctx);
+        if (record?.status === 'unanswered' && record.entry === undefined)
+          skipped++;
+      }
+      if (skipped) result.skippedFollowUps = skipped;
+    }
+    return result;
+  }
+  return { handle, finish };
 }
 
 async function watchProgress(
@@ -251,8 +315,8 @@ async function watchProgress(
     if (!live?.run) return;
     const inbox = call.value.docs['pi.inbox'] as InboxState | undefined;
     const queued = (inbox?.items ?? []).flatMap((item) =>
-      item.mode === 'steer' && typeof item.content === 'string'
-        ? [{ id: String(item.id), text: item.content }]
+      item.mode !== 'write' && typeof item.content === 'string'
+        ? [{ id: String(item.id), mode: item.mode, text: item.content }]
         : [],
     );
     const queueKey = JSON.stringify(queued);
@@ -288,7 +352,7 @@ export async function recoverChat(
   project?: ProjectContext,
   provider?: ChatProvider,
   progress?: (frame: ChatProgress) => void,
-  onReady?: (steer: Steer) => void,
+  onReady?: (queue: QueueHandler) => void,
 ) {
   const snapshot = await readChat(dir);
   if (snapshot.recoveryId !== recoveryId) throw Error('恢复状态已变化');
@@ -318,8 +382,19 @@ export async function recoverChat(
     if (action === 'discard') {
       await root.abort(ctx, { background: true });
       if (await pendingId(harness)) throw Error('未能放弃任务');
-      return await transcript(harness, root, 'aborted');
+      const result = await transcript(harness, root, 'aborted');
+      if (snapshot.pendingFollowUps)
+        result.skippedFollowUps = snapshot.pendingFollowUps;
+      return result;
     }
+    if (!choice) throw Error('原模型不可用');
+    const queue = queueFor(
+      harness,
+      root,
+      signal,
+      choice,
+      await followUpIds(harness),
+    );
     const watch = progress
       ? await watchProgress(
           root,
@@ -337,13 +412,11 @@ export async function recoverChat(
         : undefined;
       signal.throwIfAborted();
       harness.resume();
-      onReady?.(steerFor(root, signal));
+      onReady?.(queue.handle);
       const result = await submission?.wait(ctx);
       await harness.waitForIdle(ctx);
       if (await pendingId(harness)) throw Error('仍有待恢复任务');
-      return await transcript(
-        harness,
-        root,
+      return await queue.finish(
         signal.aborted || result?.reason === 'aborted'
           ? 'aborted'
           : !result || result.status === 'done'
@@ -365,7 +438,7 @@ export async function sendChat(
   progress: (frame: ChatProgress) => void,
   existing = false,
   project?: ProjectContext,
-  onReady?: (steer: Steer) => void,
+  onReady?: (queue: QueueHandler) => void,
 ) {
   const source = chatModels(input);
   const harness = await openHarness(dir, source, false, existing, project);
@@ -403,6 +476,12 @@ export async function sendChat(
       },
       ctx,
     );
+    const choice = {
+      providerId: input.provider.id,
+      modelId: input.modelId,
+      thinking: input.thinking,
+    };
+    const queue = queueFor(harness, root, signal, choice);
     const watch = await watchProgress(root, signal, progress, shown);
     const abort = () => {
       void root.abort(ctx).catch(() => {});
@@ -416,26 +495,17 @@ export async function sendChat(
               type: 'input',
               content: input.text,
               whenBusy: 'reject',
-              entry: {
-                kind: 'lure.input',
-                data: {
-                  providerId: input.provider.id,
-                  modelId: input.modelId,
-                  thinking: input.thinking,
-                },
-              },
+              entry: { kind: 'lure.input', data: choice },
             },
         ctx,
       );
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) abort();
-      else onReady?.(steerFor(root, signal));
+      else onReady?.(queue.handle);
       const result = await submission.wait(ctx);
-      // 最终回答边界才被接纳的 steer 会开启下一轮，原 submission 已经完成。
+      // 原提交完成后，后续消息仍可能开启多轮运行，直到整个会话空闲才释放。
       await root.waitForIdle(ctx);
-      return await transcript(
-        harness,
-        root,
+      return await queue.finish(
         signal.aborted || result.reason === 'aborted'
           ? 'aborted'
           : result.status === 'done'

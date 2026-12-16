@@ -608,6 +608,39 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await a.click();
       await expect(discard).toHaveCount(0);
       expect(received).toHaveLength(7);
+      // 排队中的消息在刷新后仍可单条撤回，且只在原任务回答后进入历史。
+      await plus.click();
+      await input.fill('先分析');
+      await input.press('Enter');
+      await expect(
+        page.getByText('来自 chat-b', { exact: true }),
+      ).toBeVisible();
+      await input.fill('随后总结');
+      await input.press('Alt+Enter');
+      await expect(input).toHaveValue('');
+      await input.fill('这条撤回');
+      await page.getByRole('button', { name: '后续执行' }).click();
+      const queue = page.getByLabel('待处理的后续消息');
+      await expect(queue).toContainText('这条撤回');
+      await page.reload();
+      await expect(queue).toContainText('随后总结');
+      await queue.getByRole('button', { name: '撤回第 2 条后续消息' }).click();
+      await expect(queue).not.toContainText('这条撤回');
+      expect(received).toHaveLength(8);
+      complete();
+      await expect(queue).toHaveCount(0);
+      await expect(page.getByRole('log').getByText('随后总结')).toHaveCount(1);
+      await expect.poll(() => received.length).toBe(9);
+      expect(received[8]?.messages.at(-1)).toMatchObject({
+        role: 'user',
+        content: '随后总结',
+      });
+      complete();
+      await expect(
+        page.getByRole('button', { name: '发送消息' }),
+      ).toBeVisible();
+      await expect(page.getByText('这条撤回')).toHaveCount(0);
+      expect(received).toHaveLength(9);
     } finally {
       complete();
       await app.close();

@@ -61,13 +61,24 @@ export const sendInput = chatChoice.extend({
   ...executionOptions,
 });
 export type SendInput = z.infer<typeof sendInput>;
-export const steerInput = z.strictObject({
+const queuedMessage = z.strictObject({
+  id: z.string().regex(/^\d{1,16}$/),
+  mode: z.enum(['steer', 'followUp']),
+  text: chatText,
+});
+export type QueuedMessage = z.infer<typeof queuedMessage>;
+export const queueOperation = z.union([
+  queuedMessage.omit({ id: true }),
+  z.strictObject({ mode: z.literal('withdraw'), id: queuedMessage.shape.id }),
+]);
+export type QueueOperation = z.infer<typeof queueOperation>;
+export const queueInput = z.strictObject({
   projectId: z.uuid(),
   sessionId: z.uuid(),
   runId: z.uuid(),
-  text: chatText,
+  operation: queueOperation,
 });
-export type SteerInput = z.infer<typeof steerInput>;
+export type QueueInput = z.infer<typeof queueInput>;
 export const toolRecord = z.strictObject({
   id: z.string(),
   role: z.literal('tool'),
@@ -94,9 +105,7 @@ export const chatMessage = z.union([
 export const chatProgress = z.strictObject({
   partial: z.string(),
   records: z.array(chatMessage).optional(),
-  queued: z
-    .array(z.strictObject({ id: z.string(), text: chatText }))
-    .optional(),
+  queued: z.array(queuedMessage).optional(),
 });
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({
@@ -123,6 +132,8 @@ export type ChatPage = z.infer<typeof chatPage>;
 export const chatSnapshot = chatPage.extend({
   sessionId: sessionTarget,
   active: activeRun.optional(),
+  pendingFollowUps: z.int().positive().optional(),
+  skippedFollowUps: z.int().positive().optional(),
   choice: chatChoice.optional(),
   state: z.enum(['idle', 'failed', 'aborted', 'recovery']),
   failure: z

@@ -59,8 +59,8 @@ const api: Bridge = {
     recover: async (input) =>
       chatSnapshot.parse(await invoke('chat.recover', input)),
     send: async (input) => chatSnapshot.parse(await invoke('chat.send', input)),
-    steer: async (input) => {
-      await invoke('chat.steer', input);
+    queue: async (input) => {
+      await invoke('chat.queue', input);
     },
     stop: async (projectId, runId, sessionId) => {
       await invoke('chat.stop', { projectId, runId, sessionId });

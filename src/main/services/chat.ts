@@ -8,9 +8,9 @@ import {
   chatPage,
   chatSnapshot,
   levelsFor,
+  type QueueInput,
   type RecoveryInput,
   type SendInput,
-  type SteerInput,
   thinkingCatalog,
 } from '../../shared/chat';
 import { ModelFailure } from '../models/discovery';
@@ -94,7 +94,7 @@ export class ChatService {
   send(params: SendInput & { runId: string }) {
     return this.start(params.projectId, params.sessionId, params);
   }
-  async steer({ projectId, sessionId, runId, text }: SteerInput) {
+  async queue({ projectId, sessionId, runId, operation }: QueueInput) {
     const job = this.jobs.get(sessionId);
     if (
       !job ||
@@ -114,10 +114,10 @@ export class ChatService {
       throw new ModelFailure('invalid');
     try {
       await this.host.chat({
-        type: 'chat-steer',
+        type: 'chat-queue',
         requestId: crypto.randomUUID(),
         targetId,
-        text,
+        operation,
       });
     } catch {
       throw new ModelFailure('unavailable');

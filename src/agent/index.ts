@@ -4,10 +4,10 @@ import { workerCommand } from '../shared/ipc';
 import { proxyRuntime, proxySettings } from '../shared/proxy';
 import {
   capabilities,
+  type QueueHandler,
   readChat,
   readOlder,
   recoverChat,
-  type Steer,
   sendChat,
 } from './chat';
 import { codex } from './codex';
@@ -29,7 +29,7 @@ async function start() {
   const oauth = codex((reply) => port.postMessage(reply));
   const jobs = new Map<
     string,
-    { cancel: AbortController; done: Promise<void>; steer?: Steer }
+    { cancel: AbortController; done: Promise<void>; queue?: QueueHandler }
   >();
   const writers = new Set<string>();
   let closing = false;
@@ -56,12 +56,12 @@ async function start() {
     } else if (cmd.type === 'ping')
       port.postMessage({ type: 'pong', requestId: cmd.requestId });
     else if (cmd.type === 'chat-stop') jobs.get(cmd.requestId)?.cancel.abort();
-    else if (cmd.type === 'chat-steer') {
-      const { requestId, targetId, text } = cmd;
-      const steer = jobs.get(targetId)?.steer;
+    else if (cmd.type === 'chat-queue') {
+      const { requestId, targetId, operation } = cmd;
+      const queue = jobs.get(targetId)?.queue;
       const fail = () => port.postMessage({ type: 'chat-failed', requestId });
-      if (!steer) return fail();
-      void steer(text).then(
+      if (!queue) return fail();
+      void queue(operation).then(
         () => port.postMessage({ type: 'chat-result', requestId, value: null }),
         fail,
       );
@@ -84,10 +84,10 @@ async function start() {
         return;
       }
       const cancel = new AbortController();
-      const onReady = (steer: Steer) => {
+      const onReady = (queue: QueueHandler) => {
         const job = jobs.get(requestId);
         if (!job || cancel.signal.aborted) return;
-        job.steer = steer;
+        job.queue = queue;
         port.postMessage({ type: 'chat-ready', requestId });
       };
       if (exclusive) writers.add(dir);

@@ -419,20 +419,32 @@ test('steer 在工具轮结束后依次加入下一次模型请求，不等整�
     vi.fn(),
     false,
     { projectRoot },
-    (steer) => pending.push(steer('先看内容'), steer('再做总结')),
+    (queue) =>
+      pending.push(
+        queue({ mode: 'followUp', text: '写文档' }),
+        queue({ mode: 'steer', text: '先看内容' }),
+        queue({ mode: 'steer', text: '再做总结' }),
+        queue({ mode: 'followUp', text: '写测试' }),
+      ),
   );
   await Promise.all(pending);
   expect(result.state).toBe('idle');
-  expect(bodies).toHaveLength(3);
+  expect(bodies).toHaveLength(5);
   for (const [i, content] of ['先看内容', '再做总结'].entries()) {
     expect(bodies[i + 1]?.messages.slice(-2)).toMatchObject([
       { role: 'tool' },
       { role: 'user', content },
     ]);
   }
+  for (const [i, content] of ['写文档', '写测试'].entries()) {
+    expect(bodies[i + 3]?.messages.slice(-2)).toMatchObject([
+      { role: 'assistant', content: '已完成' },
+      { role: 'user', content },
+    ]);
+  }
   expect(
     result.messages.filter((m) => m.role === 'user').map((m) => m.text),
-  ).toEqual([input.text, '先看内容', '再做总结']);
+  ).toEqual([input.text, '先看内容', '再做总结', '写文档', '写测试']);
 });
 
 test('触顶后重开可用原工具结果继续，清除旧上限且不重发输入', async () => {
@@ -448,9 +460,11 @@ test('触顶后重开可用原工具结果继续，清除旧上限且不重发�
     vi.fn(),
     false,
     project,
+    (queue) => void queue({ mode: 'followUp', text: '触顶后不应执行' }),
   );
   expect(first).toMatchObject({
     state: 'failed',
+    skippedFollowUps: 1,
     failure: 'turn_limit',
     turns: 1,
   });
