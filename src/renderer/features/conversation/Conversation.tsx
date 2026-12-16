@@ -225,7 +225,7 @@ export function Conversation({
         {!run && snapshot?.state === 'failed' && (
           <div className="model-actions">
             <p role="alert">{failureMessage(snapshot)}</p>
-            {snapshot.failure === 'turn_limit' && snapshot.continueId && (
+            {snapshot.continueId && (
               <button
                 type="button"
                 className="model-button"

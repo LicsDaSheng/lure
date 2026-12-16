@@ -798,3 +798,34 @@ test('触顶显示实际轮数，继续执行沿用会话并保留草稿', async
   );
   expect(screen.getByDisplayValue('另一个问题')).toBeTruthy();
 });
+
+test('模型请求失败后可从已有结果继续，保留输入框草稿', async () => {
+  const { chat, send, projectId } = setup();
+  await screen.findByLabelText('消息');
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const sessionId = crypto.randomUUID();
+  act(() =>
+    chat.patch(projectId, {
+      sessionId,
+      draft: '另一个问题',
+      choice: { providerId, modelId: 'first', thinking: 'off' },
+      snapshot: {
+        state: 'failed',
+        failure: 'model_error',
+        continueId: '42',
+        messages: [],
+        truncated: false,
+      },
+    }),
+  );
+  expect(screen.getByRole('alert').textContent).toContain('模型服务请求失败');
+  expect(screen.queryByRole('button', { name: /恢复任务/ })).toBeNull();
+  send.mockResolvedValue({ state: 'idle', messages: [], truncated: false });
+  fireEvent.click(screen.getByRole('button', { name: '继续执行' }));
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId, continueId: '42' }),
+    ),
+  );
+  expect(screen.getByDisplayValue('另一个问题')).toBeTruthy();
+});

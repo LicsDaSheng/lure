@@ -119,6 +119,11 @@ async function lastFailure(harness: Session) {
   return (await harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, ctx))
     ?.runFailure;
 }
+function continuationId(failure: Awaited<ReturnType<typeof lastFailure>>) {
+  if (failure?.reason === 'turn_limit' || failure?.reason === 'model_error')
+    return String(failure.taskId);
+}
+
 const pageSize = 100;
 async function messagePage(
   root: Conversation,
@@ -174,12 +179,13 @@ async function transcript(
   const reason = failure?.reason;
   const limit = reason === 'turn_limit' ? failure : undefined;
   const turns = Number(limit?.detail?.match(/^(\d+) turns?$/)?.[1]);
+  const continueId = continuationId(failure);
   return {
     ...(await messagePage(root)),
     state,
     ...(reason &&
       reason !== 'aborted' && { state: 'failed' as const, failure: reason }),
-    ...(limit && { continueId: String(limit.taskId) }),
+    ...(continueId && { continueId }),
     ...(Number.isSafeInteger(turns) && turns > 0 && { turns }),
   };
 }
@@ -452,9 +458,7 @@ export async function sendChat(
     const prior = input.continueId ? await lastFailure(harness) : undefined;
     if (
       input.continueId &&
-      (!existing ||
-        prior?.reason !== 'turn_limit' ||
-        String(prior.taskId) !== input.continueId)
+      (!existing || continuationId(prior) !== input.continueId)
     )
       throw Error('继续执行状态已变化');
     const shown = input.continueId

@@ -69,10 +69,10 @@ export async function openHarness(
           // 失败后撤回尚未处理的补充和后续消息，不留给下次发送或恢复。
           afterFailedRun: 'withdraw',
           stream: { transport: 'sse', maxRetries: 0, timeoutMs: 120000 },
-          // 硬中断计为一次失败，仅明确恢复时允许 SDK 继续一次生成。
+          // 常规模型暂时故障由 Durable 退避重试；硬中断后明确恢复只允许再尝试一次。
           retry: resuming
             ? { enabled: true, maxRetries: 1, baseDelayMs: 100 }
-            : { enabled: false },
+            : { enabled: true, maxRetries: 3, baseDelayMs: 2000 },
         },
       },
       ctx,

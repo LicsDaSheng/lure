@@ -27,7 +27,11 @@ const input = {
   thinking: 'off' as const,
   text: '处理项目文件',
 };
-function gateway(calls: [string, object][], rounds = 1) {
+function gateway(
+  calls: [string, object][],
+  rounds = 1,
+  unavailable = new Set<number>(),
+) {
   const bodies: {
     tools?: { function: { name: string } }[];
     messages: { role: string }[];
@@ -37,6 +41,12 @@ function gateway(calls: [string, object][], rounds = 1) {
     vi.fn<typeof fetch>(async (_, init) => {
       const body = JSON.parse(String(init?.body));
       bodies.push(body);
+      if (unavailable.has(bodies.length)) {
+        return Response.json(
+          { error: { message: 'Service temporarily unavailable' } },
+          { status: 503 },
+        );
+      }
       const tools =
         body.tools?.length &&
         body.messages.filter((m: { role: string }) => m.role === 'tool')
@@ -486,3 +496,45 @@ test('触顶后重开可用原工具结果继续，清除旧上限且不重发�
     sendChat(dir, next, signal, vi.fn(), true, project),
   ).rejects.toThrow();
 });
+
+test('模型临时故障自动重试成功，不重复执行已完成的工具', async () => {
+  const projectRoot = realpathSync(temp());
+  writeFileSync(join(projectRoot, 'a'), '内容');
+  const bodies = gateway([['read', { path: 'a' }]], 1, new Set([2]));
+  const result = await run(projectRoot);
+  expect(result.state).toBe('idle');
+  expect(bodies).toHaveLength(3);
+  expect(bodies[2]?.messages).toEqual(bodies[1]?.messages);
+  expect(result.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+});
+
+test('模型自动重试耗尽后可重开会话手动继续，不重发输入或重跑工具', async () => {
+  const projectRoot = realpathSync(temp());
+  const dir = temp();
+  writeFileSync(join(projectRoot, 'a'), '内容');
+  const bodies = gateway([['read', { path: 'a' }]], 1, new Set([2, 3, 4, 5]));
+  const result = await run(projectRoot, dir);
+  expect(bodies).toHaveLength(5);
+  expect(result).toMatchObject({ state: 'failed', failure: 'model_error' });
+  const history = await readChat(dir);
+  const continueId = history.continueId;
+  expect(continueId).toEqual(expect.any(String));
+  expect(continueId).toBe(result.continueId);
+  expect(history.recoveryId).toBeUndefined();
+  expect(bodies).toHaveLength(5);
+  const continued = await sendChat(
+    dir,
+    { ...input, continueId },
+    new AbortController().signal,
+    vi.fn(),
+    true,
+    { projectRoot },
+  );
+  expect(continued.state).toBe('idle');
+  expect(bodies).toHaveLength(6);
+  expect(bodies.slice(1).map((body) => body.messages)).toEqual(
+    Array.from({ length: 5 }, () => bodies[1]?.messages),
+  );
+  expect(continued.messages.filter((m) => m.role === 'user')).toHaveLength(1);
+  expect(continued.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+}, 25000);
