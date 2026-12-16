@@ -30,7 +30,7 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
     expect(new Settings(reopened).get()).toEqual({ theme: 'dark' });
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
   } finally {
     reopened.close();
   }
@@ -49,7 +49,7 @@ test('迁移失败回滚', () => {
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(3,0)');
+  db.exec('INSERT INTO schema_migrations VALUES(4,0)');
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });

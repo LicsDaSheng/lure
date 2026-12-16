@@ -3,13 +3,50 @@ import { ModelFailure } from '../models/discovery';
 import type { ModelService } from '../models/service';
 import type { Settings } from '../repositories';
 import type { Host } from '../runtime/host';
-export function service(settings: Settings, host: Host, models?: ModelService) {
+import type { ChatService } from './chat';
+import { ProjectFailure, type ProjectService } from './projects';
+import { ProxyFailure, type ProxyService } from './proxy';
+export function service(
+  settings: Settings,
+  host: Host,
+  models?: ModelService,
+  projects?: ProjectService,
+  chat?: ChatService,
+  proxy?: ProxyService,
+) {
   return async (cmd: Command) => {
     switch (cmd.op) {
+      case 'proxy.get':
+        return settings.proxy();
+      case 'proxy.update':
+        if (!proxy) throw new ProxyFailure('unavailable');
+        return proxy.update(cmd.params);
+      case 'proxy.test':
+        if (!proxy) throw new ProxyFailure('unavailable');
+        return proxy.test(cmd.params);
       case 'settings.get':
         return settings.get();
       case 'settings.update':
         return settings.update(cmd.params);
+      case 'chat.history':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.history(cmd.params.projectId);
+      case 'chat.send':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.send(cmd.params);
+      case 'chat.stop':
+        if (!chat) throw new ModelFailure('unavailable');
+        chat.stop(cmd.params.projectId, cmd.params.runId);
+        return null;
+      case 'chat.levels':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.levels();
+      case 'projects.list':
+        if (!projects) throw new ProjectFailure('unavailable');
+        return { projects: projects.list() };
+      case 'projects.open':
+        if (!projects) throw new ProjectFailure('unavailable');
+        return { project: await projects.open() };
       case 'system.health':
         await host.health();
         return { main: true, agent: true };

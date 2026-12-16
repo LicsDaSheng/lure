@@ -1,6 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { type Preferences, preferences } from '../../shared/ipc';
 
+import { project, projectList } from '../../shared/projects';
+
+import { type ProxySettings, proxySettings } from '../../shared/proxy';
+
 class Repository {
   constructor(protected db: DatabaseSync) {}
 }
@@ -10,6 +14,26 @@ export class Settings extends Repository {
       this.db.prepare('SELECT theme FROM settings WHERE id=1').get(),
     );
   }
+  proxy(): ProxySettings {
+    const row = this.db
+      .prepare(
+        `SELECT proxy_enabled,coalesce(http_proxy,'') AS httpProxy,coalesce(https_proxy,'') AS httpsProxy,no_proxy AS noProxy FROM settings WHERE id=1`,
+      )
+      .get();
+    if (!row) throw Error('缺少设置');
+    const { proxy_enabled, ...fields } = row;
+    return proxySettings.parse({ ...fields, enabled: proxy_enabled === 1 });
+  }
+  setProxy(config: ProxySettings) {
+    const { enabled, httpProxy, httpsProxy, noProxy } =
+      proxySettings.parse(config);
+    const result = this.db
+      .prepare(
+        'UPDATE settings SET proxy_enabled=?,http_proxy=?,https_proxy=?,no_proxy=? WHERE id=1',
+      )
+      .run(+enabled, httpProxy || null, httpsProxy || null, noProxy);
+    if (!result.changes) throw Error('设置写入失败');
+  }
   update(value: Preferences) {
     this.db.prepare('UPDATE settings SET theme=? WHERE id=1').run(value.theme);
     return this.get();
@@ -17,16 +41,19 @@ export class Settings extends Repository {
 }
 export class Projects extends Repository {
   add(id: string, path: string, name: string) {
-    this.db
-      .prepare(
-        'INSERT INTO projects(id,path,name,accessed) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET accessed=excluded.accessed',
-      )
-      .run(id, path, name, Date.now());
+    const saved = this.db
+      .prepare(`INSERT INTO projects(id,path,name,accessed) VALUES(?,?,?,?)
+      ON CONFLICT(path) DO UPDATE SET accessed=excluded.accessed RETURNING id,path,name`)
+      .get(id, path, name, Date.now());
+    return project.parse(saved);
   }
   list() {
-    return this.db
-      .prepare('SELECT * FROM projects ORDER BY position,accessed DESC')
+    const projects = this.db
+      .prepare(
+        'SELECT id,path,name FROM projects ORDER BY position,accessed DESC,id',
+      )
       .all();
+    return projectList.parse({ projects }).projects;
   }
 }
 export class Sessions extends Repository {

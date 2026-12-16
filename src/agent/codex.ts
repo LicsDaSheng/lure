@@ -3,7 +3,7 @@ import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-code
 import type { WorkerCommand, WorkerReply } from '../shared/ipc';
 import { oauthCredential } from '../shared/models';
 
-type CodexCommand = Exclude<WorkerCommand, { type: 'close' | 'ping' }>;
+type CodexCommand = Extract<WorkerCommand, { type: `codex-${string}` }>;
 type Task = {
   controller: AbortController;
   answer?: (value: string) => void;

@@ -5,18 +5,22 @@ import { pathToFileURL } from 'node:url';
 import {
   app,
   type BrowserWindow,
+  dialog,
   ipcMain,
   session,
   utilityProcess,
 } from 'electron';
-import { channel, events, modelEvents } from '../shared/constants';
+import { channel, chatEvents, events, modelEvents } from '../shared/constants';
 import { openApp } from './database';
 import { controller } from './ipc/controller';
 import { desktopModels } from './models/desktop';
-import { Settings } from './repositories';
+import { Projects, Sessions, Settings } from './repositories';
 import { Host } from './runtime/host';
 import { authorized, entryUrl } from './security/origin';
 import { service } from './services';
+import { ChatService } from './services/chat';
+import { ProjectService } from './services/projects';
+import { ProxyService } from './services/proxy';
 import { createWindow } from './windows';
 
 function start() {
@@ -30,12 +34,16 @@ function start() {
   );
   let win: BrowserWindow | undefined;
   let quitting = false;
+  const settings = new Settings(db);
   const host = new Host(
     () =>
       utilityProcess.fork(
         join(import.meta.dirname, 'agent.js'),
         [mkdtempSync(join(tmpdir(), 'lure-check-'))],
-        { serviceName: 'Lure Agent', env: {} },
+        {
+          serviceName: 'Lure Agent',
+          env: { LURE_PROXY_SETTINGS: JSON.stringify(settings.proxy()) },
+        },
       ),
     (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(events, event);
@@ -44,7 +52,34 @@ function start() {
   const models = desktopModels(db, host, () => {
     if (win && !win.isDestroyed()) win.webContents.send(modelEvents);
   });
-  const handle = controller(service(new Settings(db), host, models));
+  const proxy = new ProxyService(settings, host, () =>
+    models.refreshAfterProxyChange(),
+  );
+  const projects = new ProjectService(new Projects(db), async () => {
+    const parent = win;
+    if (!parent || parent.isDestroyed() || quitting) return null;
+    const result = await dialog.showOpenDialog(parent, {
+      title: '选择项目目录',
+      buttonLabel: '添加项目',
+      properties: ['openDirectory'],
+    });
+    return result.canceled || parent.isDestroyed() || quitting
+      ? null
+      : (result.filePaths[0] ?? null);
+  });
+  const chat = new ChatService(
+    root,
+    new Projects(db),
+    new Sessions(db),
+    models,
+    host,
+    (frame) => {
+      if (win && !win.isDestroyed()) win.webContents.send(chatEvents, frame);
+    },
+  );
+  const handle = controller(
+    service(settings, host, models, projects, chat, proxy),
+  );
   ipcMain.handle(channel, (event, raw) =>
     handle(!quitting && authorized(event, win, url), raw),
   );
@@ -74,7 +109,10 @@ function start() {
     event.preventDefault();
     quitting = true;
     ipcMain.removeHandler(channel);
+    proxy.close();
+    chat.close();
     models.close();
+    projects.close();
     void host.close().finally(() => {
       db.close();
       app.quit();

@@ -4,6 +4,7 @@ import type { Preferences } from '../../../shared/ipc';
 import { ModelManagement } from '../models/ModelManagement';
 import type { useModelSnapshot } from '../models/useModelSnapshot';
 
+import { NetworkProxy } from './NetworkProxy';
 export type SettingsSection = 'general' | 'models';
 const sections = [
   { key: 'general', title: '通用设置', icon: SlidersHorizontal },
@@ -88,6 +89,7 @@ export function SettingsPage({
                   偏好读写失败，请检查数据目录权限。
                 </p>
               )}
+              <NetworkProxy />
             </section>
           ) : (
             <ModelManagement {...models} />

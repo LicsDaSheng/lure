@@ -5,11 +5,19 @@ import {
   workerReply,
 } from '../../shared/ipc';
 
+import type { ProxySettings } from '../../shared/proxy';
+
 type CodexRequest = Extract<
   WorkerCommand,
   { type: 'codex-login' | 'codex-list' | 'codex-renew' }
 >;
-type CodexReply = Exclude<WorkerReply, { type: 'ready' | 'pong' }>;
+type CodexReply = Extract<WorkerReply, { type: `codex-${string}` }>;
+type ChatReply = Extract<WorkerReply, { type: `chat-${string}` }>;
+type ChatRequest = Extract<
+  WorkerCommand,
+  { type: 'chat-send' | 'chat-history' | 'chat-levels' }
+>;
+type ChatValue = Extract<ChatReply, { type: 'chat-result' }>['value'];
 
 interface Worker {
   on(event: 'message', callback: (value: unknown) => void): unknown;
@@ -25,6 +33,11 @@ export class Host {
     { resolve: () => void; reject: () => void }
   >();
   private closing = false;
+  private proxyChange?: { id: string; finish: (ok: boolean) => void };
+  private chats = new Map<
+    string,
+    { reply: (value: ChatReply) => void; fail: () => void }
+  >();
   private codexPending = new Map<
     string,
     { reply: (message: CodexReply) => void; fail: () => void }
@@ -40,8 +53,11 @@ export class Host {
     this.ready = false;
     for (const task of this.pending.values()) task.reject();
     this.pending.clear();
+    this.proxyChange?.finish(false);
     for (const task of this.codexPending.values()) task.fail();
     this.codexPending.clear();
+    for (const task of this.chats.values()) task.fail();
+    this.chats.clear();
     if (!this.closing) this.notify({ type: 'offline' });
   }
   private connect() {
@@ -56,6 +72,9 @@ export class Host {
       if (reply.type === 'ready' && !this.ready) {
         this.ready = true;
         for (const id of this.pending.keys()) this.ping(worker, id);
+      } else if (reply.type === 'proxy-applied') {
+        if (this.proxyChange?.id === reply.requestId)
+          this.proxyChange.finish(reply.ok);
       } else if (reply.type === 'pong' && this.ready) {
         this.pending.get(reply.requestId)?.resolve();
         this.pending.delete(reply.requestId);
@@ -64,7 +83,13 @@ export class Host {
         reply.type !== 'ready' &&
         reply.type !== 'pong'
       ) {
-        this.codexPending.get(reply.requestId)?.reply(reply);
+        if (
+          reply.type === 'chat-progress' ||
+          reply.type === 'chat-result' ||
+          reply.type === 'chat-failed'
+        )
+          this.chats.get(reply.requestId)?.reply(reply);
+        else this.codexPending.get(reply.requestId)?.reply(reply);
       }
     });
     return worker;
@@ -97,6 +122,93 @@ export class Host {
         },
       });
       if (this.ready) this.ping(worker, id);
+    });
+  }
+  async applyProxy(config: ProxySettings) {
+    if (!this.ready) await this.health();
+    const worker = this.worker;
+    if (!worker || this.closing || this.proxyChange)
+      throw Error('Agent 不可用');
+    const requestId = crypto.randomUUID();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        // 回执超时意味着进程的代理状态未知，下次必须从已提交的配置启动。
+        this.disconnect(worker);
+        worker.kill();
+      }, this.timeout);
+      this.proxyChange = {
+        id: requestId,
+        finish: (ok) => {
+          clearTimeout(timer);
+          this.proxyChange = undefined;
+          if (ok) resolve();
+          else reject(Error('Agent 未应用代理'));
+        },
+      };
+      try {
+        worker.postMessage({ type: 'proxy-apply', requestId, config });
+      } catch {
+        this.proxyChange.finish(false);
+      }
+    });
+  }
+  resetProxyWorker() {
+    if (!this.worker || this.closing) return;
+    const worker = this.worker;
+    this.disconnect(worker);
+    worker.kill();
+  }
+  async chat(
+    cmd: ChatRequest,
+    signal?: AbortSignal,
+    progress?: (partial: string) => void,
+  ) {
+    if (!this.ready) await this.health();
+    signal?.throwIfAborted();
+    const worker = this.worker;
+    if (!worker || this.closing) throw Error('Agent 不可用');
+    const { requestId } = cmd;
+    return new Promise<ChatValue>((resolve, reject) => {
+      const clear = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
+        this.chats.delete(requestId);
+      };
+      const fail = () => {
+        clear();
+        reject(Error('会话操作未完成'));
+      };
+      const stop = () => {
+        try {
+          worker.postMessage({ type: 'chat-stop', requestId });
+        } catch {
+          fail();
+        }
+      };
+      const timer = setTimeout(
+        () => {
+          stop();
+          fail();
+        },
+        cmd.type === 'chat-send' ? 600_000 : 30_000,
+      );
+      signal?.addEventListener('abort', stop, { once: true });
+      this.chats.set(requestId, {
+        fail,
+        reply: (frame) => {
+          if (frame.type === 'chat-progress') progress?.(frame.partial);
+          else if (frame.type === 'chat-failed') fail();
+          else {
+            clear();
+            resolve(frame.value);
+          }
+        },
+      });
+      try {
+        worker.postMessage(cmd);
+      } catch {
+        fail();
+      }
     });
   }
   async codex(

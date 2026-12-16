@@ -11,6 +11,23 @@ import type { Bridge } from '../shared/ipc';
 import type { ModelSnapshot } from '../shared/models';
 import { App } from './App';
 
+const proxyBridge: Bridge['proxy'] = {
+  get: async () => ({
+    enabled: false,
+    httpProxy: '',
+    httpsProxy: '',
+    noProxy: 'localhost,127.0.0.1,::1',
+  }),
+  update: async (input) => input,
+  test: vi.fn(),
+};
+const chatBridge = (): Bridge['chat'] => ({
+  history: async () => ({ messages: [], state: 'idle', truncated: false }),
+  send: vi.fn(),
+  levels: async () => ({ levels: [] }),
+  stop: vi.fn(),
+  subscribe: () => () => {},
+});
 const disconnected: ModelSnapshot['providers'] = [
   {
     id: '19762640-f4c0-4ed3-8343-d7af04e82158',
@@ -40,6 +57,9 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
 it('进程离线仍可切换主题，卸载释放监听', async () => {
   const off = vi.fn();
   window.lure = {
+    proxy: proxyBridge,
+    chat: chatBridge(),
+    projects: { list: async () => [], open: async () => null },
     models: modelBridge(),
     settings: {
       get: async () => ({ theme: 'light' }),
@@ -66,6 +86,9 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
 it('断线提示可重试，保存失败不更改主题', async () => {
   let offline = () => {};
   window.lure = {
+    proxy: proxyBridge,
+    chat: chatBridge(),
+    projects: { list: async () => [], open: async () => null },
     models: modelBridge(),
     settings: {
       get: async () => ({ theme: 'dark' }),
@@ -96,6 +119,9 @@ it('断线提示可重试，保存失败不更改主题', async () => {
 
 it('无提供商直接进入模型设置；返回工作区后可从右侧菜单再进入', async () => {
   window.lure = {
+    proxy: proxyBridge,
+    chat: chatBridge(),
+    projects: { list: async () => [], open: async () => null },
     models: modelBridge([]),
     settings: {
       get: async () => ({ theme: 'light' }),
@@ -143,4 +169,43 @@ it('无提供商直接进入模型设置；返回工作区后可从右侧菜单�
       modelIds: ['sample'],
     }),
   );
+});
+
+it('在左侧新增并选择项目，项目栏底部提供设置入口', async () => {
+  const open = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
+    id: 'example',
+    name: '示例项目',
+    path: '/tmp/example',
+  });
+  window.lure = {
+    proxy: proxyBridge,
+    chat: chatBridge(),
+    projects: { list: async () => [], open },
+    models: modelBridge(),
+    settings: {
+      get: async () => ({ theme: 'light' }),
+      update: async (params) => params,
+    },
+    system: { health: async () => ({ main: true, agent: true }) },
+    agent: { subscribe: () => () => {} },
+  };
+  render(<App />);
+  const projects = await screen.findByRole('complementary', {
+    name: '项目列表',
+  });
+  const add = within(projects).getByRole('button', { name: '新增项目' });
+  await within(projects).findByText('还没有项目');
+  fireEvent.click(add);
+  await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false));
+  expect(
+    within(projects).queryByRole('button', { name: /示例项目/ }),
+  ).toBeNull();
+  fireEvent.click(add);
+  await within(projects).findByRole('button', { name: /示例项目/ });
+  const conversation = screen.getByRole('region', { name: '对话区' });
+  expect(
+    within(conversation).getByRole('heading', { name: '示例项目' }),
+  ).toBeDefined();
+  fireEvent.click(within(projects).getByRole('button', { name: '设置' }));
+  await screen.findByRole('heading', { name: '通用设置' });
 });

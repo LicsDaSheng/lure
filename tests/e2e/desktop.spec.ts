@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { temp } from '../fixtures/temp';
 
@@ -141,5 +141,187 @@ test('首次直接进入模型设置、右侧菜单与兼容网关连接', async
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
+  }
+});
+
+test('左侧项目栏底部显示设置，对话区在右侧，重启保留项目', async () => {
+  const dir = temp();
+  const folder = temp();
+  const projectName = basename(folder);
+  const executablePath = process.env.LURE_BINARY;
+  for (const initial of [true, false]) {
+    const app = await electron.launch({
+      executablePath,
+      args: [
+        ...(executablePath ? [] : ['.']),
+        `--user-data-dir=${join(dir, 'chromium')}`,
+      ],
+      env: { ...process.env, LURE_TEST_ROOT: dir, NODE_ENV: 'test' },
+    });
+    try {
+      const page = await app.firstWindow();
+      await page.getByRole('button', { name: '稍后配置' }).click();
+      const conversation = page.getByRole('region', { name: '对话区' });
+      const projects = page.getByRole('complementary', { name: '项目列表' });
+      const settings = projects.getByRole('button', { name: '设置' });
+      await expect(settings).toBeVisible();
+      const [settingsBox, conversationBox, projectsBox] = await Promise.all([
+        settings.boundingBox(),
+        conversation.boundingBox(),
+        projects.boundingBox(),
+      ]);
+      expect(
+        projectsBox &&
+          settingsBox &&
+          settingsBox.y + settingsBox.height >=
+            projectsBox.y + projectsBox.height - 24,
+      ).toBe(true);
+      expect(
+        conversationBox &&
+          projectsBox &&
+          conversationBox.x >= projectsBox.x + projectsBox.width,
+      ).toBe(true);
+      if (initial) {
+        await app.evaluate(({ dialog }, directory) => {
+          dialog.showOpenDialog = async () => ({
+            canceled: false,
+            filePaths: [directory],
+          });
+        }, folder);
+        await projects.getByRole('button', { name: '新增项目' }).click();
+      }
+      await expect(
+        projects.getByRole('button', { name: new RegExp(projectName) }),
+      ).toHaveAttribute('aria-current', 'true');
+      await expect(
+        conversation.getByRole('heading', { name: projectName }),
+      ).toBeVisible();
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test('兼容网关端到端：输入、切换模型与思考强度、消息流和重开历史', async () => {
+  const dir = temp();
+  const project = temp();
+  const received: {
+    model: string;
+    reasoning_effort?: string;
+    messages: { role: string; content: string }[];
+  }[] = [];
+  let complete = () => {};
+  const server = createServer(async (req, res) => {
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'chat-a' }, { id: 'chat-b' }] }));
+      return;
+    }
+    if (
+      req.url !== '/v1/chat/completions' ||
+      req.headers.authorization !== 'Bearer fixture-chat'
+    ) {
+      res.writeHead(400);
+      res.end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    received.push(body);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const event = (content: string, stop: boolean) =>
+      `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: body.model, created: 1, choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: stop ? 'stop' : null }] })}\n\n`;
+    res.write(event(`来自 ${body.model}`, false));
+    complete = () => res.end(`${event(' 的回答', true)}data: [DONE]\n\n`);
+    if (received.length > 1) complete();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('未启动测试网关');
+  try {
+    const executablePath = process.env.LURE_BINARY;
+    const app = await electron.launch({
+      executablePath,
+      args: [
+        ...(executablePath ? [] : ['.']),
+        `--user-data-dir=${join(dir, 'chromium')}`,
+      ],
+      env: { ...process.env, NODE_ENV: 'test', LURE_TEST_ROOT: dir },
+    });
+    try {
+      const page = await app.firstWindow();
+      await app.evaluate(({ dialog, safeStorage }, folder) => {
+        dialog.showOpenDialog = async () => ({
+          canceled: false,
+          filePaths: [folder],
+        });
+        safeStorage.isEncryptionAvailable = () => true;
+        safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret';
+        safeStorage.encryptString = (value) => Buffer.from(value).reverse();
+        safeStorage.decryptString = (value) =>
+          Buffer.from(value).reverse().toString();
+      }, project);
+      await page.getByRole('button', { name: 'OpenAI 兼容模式' }).click();
+      await page.getByLabel('名称').fill('测试服务');
+      await page
+        .getByLabel('Base URL')
+        .fill(`http://127.0.0.1:${address.port}/v1`);
+      await page.getByLabel('API Key').fill('fixture-chat');
+      await page.getByLabel('模型 ID（每行一个）').fill('chat-a\nchat-b');
+      await page.getByRole('button', { name: '保存配置' }).click();
+      await page.getByRole('button', { name: '返回工作区' }).click();
+      await page.getByRole('button', { name: '新增项目' }).click();
+      const input = page.getByRole('textbox', { name: '消息' });
+      const models = page.getByRole('combobox', { name: '模型', exact: true });
+      const thinking = page.getByRole('combobox', { name: '思考强度' });
+      await models.selectOption({ label: '测试服务 · chat-a' });
+      await thinking.selectOption('low');
+      await input.fill('第一问');
+      await input.press('Shift+Enter');
+      await input.pressSequentially('more');
+      await input.press('Enter');
+      await expect(page.getByText('来自 chat-a', { exact: true })).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(
+        page.getByRole('button', { name: '停止生成' }),
+      ).toBeVisible();
+      complete();
+      await expect(
+        page.getByText('来自 chat-a 的回答', { exact: true }),
+      ).toBeVisible();
+      await models.selectOption({ label: '测试服务 · chat-b' });
+      await thinking.selectOption('high');
+      await input.fill('第二问');
+      await page.getByRole('button', { name: '发送消息' }).click();
+      await expect(
+        page.getByText('来自 chat-b 的回答', { exact: true }),
+      ).toBeVisible();
+      expect(
+        received.map((item) => [item.model, item.reasoning_effort]),
+      ).toEqual([
+        ['chat-a', 'low'],
+        ['chat-b', 'high'],
+      ]);
+      expect(received[1]?.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ role: 'user', content: '第一问\nmore' }),
+          expect.objectContaining({ role: 'user', content: '第二问' }),
+        ]),
+      );
+      await page.reload();
+      await expect(
+        page.getByText('来自 chat-b 的回答', { exact: true }),
+      ).toBeVisible();
+      await expect(thinking).toHaveValue('high');
+      expect(received).toHaveLength(2);
+    } finally {
+      complete();
+      await app.close();
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

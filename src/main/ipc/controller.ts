@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { type Command, command, response } from '../../shared/ipc';
 import { ModelFailure } from '../models/discovery';
+import { ProjectFailure } from '../services/projects';
+import { ProxyFailure } from '../services/proxy';
 export function controller(execute: (cmd: Command) => Promise<unknown>) {
   return async (allowed: boolean, raw: unknown) => {
     const parsed = command.safeParse(raw);
@@ -18,7 +20,9 @@ export function controller(execute: (cmd: Command) => Promise<unknown>) {
       });
     } catch (failure) {
       const error =
-        failure instanceof ModelFailure &&
+        (failure instanceof ModelFailure ||
+          failure instanceof ProxyFailure ||
+          failure instanceof ProjectFailure) &&
         (failure.code === 'invalid' ||
           failure.code === 'busy' ||
           failure.code === 'unavailable')

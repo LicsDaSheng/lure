@@ -1,24 +1,94 @@
+import { setGlobalProxyFromEnv } from 'node:http';
 import { workerCommand } from '../shared/ipc';
+import { proxyRuntime, proxySettings } from '../shared/proxy';
+import { capabilities, readChat, sendChat } from './chat';
 import { codex } from './codex';
 import { probe } from './runtime';
 
 const port = process.parentPort;
 async function start() {
+  const applyProxy = proxyRuntime(setGlobalProxyFromEnv);
+  if (process.env.LURE_PROXY_SETTINGS) {
+    applyProxy(
+      proxySettings.parse(JSON.parse(process.env.LURE_PROXY_SETTINGS)),
+    );
+    delete process.env.LURE_PROXY_SETTINGS;
+  }
   const path = process.argv[2];
   if (!path) throw Error('缺少验证目录');
   const { calls, text } = await probe(path);
   if (calls !== 1 || text !== '离线验证成功') throw Error('历史验证失败');
   const oauth = codex((reply) => port.postMessage(reply));
+  const jobs = new Map<
+    string,
+    { cancel: AbortController; done: Promise<void> }
+  >();
+  const writers = new Set<string>();
+  let closing = false;
   port.on('message', ({ data }) => {
     const parsed = workerCommand.safeParse(data);
-    if (!parsed.success) return;
+    if (!parsed.success || closing) return;
     const cmd = parsed.data;
     if (cmd.type === 'close') {
+      closing = true;
       oauth.close();
-      process.exit(0);
+      for (const job of jobs.values()) job.cancel.abort();
+      void Promise.allSettled([...jobs.values()].map((job) => job.done)).then(
+        () => process.exit(0),
+      );
+    } else if (cmd.type === 'proxy-apply') {
+      let ok = false;
+      try {
+        applyProxy(cmd.config);
+        ok = true;
+      } catch {
+        /* 通知主进程保留旧配置 */
+      }
+      port.postMessage({ type: 'proxy-applied', requestId: cmd.requestId, ok });
     } else if (cmd.type === 'ping')
       port.postMessage({ type: 'pong', requestId: cmd.requestId });
-    else oauth.receive(cmd);
+    else if (cmd.type === 'chat-stop') jobs.get(cmd.requestId)?.cancel.abort();
+    else if (cmd.type === 'chat-levels')
+      port.postMessage({
+        type: 'chat-result',
+        requestId: cmd.requestId,
+        value: capabilities(),
+      });
+    else if (cmd.type === 'chat-send' || cmd.type === 'chat-history') {
+      const { dir, requestId } = cmd;
+      if (writers.has(dir) || jobs.has(requestId)) {
+        port.postMessage({ type: 'chat-failed', requestId });
+        return;
+      }
+      const cancel = new AbortController();
+      writers.add(dir);
+      const run = async () => {
+        try {
+          const value =
+            cmd.type === 'chat-history'
+              ? await readChat(dir)
+              : await sendChat(
+                  dir,
+                  cmd.input,
+                  cancel.signal,
+                  (frame) =>
+                    port.postMessage({
+                      type: 'chat-progress',
+                      requestId,
+                      ...frame,
+                    }),
+                  cmd.existing,
+                );
+          port.postMessage({ type: 'chat-result', requestId, value });
+        } catch {
+          port.postMessage({ type: 'chat-failed', requestId });
+        } finally {
+          writers.delete(dir);
+          jobs.delete(requestId);
+        }
+      };
+      jobs.set(requestId, { cancel, done: run() });
+    } else oauth.receive(cmd);
   });
   port.postMessage({ type: 'ready' });
 }

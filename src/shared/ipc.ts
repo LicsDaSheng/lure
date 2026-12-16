@@ -1,4 +1,14 @@
 import { z } from 'zod';
+import {
+  type ChatSnapshot,
+  type chatEvent,
+  chatSnapshot,
+  type SendInput,
+  sendInput,
+  type ThinkingCatalog,
+  thinkingCatalog,
+  turn,
+} from './chat';
 import { code } from './errors';
 import type { Status } from './events';
 import {
@@ -13,6 +23,8 @@ import {
   type SaveProvider,
   saveProvider,
 } from './models';
+import { type Project, projectList, projectSelection } from './projects';
+import { type ProxySettings, proxySettings, proxyTestResult } from './proxy';
 export const preferences = z.strictObject({ theme: z.enum(['light', 'dark']) });
 export type Preferences = z.infer<typeof preferences>;
 export const health = z.strictObject({
@@ -20,7 +32,19 @@ export const health = z.strictObject({
   agent: z.literal(true),
 });
 const requestId = z.uuid();
+const projectTarget = z.strictObject({ projectId: z.uuid() });
 export const command = z.discriminatedUnion('op', [
+  z.strictObject({ requestId, op: z.literal('proxy.get') }),
+  z.strictObject({
+    requestId,
+    op: z.literal('proxy.update'),
+    params: proxySettings,
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('proxy.test'),
+    params: proxySettings,
+  }),
   z.strictObject({ requestId, op: z.literal('settings.get') }),
   z.strictObject({
     requestId,
@@ -28,6 +52,24 @@ export const command = z.discriminatedUnion('op', [
     params: preferences,
   }),
   z.strictObject({ requestId, op: z.literal('system.health') }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.history'),
+    params: projectTarget,
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.send'),
+    params: sendInput.extend({ runId: z.uuid() }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.stop'),
+    params: projectTarget.extend({ runId: z.uuid() }),
+  }),
+  z.strictObject({ requestId, op: z.literal('chat.levels') }),
+  z.strictObject({ requestId, op: z.literal('projects.list') }),
+  z.strictObject({ requestId, op: z.literal('projects.open') }),
   z.strictObject({ requestId, op: z.literal('models.get') }),
   z.strictObject({
     requestId,
@@ -74,8 +116,14 @@ export const response = z.discriminatedUnion('ok', [
     ok: z.literal(true),
     value: z.union([
       preferences,
+      proxySettings,
+      proxyTestResult,
       health,
       modelSnapshot,
+      projectList,
+      projectSelection,
+      chatSnapshot,
+      thinkingCatalog,
       refreshState,
       z.null(),
     ]),
@@ -83,11 +131,24 @@ export const response = z.discriminatedUnion('ok', [
   z.strictObject({ requestId, ok: z.literal(false), error: code }),
 ]);
 export interface Bridge {
+  chat: {
+    history(projectId: string): Promise<ChatSnapshot>;
+    send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
+    stop(projectId: string, runId: string): Promise<void>;
+    levels(): Promise<ThinkingCatalog>;
+    subscribe(fn: (frame: z.infer<typeof chatEvent>) => void): () => void;
+  };
   system: { health(): Promise<z.infer<typeof health>> };
+  proxy: {
+    get(): Promise<ProxySettings>;
+    update(params: ProxySettings): Promise<ProxySettings>;
+    test(params: ProxySettings): Promise<boolean>;
+  };
   settings: {
     get(): Promise<Preferences>;
     update(params: Preferences): Promise<Preferences>;
   };
+  projects: { list(): Promise<Project[]>; open(): Promise<Project | null> };
   models: {
     get(): Promise<ModelSnapshot>;
     save(params: SaveProvider): Promise<void>;
@@ -104,7 +165,26 @@ export interface Bridge {
   agent: { subscribe(fn: (value: Status) => void): () => void };
 }
 export const workerCommand = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('proxy-apply'),
+    requestId,
+    config: proxySettings,
+  }),
   z.strictObject({ type: z.literal('ping'), requestId }),
+  z.strictObject({
+    type: z.literal('chat-history'),
+    requestId,
+    dir: z.string().min(1),
+  }),
+  z.strictObject({
+    type: z.literal('chat-send'),
+    requestId,
+    dir: z.string().min(1),
+    input: turn,
+    existing: z.boolean(),
+  }),
+  z.strictObject({ type: z.literal('chat-stop'), requestId }),
+  z.strictObject({ type: z.literal('chat-levels'), requestId }),
   z.strictObject({ type: z.literal('close') }),
   z.strictObject({ type: z.literal('codex-list'), requestId }),
   z.strictObject({ type: z.literal('codex-login'), requestId }),
@@ -122,7 +202,23 @@ export const workerCommand = z.discriminatedUnion('type', [
 ]);
 export const workerReply = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ready') }),
+  z.strictObject({
+    type: z.literal('proxy-applied'),
+    requestId,
+    ok: z.boolean(),
+  }),
   z.strictObject({ type: z.literal('pong'), requestId }),
+  z.strictObject({
+    type: z.literal('chat-progress'),
+    requestId,
+    partial: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal('chat-result'),
+    requestId,
+    value: z.union([chatSnapshot, thinkingCatalog]),
+  }),
+  z.strictObject({ type: z.literal('chat-failed'), requestId }),
   z.strictObject({
     type: z.literal('codex-browser'),
     requestId,

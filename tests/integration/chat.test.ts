@@ -1,0 +1,216 @@
+import { createServer } from 'node:http';
+import { expect, test, vi } from 'vitest';
+import { readChat, sendChat } from '../../src/agent/chat';
+import { temp } from '../fixtures/temp';
+
+test('Durable 发送用户输入、展示增量回复、切换模型和思考强度，重开可读', async () => {
+  const bodies: {
+    model: string;
+    reasoning_effort?: string;
+    messages: { role: string; content: string }[];
+  }[] = [];
+  let finish = () => {};
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const chunk = (delta: object, reason: string | null) =>
+      `data: ${JSON.stringify({ id: 'fixture-chat', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
+    res.write(chunk({ role: 'assistant', content: '测试回复' }, null));
+    finish = () =>
+      res.end(`${chunk({ content: '已完成' }, 'stop')}data: [DONE]\n\n`);
+    if (bodies.length > 1) finish();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw Error('测试网关未启动');
+  const directory = temp();
+  const provider = {
+    kind: 'openai_compatible' as const,
+    id: crypto.randomUUID(),
+    baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+    key: 'fixture-only',
+  };
+  const first = new AbortController();
+  try {
+    const progress: string[] = [];
+    const pending = sendChat(
+      directory,
+      { provider, modelId: 'model-a', thinking: 'low', text: '第一条输入' },
+      first.signal,
+      (frame) => progress.push(frame.partial),
+    );
+    await vi.waitFor(() => expect(progress).toContain('测试回复'), {
+      timeout: 5000,
+    });
+    finish();
+    expect((await pending).messages).toMatchObject([
+      { role: 'user', text: '第一条输入' },
+      { role: 'assistant', text: '测试回复已完成' },
+    ]);
+    await sendChat(
+      directory,
+      { provider, modelId: 'model-b', thinking: 'high', text: '第二条输入' },
+      first.signal,
+      () => {},
+      true,
+    );
+    expect(bodies.map((item) => [item.model, item.reasoning_effort])).toEqual([
+      ['model-a', 'low'],
+      ['model-b', 'high'],
+    ]);
+    expect(bodies[1]?.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'user', content: '第一条输入' }),
+        expect.objectContaining({ role: 'user', content: '第二条输入' }),
+      ]),
+    );
+    expect((await readChat(directory)).messages).toHaveLength(4);
+  } finally {
+    first.abort();
+    finish();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 15000);
+
+test('停止生成会结束在途请求，重开不会自动续跑', async () => {
+  const dir = temp();
+  const cancel = new AbortController();
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(
+      `data: ${JSON.stringify({ id: 'test', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '生成中' }, finish_reason: null }] })}\n\n`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('未启动测试网关');
+  try {
+    const result = await sendChat(
+      dir,
+      {
+        provider: {
+          id: crypto.randomUUID(),
+          kind: 'openai_compatible',
+          baseUrl: `http://127.0.0.1:${address.port}/v1`,
+          key: 'fixture',
+        },
+        modelId: 'fixture',
+        thinking: 'off',
+        text: '请停止',
+      },
+      cancel.signal,
+      () => cancel.abort(),
+    );
+    expect(result.state).toBe('aborted');
+    const history = await readChat(dir);
+    expect(history.messages[0]).toMatchObject({ role: 'user', text: '请停止' });
+    expect(history.state).not.toBe('recovery');
+  } finally {
+    cancel.abort();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('DeepSeek 仅允许 SDK 档位，网关失败时不重复发请求或把服务端错误带到界面', async () => {
+  const { capabilities } = await import('../../src/agent/chat');
+  const model = capabilities().levels.find(
+    (item) => item.kind === 'deepseek' && item.levels.includes('high'),
+  );
+  if (!model) throw Error('缺少测试模型');
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json(
+        { error: { message: 'fixture-private-error' } },
+        { status: 401 },
+      ),
+    );
+  vi.stubGlobal('fetch', request);
+  try {
+    const dir = temp();
+    const provider = {
+      id: crypto.randomUUID(),
+      kind: 'deepseek' as const,
+      baseUrl: 'https://api.deepseek.com',
+      key: 'fixture-deepseek',
+    };
+    const input = {
+      provider,
+      modelId: model.modelId,
+      text: '测试',
+      thinking: 'high' as const,
+    };
+    const signal = new AbortController().signal;
+    await expect(
+      sendChat(dir, { ...input, thinking: 'xhigh' }, signal, () => {}),
+    ).rejects.toThrow('不支持该思考强度');
+    expect(request).not.toHaveBeenCalled();
+    const result = await sendChat(dir, input, signal, () => {});
+    expect(result.state).toBe('failed');
+    expect(request).toHaveBeenCalledOnce();
+    expect(JSON.stringify(result)).not.toContain('fixture-private-error');
+    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toMatchObject({
+      reasoning_effort: 'high',
+      thinking: { type: 'enabled' },
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('Codex 使用已授权凭据和选择的模型调用 Responses 接口', async () => {
+  const { capabilities } = await import('../../src/agent/chat');
+  const model = capabilities().levels.find(
+    (item) => item.kind === 'openai_codex' && item.levels.includes('high'),
+  );
+  if (!model) throw Error('缺少 Codex 目录');
+  const access = `fixture.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'account-fixture' } })).toString('base64url')}.fixture`;
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json({ error: { message: 'fixture-error' } }, { status: 401 }),
+    );
+  vi.stubGlobal('fetch', request);
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      constructor() {
+        throw Error('测试禁止网络连接');
+      }
+    },
+  );
+  try {
+    const result = await sendChat(
+      temp(),
+      {
+        provider: {
+          id: crypto.randomUUID(),
+          kind: 'openai_codex',
+          baseUrl: null,
+          key: access,
+        },
+        modelId: model.modelId,
+        text: '测试',
+        thinking: 'high',
+      },
+      new AbortController().signal,
+      () => {},
+    );
+    expect(result.state).toBe('failed');
+    expect(request).toHaveBeenCalledOnce();
+    const [url, init] = request.mock.calls[0] ?? [];
+    expect(String(url)).toMatch(
+      /^https:\/\/chatgpt\.com\/backend-api\/codex\/responses/,
+    );
+    const headers = new Headers(init?.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${access}`);
+    expect(headers.get('chatgpt-account-id')).toBe('account-fixture');
+    expect(JSON.stringify(result)).not.toContain(access);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

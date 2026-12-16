@@ -1,3 +1,4 @@
+import type { ChatProvider } from '../../shared/chat';
 import type {
   CatalogEntry,
   LoginState,
@@ -177,11 +178,63 @@ export class ModelService {
     }
   }
 
-  async startup() {
+  async forChat(id: string, modelId: string): Promise<ChatProvider> {
+    const p = this.repo.get(id);
+    const active = () =>
+      this.repo
+        .models(id)
+        .some(
+          (model) =>
+            model.id === modelId &&
+            model.enabled &&
+            (!model.missing || model.manual),
+        );
+    if (this.closed || !p?.enabled || !active())
+      throw new ModelFailure('invalid');
+    let stored = this.repo.credential(id);
+    if (
+      p.kind === 'openai_codex' &&
+      stored?.expires &&
+      stored.expires <= Date.now()
+    ) {
+      await this.refresh(id);
+      if (
+        this.closed ||
+        this.repo.get(id)?.revision !== p.revision ||
+        !active()
+      )
+        throw new ModelFailure('unavailable');
+      stored = this.repo.credential(id);
+    }
+    if (!stored || this.reauth.has(id)) throw new ModelFailure('unavailable');
+    const secret = this.deps.vault.open(stored.encrypted);
+    if (p.kind === 'openai_codex') {
+      if (stored.type !== 'oauth') throw new ModelFailure('invalid');
+      const oauth = oauthCredential.parse(JSON.parse(secret));
+      if (oauth.expires <= Date.now()) throw new ModelFailure('unavailable');
+      return { id, kind: p.kind, key: oauth.access, baseUrl: null };
+    }
+    if (stored.type !== 'api_key' || !p.baseUrl || !secret)
+      throw new ModelFailure('invalid');
+    return {
+      id,
+      kind: p.kind,
+      key: secret,
+      baseUrl:
+        p.kind === 'deepseek' ? deepSeekUrl : normalizeEndpoint(p.baseUrl),
+    };
+  }
+
+  async refreshAfterProxyChange() {
+    // 等待在途的目录读取和令牌续期，避免取消已轮换的刷新令牌。
+    await Promise.all([...this.running.values()].map((task) => task.done));
+    if (!this.closed) await this.startup(true);
+  }
+  async startup(force = false) {
     const ids = this.repo.list().map((p) => p.id);
     const batch = async () => {
       for (let id = ids.shift(); id && !this.closed; id = ids.shift())
-        await this.refresh(id, false);
+        await this.refresh(id, force);
     };
     await Promise.all([batch(), batch(), batch()]);
   }

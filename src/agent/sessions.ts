@@ -35,14 +35,23 @@ export async function history(dir: string, source = offline()) {
 }
 export async function openHarness(
   dir: string,
-  source: ReturnType<typeof offline>,
+  source: Pick<ReturnType<typeof offline>, 'models'>,
   readOnly: boolean,
+  existing = readOnly,
 ): ReturnType<typeof Harness.open> {
-  const db = await storage(dir, readOnly);
+  const db = await storage(dir, existing);
   try {
     return await Harness.open(
       db,
-      { models: source.models, registry: createRegistry(), readOnly },
+      {
+        models: source.models,
+        registry: createRegistry(),
+        readOnly,
+        settings: {
+          stream: { transport: 'sse', maxRetries: 0, timeoutMs: 120000 },
+          retry: { enabled: false },
+        },
+      },
       ctx,
     );
   } catch (error) {

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { channel, modelEvents } from '../shared/constants';
+import { chatEvent, chatSnapshot, thinkingCatalog } from '../shared/chat';
+import { channel, chatEvents, modelEvents } from '../shared/constants';
 import { subscribe } from '../shared/events';
 import {
   type Bridge,
@@ -9,6 +10,9 @@ import {
   response,
 } from '../shared/ipc';
 import { modelSnapshot, refreshState } from '../shared/models';
+import { projectList, projectSelection } from '../shared/projects';
+
+import { proxySettings, proxyTestResult } from '../shared/proxy';
 
 async function invoke(op: string, params?: unknown) {
   const requestId = crypto.randomUUID();
@@ -24,10 +28,39 @@ async function invoke(op: string, params?: unknown) {
 }
 const api: Bridge = {
   system: { health: async () => health.parse(await invoke('system.health')) },
+  proxy: {
+    get: async () => proxySettings.parse(await invoke('proxy.get')),
+    update: async (params) =>
+      proxySettings.parse(await invoke('proxy.update', params)),
+    test: async (params) =>
+      proxyTestResult.parse(await invoke('proxy.test', params)).connected,
+  },
   settings: {
     get: async () => preferences.parse(await invoke('settings.get')),
     update: async (params) =>
       preferences.parse(await invoke('settings.update', params)),
+  },
+  chat: {
+    history: async (projectId) =>
+      chatSnapshot.parse(await invoke('chat.history', { projectId })),
+    send: async (input) => chatSnapshot.parse(await invoke('chat.send', input)),
+    stop: async (projectId, runId) => {
+      await invoke('chat.stop', { projectId, runId });
+    },
+    levels: async () => thinkingCatalog.parse(await invoke('chat.levels')),
+    subscribe: (fn) => {
+      const listener = (_event: unknown, raw: unknown) => {
+        const parsed = chatEvent.safeParse(raw);
+        if (parsed.success) fn(parsed.data);
+      };
+      ipcRenderer.on(chatEvents, listener);
+      return () => ipcRenderer.removeListener(chatEvents, listener);
+    },
+  },
+  projects: {
+    list: async () => projectList.parse(await invoke('projects.list')).projects,
+    open: async () =>
+      projectSelection.parse(await invoke('projects.open')).project,
   },
   models: {
     get: async () => modelSnapshot.parse(await invoke('models.get')),
