@@ -269,7 +269,7 @@ export const workerCommand = z.discriminatedUnion('type', [
     requestId,
     dir: z.string().min(1),
     input: turn,
-    project: projectContext.required(),
+    project: projectContext,
     existing: z.boolean(),
   }),
   z.strictObject({
@@ -278,7 +278,7 @@ export const workerCommand = z.discriminatedUnion('type', [
     dir: z.string().min(1),
     action: recoveryInput.shape.action,
     recoveryId: recoveryInput.shape.recoveryId,
-    project: projectContext.required().optional(),
+    project: projectContext.optional(),
     provider: chatProvider.optional(),
   }),
   z.strictObject({

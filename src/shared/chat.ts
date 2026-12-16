@@ -110,7 +110,6 @@ export const chatProgress = z.strictObject({
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({
   projectRoot: z.string().min(1),
-  identity: z.string().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;
 const recoveryAction = z.enum(['resume', 'discard']);

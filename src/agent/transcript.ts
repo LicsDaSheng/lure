@@ -5,7 +5,6 @@ import {
   ToolResultEntry,
 } from '@earendil-works/pi-durable';
 import { type ChatSnapshot, chatChoice, type ToolRecord } from '../shared/chat';
-import { relativeFile } from './project-policy';
 
 function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
   return diagnostics.some(
@@ -104,19 +103,18 @@ export function projectEntries(
           )
             continue;
           previousText = undefined;
-          const path = part.arguments.path;
+          const target =
+            name === 'bash' ? part.arguments.command : part.arguments.path;
           const record: ToolRecord = {
             id: `${id}:${part.id}`,
             role: 'tool',
             name,
             path:
-              name === 'bash'
-                ? typeof part.arguments.command === 'string'
-                  ? part.arguments.command.slice(0, 512)
-                  : '无效命令'
-                : relativeFile(path)
-                  ? path
-                  : '受限路径',
+              typeof target === 'string' && target
+                ? target.slice(0, 512)
+                : name === 'bash'
+                  ? '无效命令'
+                  : '无效路径',
             status: 'unconfirmed',
             text:
               name === 'bash'

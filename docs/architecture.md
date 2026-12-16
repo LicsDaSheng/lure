@@ -78,7 +78,6 @@ lure/
 │   │   ├── runtime.ts              # 直接初始化和调用 Pi Durable
 │   │   ├── sessions.ts             # 会话实例与存储句柄
 │   │   ├── models.ts               # 模型注册与选择
-│   │   ├── project-policy.ts       # Pi Durable 工具调用前的项目策略
 │   │   └── environment/            # 工作目录和本地执行环境
 │   └── shared/                     # 不依赖运行环境的公共定义
 │       ├── types/
@@ -155,7 +154,7 @@ Agent 进程隔离故障和计算负载。文件访问检查与本机 Shell 的�
 
 `runtime.ts` 负责离线自检；`sessions.ts` 打开 Pi Durable 的 `Harness`，配置工具、执行环境和存储；`chat.ts` 配置会话模型和项目工作目录。会话库通过 `@earendil-works/pi-durable/storage/sqlite/node` 的 `openNodeSqliteStorage` 打开。具体签名以锁定版本为准。SDK 类型留在 `agent/`，跨进程只传递 Lure 所需的可序列化数据。
 
-Pi Durable 负责模型轮次、任务调度、工具执行与记录、持久化及恢复机制。项目会话直接注册 SDK 的 `CodingTools`（`read`、`write`、`edit`、`bash`），使用 `NodeExecutionEnv` 运行。Lure 负责项目环境配置、`beforeTool` 策略、会话组织、恢复决策与结果展示。
+Pi Durable 负责模型轮次、任务调度、工具执行与记录、持久化及恢复机制。项目会话直接注册 SDK 的 `CodingTools`（`read`、`write`、`edit`、`bash`），使用 `NodeExecutionEnv` 运行。Lure 负责项目环境配置、会话组织、恢复决策与结果展示。
 
 ### 5.2 业务对象
 
@@ -263,7 +262,7 @@ Lure 的生产业务数据统一存放在用户主目录下的 `.lure` 目录。
 
 - Electron 窗口启用 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。限制导航、新窗口、资源来源与外部链接协议；开发服务器地址不得进入生产配置。
 - 模型凭据由主进程管理，优先使用 `safeStorage` 加密后保存。安全后端不可用或仅提供弱保护时不得静默降级为明文，首版拒绝持久化并提示检查系统密钥存储。只向需要执行请求的 Agent 提供必要凭据，不回显、不记录。
-- 项目对话默认允许读写和执行命令，无需额外确认。主进程解析项目根目录，Lure 在文件工具调用前检查路径越界与符号链接。`bash` 工具直接调用本机非交互 Shell，项目根目录只是起始工作目录，不限制访问项目外文件或联网。命令使用当前用户权限，默认超时 30 秒、最长 120 秒。命令与输出会进入会话历史并发送给模型，请仅打开可信项目。
+- 项目对话默认允许读写和执行命令，无需额外确认。主进程校验项目根目录并将其作为默认工作目录，而非访问边界。文件工具可以使用绝对路径、上级路径和符号链接访问项目外文件。`bash` 使用当前用户权限调用本机非交互 Shell，可访问项目外文件和网络，超时由工具调用参数指定。命令与输出会进入会话历史并发送给模型，请仅打开可信项目。
 - 日志默认记录请求标识、阶段、耗时与脱敏错误，不记录完整对话、命令输出或密钥。模型生成的 Markdown、链接和工具结果均视为不可信内容。
 - 遵循[视觉规约](ui-design.md)：默认 Lavender Light，深色 Dracula Dark。主题切换只改变颜色变量。使用纯色表面、细分隔线、[原始 Logo](../assets/logo.svg)；文字对比度至少 4.5:1，状态不单靠颜色表达，支持键盘焦点和减少动态效果。
 

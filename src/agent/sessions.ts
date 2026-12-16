@@ -11,7 +11,6 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import type { ProjectContext } from '../shared/chat';
 import { offline } from './models';
-import { projectPolicy } from './project-policy';
 
 async function storage(dir: string, existing: boolean) {
   const file = join(dir, 'session.sqlite');
@@ -49,10 +48,7 @@ export async function openHarness(
   try {
     const registry = createRegistry();
     const access = !readOnly && project;
-    if (access) {
-      registry.install(CodingTools);
-      // registry.install(projectPolicy(access));  暂不限制项目访问路径要求
-    }
+    if (access) registry.install(CodingTools);
     return await Harness.open(
       db,
       {

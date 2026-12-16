@@ -38,9 +38,9 @@ LURE_BINARY="$PWD/release/mac-arm64/Lure.app/Contents/MacOS/Lure" pnpm exec play
 
 ## Phase 3 工具执行验收
 
-项目会话直接注册 Pi Durable 的 `CodingTools`，通过 `NodeExecutionEnv` 执行。`src/agent/project-policy.ts` 使用 `beforeTool` 检查项目根目录、文件路径和命令超时，不自行实现工具。Electron 渲染进程的沙箱不限制 Agent 启动的本机 Shell。
+项目会话直接注册 Pi Durable 的 `CodingTools`，通过 `NodeExecutionEnv` 执行。项目根目录仅是默认工作目录，Lure 不额外限制文件工具的访问路径或命令超时。Electron 渲染进程的沙箱不限制 Agent 的文件工具和本机 Shell。
 
-- `pnpm check`：类型检查、静态检查通过；Vitest 18 个文件、54 项测试通过。`tests/integration/project-tools.test.ts` 覆盖文件读写与编辑、项目路径检查、Shell 工作目录、退出码、超时、输出截断和历史重开不重放。
+- `pnpm check`：类型检查、静态检查通过；Vitest 18 个文件、54 项测试通过。`tests/integration/project-tools.test.ts` 覆盖文件读写与编辑、跨目录访问、Shell 工作目录、退出码、超时、输出截断和历史重开不重放。
 - `pnpm test:e2e`：构建成功，5 项通过，1 项跳过。桌面测试通过本地兼容网关验证默认工具调用、结果展示、新建与切换会话、历史重开。未指定 `LURE_BINARY`，未执行打包应用图标测试；本轮未复验安装包或真实模型账号。
 
 ## Phase 0 本机验证记录

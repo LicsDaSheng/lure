@@ -44,9 +44,9 @@ export class ChatService {
       .find((p) => p.id === projectId)?.path;
     if (!projectRoot || (await realpath(projectRoot)) !== projectRoot)
       throw new ModelFailure('invalid');
-    const info = await lstat(projectRoot, { bigint: true });
-    if (!info.isDirectory()) throw new ModelFailure('invalid');
-    return { projectRoot, identity: `${info.dev}:${info.ino}` };
+    if (!(await lstat(projectRoot)).isDirectory())
+      throw new ModelFailure('invalid');
+    return { projectRoot };
   }
   async levels() {
     return thinkingCatalog.parse(

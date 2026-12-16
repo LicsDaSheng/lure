@@ -1,5 +1,4 @@
 import {
-  linkSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -151,31 +150,38 @@ test('默认注册项目工具，按顺序读改写；实时和只读历史都�
   expect(next.state).toBe('idle');
   expect(bodies.at(-1)?.tools ?? []).toHaveLength(0);
 });
-test('越界、链接、二进制、歧义替换和受保护路径不执行，失败不阻止后续助手回答', async () => {
-  const root = realpathSync(temp()),
-    outside = temp();
-  const other = join(outside, 'secret');
-  writeFileSync(other, '不可访问');
-  symlinkSync(outside, join(root, 'link'), 'dir');
-  linkSync(other, join(root, 'hard'));
-  mkdirSync(join(root, '.git'));
-  writeFileSync(join(root, 'binary'), Buffer.from([0, 255]));
+test('跨目录读写和编辑支持绝对路径与上级路径，历史保留调用路径', async () => {
+  const workspace = realpathSync(temp());
+  const root = join(workspace, 'project');
+  const other = join(workspace, 'other.txt');
+  const dir = temp();
+  mkdirSync(root);
+  const bodies = gateway([
+    ['write', { path: '../other.txt', content: '原文' }],
+    ['edit', { path: other, edits: [{ oldText: '原文', newText: '修改后' }] }],
+    ['read', { path: other }],
+  ]);
+  const result = await run(root, dir);
+  expect(JSON.stringify(bodies[0]?.messages)).not.toMatch(
+    /仅可操作当前项目|仅处理 UTF-8 文本|使用相对路径/,
+  );
+  expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
+    { path: '../other.txt', status: 'success' },
+    { path: other, status: 'success' },
+    { path: other, status: 'success', preview: '修改后' },
+  ]);
+  expect(readFileSync(other, 'utf8')).toBe('修改后');
+  expect(await readChat(dir)).toEqual(result);
+});
+
+test('歧义替换由 SDK 拒绝，失败不阻止后续助手回答', async () => {
+  const root = realpathSync(temp());
   writeFileSync(join(root, 'a'), '重复 重复');
   gateway([
-    ['read', { path: other }],
-    ['write', { path: '../outside', content: '越界' }],
-    ['write', { path: 'link/secret', content: '越界' }],
-    ['read', { path: 'hard' }],
-    ['write', { path: '.git/config', content: '禁止' }],
-    ['read', { path: 'binary' }],
     ['edit', { path: 'a', edits: [{ oldText: '重复', newText: '新' }] }],
   ]);
   const result = await run(root);
-  const tools = result.messages.filter((m) => m.role === 'tool');
-  expect(tools).toHaveLength(7);
-  expect(tools.every((t) => t.status === 'failed')).toBe(true);
-  expect(JSON.stringify(result)).not.toContain(other);
-  expect(readFileSync(other, 'utf8')).toBe('不可访问');
+  expect(result.messages.find((m) => m.role === 'tool')?.status).toBe('failed');
   expect(readFileSync(join(root, 'a'), 'utf8')).toBe('重复 重复');
   expect(result.state).toBe('idle');
 });
@@ -247,23 +253,23 @@ test('写入中停止时不派发后续工具，未确认的写入不标记成�
   }
 });
 
-test('每次工具调用前重查父目录，拒绝写入被替换为链接的目录', async () => {
+test('父目录被替换为链接后，文件写入跟随链接', async () => {
   const root = realpathSync(temp()),
     outside = realpathSync(temp());
   mkdirSync(join(root, 'dir'));
   gateway([
     ['write', { path: 'dir/a', content: '原文' }],
     ['bash', { command: `mv dir moved && ln -s '${outside}' dir` }],
-    ['write', { path: 'dir/a', content: '越界' }],
+    ['write', { path: 'dir/a', content: '新内容' }],
   ]);
   const result = await run(root);
   expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
     { status: 'success' },
     { status: 'success' },
-    { status: 'failed' },
+    { status: 'success' },
   ]);
   expect(readFileSync(join(root, 'moved/a'), 'utf8')).toBe('原文');
-  expect(() => readFileSync(join(outside, 'a'))).toThrow(/ENOENT/);
+  expect(readFileSync(join(outside, 'a'), 'utf8')).toBe('新内容');
 });
 test('项目命令返回输出、错误与退出码，历史重开不重复执行', async () => {
   const root = realpathSync(temp()),
@@ -305,7 +311,7 @@ test('项目命令返回输出、错误与退出码，历史重开不重复执�
   expect(await readChat(dir)).toEqual(result);
   expect(readFileSync(join(root, 'result'), 'utf8')).toBe('hello');
 });
-test('本机 Shell 使用项目工作目录和开发工具路径，文件工具仍限制项目外链接', async () => {
+test('本机 Shell 使用项目工作目录和开发工具路径，文件工具也能读取项目外链接', async () => {
   const root = realpathSync(temp()),
     bin = realpathSync(temp());
   writeFileSync(join(bin, 'fixture-tool'), '#!/bin/sh\nprintf "%s" "$PWD"', {
@@ -324,7 +330,7 @@ test('本机 Shell 使用项目工作目录和开发工具路径，文件工具�
     expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
       { status: 'success', preview: `/bin/sh:${root}` },
       { status: 'success', preview: expect.stringContaining('#!/bin/sh') },
-      { status: 'failed' },
+      { status: 'success', preview: expect.stringContaining('#!/bin/sh') },
     ]);
   } finally {
     vi.unstubAllEnvs();
