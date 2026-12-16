@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import {
+  type ChatPage,
   type ChatSnapshot,
   type chatEvent,
+  chatPage,
   chatProgress,
   chatProvider,
   chatSnapshot,
+  entryId,
   projectContext,
   type RecoveryInput,
   recoveryInput,
@@ -81,6 +84,11 @@ export const command = z.discriminatedUnion('op', [
       sessionId: sessionTarget,
       waitFor: z.uuid().optional(),
     }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.older'),
+    params: projectTarget.extend({ sessionId: z.uuid(), maxEntryId: entryId }),
   }),
   z.strictObject({
     requestId,
@@ -176,6 +184,7 @@ export const response = z.discriminatedUnion('ok', [
       projectSelection,
       gitStatus,
       chatSnapshot,
+      chatPage,
       sessionList,
       thinkingCatalog,
       refreshState,
@@ -193,6 +202,11 @@ export interface Bridge {
       sessionId?: string | null,
       waitFor?: string,
     ): Promise<ChatSnapshot>;
+    older(
+      projectId: string,
+      sessionId: string,
+      maxEntryId: number,
+    ): Promise<ChatPage>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
     steer(input: SteerInput): Promise<void>;
     recover(input: RecoveryInput): Promise<ChatSnapshot>;
@@ -242,6 +256,12 @@ export const workerCommand = z.discriminatedUnion('type', [
     type: z.literal('chat-history'),
     requestId,
     dir: z.string().min(1),
+  }),
+  z.strictObject({
+    type: z.literal('chat-older'),
+    requestId,
+    dir: z.string().min(1),
+    maxEntryId: entryId,
   }),
   z.strictObject({
     type: z.literal('chat-send'),
@@ -299,7 +319,7 @@ export const workerReply = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('chat-result'),
     requestId,
-    value: z.union([chatSnapshot, thinkingCatalog, z.null()]),
+    value: z.union([chatSnapshot, chatPage, thinkingCatalog, z.null()]),
   }),
   z.strictObject({
     type: z.literal('chat-failed'),

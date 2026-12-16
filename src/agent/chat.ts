@@ -9,6 +9,8 @@ import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
 import {
   type Conversation,
+  type EntryId,
+  type EntryRecord,
   type InboxState,
   LiveDoc,
   type LiveState,
@@ -16,6 +18,7 @@ import {
 } from '@earendil-works/pi-durable';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import {
+  type ChatPage,
   type ChatProgress,
   type ChatProvider,
   type ChatSnapshot,
@@ -112,6 +115,48 @@ async function lastFailure(harness: Session) {
   return (await harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, ctx))
     ?.runFailure;
 }
+const pageSize = 100;
+async function messagePage(
+  root: Conversation,
+  maxEntryId?: number,
+): Promise<ChatPage & Pick<ChatSnapshot, 'choice'>> {
+  // 使用包含上界的 ID 查询；运行中追加记录不会使历史分页发生偏移。
+  const query =
+    maxEntryId === undefined ? {} : { maxEntryId: maxEntryId as EntryId };
+  const pending: EntryRecord[] = [];
+  let page = await root.entries(query, pageSize, undefined, ctx);
+  while (true) {
+    const entries = page.items;
+    if (!page.next) {
+      pending.push(...entries);
+      return { ...projectEntries(pending.reverse()), truncated: false };
+    }
+    // 优先在用户输入处断页。超长轮次从助手消息开始，避免拆开工具调用和结果。
+    const user = entries.findLastIndex((entry) =>
+      entry.model?.some((m) => m.role === 'user'),
+    );
+    const end =
+      user >= pageSize / 2
+        ? user
+        : entries.findLastIndex((entry) =>
+            entry.model?.some(
+              (m) => m.role === 'assistant' || m.role === 'user',
+            ),
+          );
+    const oldest = entries[end];
+    if (oldest) {
+      pending.push(...entries.slice(0, end + 1));
+      return {
+        ...projectEntries(pending.reverse()),
+        truncated: true,
+        olderEntryId: oldest.id - 1,
+      };
+    }
+    // 仅含工具结果的超大批次需要一起读取发起调用的助手消息。
+    pending.push(...entries);
+    page = await root.entries(query, pageSize, page.next, ctx);
+  }
+}
 async function transcript(
   harness: Session,
   root: Conversation,
@@ -125,15 +170,13 @@ async function transcript(
   const reason = failure?.reason;
   const limit = reason === 'turn_limit' ? failure : undefined;
   const turns = Number(limit?.detail?.match(/^(\d+) turns?$/)?.[1]);
-  const page = await root.entries({}, 101, undefined, ctx);
   return {
-    ...projectEntries(page.items.slice(0, 100).reverse()),
+    ...(await messagePage(root)),
     state,
     ...(reason &&
       reason !== 'aborted' && { state: 'failed' as const, failure: reason }),
     ...(limit && { continueId: String(limit.taskId) }),
     ...(Number.isSafeInteger(turns) && turns > 0 && { turns }),
-    truncated: page.items.length > 100,
   };
 }
 
@@ -145,19 +188,36 @@ async function pendingId(harness: Session) {
   const task = tasks[0];
   return task ? `task:${task.record.id}` : undefined;
 }
-export async function readChat(dir: string) {
+async function withHistory<T>(
+  dir: string,
+  read: (harness: Session, root: Conversation) => Promise<T>,
+) {
   const harness = await openHarness(dir, { models: createModels() }, true);
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
     if (!root) throw Error('会话缺失');
+    return await read(harness, root);
+  } finally {
+    await harness.close(ctx);
+  }
+}
+export function readOlder(dir: string, maxEntryId: number) {
+  return withHistory(dir, async (_, root) => {
+    const { messages, truncated, olderEntryId } = await messagePage(
+      root,
+      maxEntryId,
+    );
+    return { messages, truncated, olderEntryId };
+  });
+}
+export function readChat(dir: string) {
+  return withHistory(dir, async (harness, root) => {
     const recoveryId = await pendingId(harness);
     return {
       ...(await transcript(harness, root, recoveryId ? 'recovery' : 'idle')),
       recoveryId,
     };
-  } finally {
-    await harness.close(ctx);
-  }
+  });
 }
 
 export type Steer = (text: string) => Promise<void>;

@@ -51,6 +51,7 @@ function setup(
     recover: vi.fn(),
     list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
+    older: vi.fn(),
     levels: async () => ({
       levels: [
         { kind: 'deepseek', modelId: 'first', levels: ['off', 'high'] },
@@ -518,6 +519,117 @@ test('重开运行会话接回增量，跳帧时只读补齐工具记录，忽�
   });
   expect(screen.getByText('输出')).toBeDefined();
   expect(screen.getByText('已读取')).toBeDefined();
+});
+
+test('上滑触发单次翻页，保持原消息位置，保留生成进度和已加载历史', async () => {
+  const { chat, projectId, send, emit } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const sessionId = crypto.randomUUID();
+  const recent = { id: '20', role: 'user' as const, text: '第二问' };
+  act(() =>
+    chat.patch(projectId, {
+      sessionId,
+      snapshot: {
+        state: 'idle',
+        messages: [recent],
+        truncated: true,
+        olderEntryId: 19,
+      },
+      choice: { providerId, modelId: 'first', thinking: 'off' },
+      draft: '第三问',
+    }),
+  );
+  let finish!: (value: Awaited<ReturnType<Bridge['chat']['send']>>) => void;
+  send.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
+  const runId = send.mock.calls[0]?.[0].runId ?? '';
+  const older = vi.mocked(window.lure.chat.older);
+  let resolvePage!: (value: Awaited<ReturnType<typeof older>>) => void;
+  older.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolvePage = resolve;
+    }),
+  );
+  const box = screen.getByRole('log').parentElement as HTMLElement;
+  Object.defineProperties(box, {
+    scrollHeight: { value: 1000 },
+    clientHeight: { value: 400 },
+  });
+  const anchor = screen.getByText('第二问').closest('article');
+  Object.defineProperty(anchor, 'offsetTop', {
+    get: () => (screen.queryByText('第一问') ? 470 : 70),
+  });
+  box.scrollTop = 25;
+  fireEvent.scroll(box);
+  fireEvent.scroll(box);
+  expect(older).toHaveBeenCalledOnce();
+  expect(older).toHaveBeenCalledWith(projectId, sessionId, 19);
+  act(() =>
+    emit({ projectId, sessionId, runId, sequence: 1, partial: '生成中' }),
+  );
+  await act(async () =>
+    resolvePage({
+      messages: [{ id: '1', role: 'user', text: '第一问' }],
+      truncated: false,
+    }),
+  );
+  expect(box.scrollTop).toBe(425);
+  expect(screen.getByText('生成中')).toBeDefined();
+  expect(screen.queryByText('加载更早的消息')).toBeNull();
+  await act(async () =>
+    finish({
+      state: 'idle',
+      truncated: true,
+      olderEntryId: 19,
+      messages: [recent, { id: '21', role: 'user', text: '第三问' }],
+    }),
+  );
+  expect(screen.getByRole('log').textContent).toMatch(/第一问.*第二问.*第三问/);
+  expect(screen.queryByText('加载更早的消息')).toBeNull();
+});
+
+test('分页失败可重试，按新游标继续加载，切换会话后忽略迟到的结果', async () => {
+  const { chat, projectId } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const sessionId = crypto.randomUUID();
+  act(() =>
+    chat.patch(projectId, {
+      sessionId,
+      snapshot: {
+        state: 'idle',
+        messages: [{ id: '20', role: 'assistant', text: '第二答' }],
+        truncated: true,
+        olderEntryId: 19,
+      },
+    }),
+  );
+  const older = vi.mocked(window.lure.chat.older);
+  older.mockRejectedValueOnce(Error()).mockResolvedValueOnce({
+    messages: [{ id: '10', role: 'user', text: '第二问' }],
+    truncated: true,
+    olderEntryId: 9,
+  });
+  fireEvent.click(screen.getByText('加载更早的消息'));
+  fireEvent.click(await screen.findByText('加载失败，点击重试'));
+  await screen.findByText('第二问');
+  expect(
+    screen.getByRole('region', { name: '第 1 轮对话' }).textContent,
+  ).toMatch(/第二问.*第二答/);
+  older.mockResolvedValueOnce({
+    messages: [{ id: '1', role: 'user', text: '过期结果' }],
+    truncated: false,
+  });
+  await act(async () => {
+    const pending = chat.loadOlder(projectId);
+    await chat.selectSession(projectId, null);
+    await pending;
+  });
+  expect(older).toHaveBeenLastCalledWith(projectId, sessionId, 9);
+  expect(screen.queryByText('过期结果')).toBeNull();
 });
 
 test('按用户消息分轮，截断的历史和正在生成的回答各自保留在所属轮次', async () => {

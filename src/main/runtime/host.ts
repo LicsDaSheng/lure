@@ -22,6 +22,7 @@ type ChatRequest = Extract<
       | 'chat-steer'
       | 'chat-recover'
       | 'chat-history'
+      | 'chat-older'
       | 'chat-levels';
   }
 >;

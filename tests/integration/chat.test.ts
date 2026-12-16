@@ -1,7 +1,51 @@
 import { createServer } from 'node:http';
+import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { expect, test, vi } from 'vitest';
-import { readChat, sendChat } from '../../src/agent/chat';
+import { readChat, readOlder, sendChat } from '../../src/agent/chat';
+import { offline, selection } from '../../src/agent/models';
+import { openHarness } from '../../src/agent/sessions';
 import { temp } from '../fixtures/temp';
+
+test('长对话按记录 ID 回溯到第一问，期间追加消息不造成重复或遗漏', async () => {
+  const dir = temp();
+  const source = offline();
+  const harness = await openHarness(dir, source, false);
+  try {
+    const root = await harness.root(ctx, { agent: { model: selection } });
+    const questions = Array.from({ length: 103 }, (_, i) => `第 ${i + 1} 问`);
+    for (const content of questions) {
+      const input = await root.submit({ type: 'input', content }, ctx);
+      await input.wait(ctx);
+    }
+    const latest = await readChat(dir);
+    expect(latest.truncated).toBe(true);
+    expect(latest.messages[0]?.role).toBe('user');
+    const extra = await root.submit(
+      { type: 'input', content: '新增消息' },
+      ctx,
+    );
+    await extra.wait(ctx);
+    let cursor = latest.olderEntryId;
+    const messages = [...latest.messages];
+    let pages = 1;
+    while (cursor !== undefined) {
+      const page = await readOlder(dir, cursor);
+      expect(page.truncated).toBe(page.olderEntryId !== undefined);
+      if (page.olderEntryId !== undefined)
+        expect(page.olderEntryId).toBeLessThan(cursor);
+      cursor = page.olderEntryId;
+      messages.unshift(...page.messages);
+      pages++;
+    }
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect(messages.map((m) => m.text)).toEqual(
+      questions.flatMap((q) => [q, '离线验证成功']),
+    );
+    expect(source.count()).toBe(questions.length + 1);
+  } finally {
+    await harness.close(ctx);
+  }
+}, 15000);
 
 test('Durable 发送用户输入、展示增量回复、切换模型和思考强度，重开可读', async () => {
   const bodies: {

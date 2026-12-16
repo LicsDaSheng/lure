@@ -13,7 +13,7 @@ import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 import { ExecutionError } from '@earendil-works/pi-durable/env';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { afterEach, expect, test, vi } from 'vitest';
-import { readChat, sendChat } from '../../src/agent/chat';
+import { readChat, readOlder, sendChat } from '../../src/agent/chat';
 import { openHarness } from '../../src/agent/sessions';
 import { temp } from '../fixtures/temp';
 
@@ -69,6 +69,30 @@ const run = (root: string, dir = temp(), progress = vi.fn()) =>
   sendChat(dir, input, new AbortController().signal, progress, false, {
     projectRoot: root,
   });
+test('单轮超过一页时仍能回溯原始输入，跨页工具记录保留执行结果', async () => {
+  const root = realpathSync(temp());
+  const dir = temp();
+  writeFileSync(join(root, 'file.txt'), '测试内容');
+  const requests = gateway(
+    Array.from({ length: 10 }, () => ['read', { path: 'file.txt' }]),
+    100,
+  );
+  const latest = await run(root, dir);
+  if (latest.olderEntryId === undefined) throw Error('缺少分页游标');
+  const count = requests.length;
+  const earlier = await readOlder(dir, latest.olderEntryId);
+  expect(earlier.truncated).toBe(false);
+  expect(earlier.messages[0]).toMatchObject({ role: 'user', text: input.text });
+  const tools = [...earlier.messages, ...latest.messages].filter(
+    (m) => m.role === 'tool',
+  );
+  expect(tools).toHaveLength(100);
+  expect(
+    tools.every((t) => t.preview === '测试内容' && t.status === 'success'),
+  ).toBe(true);
+  expect(requests).toHaveLength(count);
+});
+
 test('默认注册项目工具，按顺序读改写；实时和只读历史都展示结果，不回传写入正文', async () => {
   const root = realpathSync(temp()),
     dir = temp();

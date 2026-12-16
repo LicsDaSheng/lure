@@ -5,6 +5,7 @@ import {
   type ChatProgress,
   type ChatSnapshot,
   type chatEvent,
+  chatPage,
   chatSnapshot,
   levelsFor,
   type RecoveryInput,
@@ -69,6 +70,26 @@ export class ChatService {
     waitFor?: string,
   ) {
     return this.start(projectId, sessionId, undefined, waitFor);
+  }
+  async older(projectId: string, sessionId: string, maxEntryId: number) {
+    const previous = this.sessions.get(projectId, sessionId);
+    if (
+      this.closed ||
+      !previous ||
+      !this.projects.list().some((p) => p.id === projectId)
+    )
+      throw new ModelFailure('invalid');
+    // 只读分页独立于运行中的任务，不替换在途快照或修改会话状态。
+    const dir = join(this.root, 'sessions', sessionId);
+    await this.checkStorage(sessionId, dir, previous.location);
+    return chatPage.parse(
+      await this.host.chat({
+        type: 'chat-older',
+        requestId: crypto.randomUUID(),
+        dir,
+        maxEntryId,
+      }),
+    );
   }
   send(params: SendInput & { runId: string }) {
     return this.start(params.projectId, params.sessionId, params);
@@ -194,6 +215,12 @@ export class ChatService {
     });
     return done;
   }
+  private async checkStorage(id: string, dir: string, location: unknown) {
+    if (location !== `sessions/${id}` || !(await lstat(dir)).isDirectory())
+      throw new SessionStorageError();
+    const file = await lstat(join(dir, 'session.sqlite'));
+    if (!file.isFile() || !file.size) throw new SessionStorageError();
+  }
   private async inspect(
     id: string,
     dir: string,
@@ -201,13 +228,7 @@ export class ChatService {
     signal: AbortSignal,
   ) {
     try {
-      if (
-        previous.location !== `sessions/${id}` ||
-        !(await lstat(dir)).isDirectory()
-      )
-        throw new SessionStorageError();
-      const file = await lstat(join(dir, 'session.sqlite'));
-      if (!file.isFile() || !file.size) throw new SessionStorageError();
+      await this.checkStorage(id, dir, previous.location);
       const value = await this.host.chat(
         { type: 'chat-history', requestId: crypto.randomUUID(), dir },
         signal,

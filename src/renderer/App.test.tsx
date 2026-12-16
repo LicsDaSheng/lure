@@ -33,6 +33,7 @@ const projectBridge: Bridge['projects'] = {
 const chatBridge = (): Bridge['chat'] => ({
   list: async () => [],
   history: async () => ({ messages: [], state: 'idle', truncated: false }),
+  older: vi.fn(),
   recover: vi.fn(),
   send: vi.fn(),
   steer: vi.fn(),

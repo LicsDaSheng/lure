@@ -5,6 +5,7 @@ import { proxyRuntime, proxySettings } from '../shared/proxy';
 import {
   capabilities,
   readChat,
+  readOlder,
   recoverChat,
   type Steer,
   sendChat,
@@ -73,10 +74,12 @@ async function start() {
     else if (
       cmd.type === 'chat-recover' ||
       cmd.type === 'chat-send' ||
-      cmd.type === 'chat-history'
+      cmd.type === 'chat-history' ||
+      cmd.type === 'chat-older'
     ) {
       const { dir, requestId } = cmd;
-      if (writers.has(dir) || jobs.has(requestId)) {
+      const exclusive = cmd.type !== 'chat-older';
+      if ((exclusive && writers.has(dir)) || jobs.has(requestId)) {
         port.postMessage({ type: 'chat-failed', requestId });
         return;
       }
@@ -87,34 +90,36 @@ async function start() {
         job.steer = steer;
         port.postMessage({ type: 'chat-ready', requestId });
       };
-      writers.add(dir);
+      if (exclusive) writers.add(dir);
       const progress = (frame: ChatProgress) =>
         port.postMessage({ type: 'chat-progress', requestId, ...frame });
+      const execute = () => {
+        if (cmd.type === 'chat-older') return readOlder(dir, cmd.maxEntryId);
+        if (cmd.type === 'chat-history') return readChat(dir);
+        if (cmd.type === 'chat-recover')
+          return recoverChat(
+            dir,
+            cmd.recoveryId,
+            cmd.action,
+            cancel.signal,
+            cmd.project,
+            cmd.provider,
+            progress,
+            onReady,
+          );
+        return sendChat(
+          dir,
+          cmd.input,
+          cancel.signal,
+          progress,
+          cmd.existing,
+          cmd.project,
+          onReady,
+        );
+      };
       const run = async () => {
         try {
-          const value =
-            cmd.type === 'chat-history'
-              ? await readChat(dir)
-              : cmd.type === 'chat-recover'
-                ? await recoverChat(
-                    dir,
-                    cmd.recoveryId,
-                    cmd.action,
-                    cancel.signal,
-                    cmd.project,
-                    cmd.provider,
-                    progress,
-                    onReady,
-                  )
-                : await sendChat(
-                    dir,
-                    cmd.input,
-                    cancel.signal,
-                    progress,
-                    cmd.existing,
-                    cmd.project,
-                    onReady,
-                  );
+          const value = await execute();
           port.postMessage({ type: 'chat-result', requestId, value });
         } catch {
           port.postMessage({
@@ -123,7 +128,7 @@ async function start() {
             ...(cmd.type === 'chat-history' && { reason: 'storage' }),
           });
         } finally {
-          writers.delete(dir);
+          if (exclusive) writers.delete(dir);
           jobs.delete(requestId);
         }
       };

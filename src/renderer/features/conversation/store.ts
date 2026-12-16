@@ -20,12 +20,26 @@ type Thread = {
   draft: string;
   error?: string;
   loading?: boolean;
+  olderStatus?: 'loading' | 'failed';
   steering?: boolean;
   run?: ActiveRun;
 };
 const loadError =
   '无法加载对话，请检查 Agent 连接。若会话库缺失或损坏，请从备份恢复，不要覆盖原文件。';
 export const emptyThread: Thread = { draft: '' };
+// 终态快照只含最新一页。有重叠时保留已加载的前缀；没有重叠时不能跨缺口拼接。
+function mergeLatest(previous: ChatSnapshot | undefined, latest: ChatSnapshot) {
+  if (!previous || !latest.truncated) return latest;
+  const first = latest.messages[0]?.id;
+  const overlap = previous.messages.findIndex((m) => m.id === first);
+  if (overlap < 0) return latest;
+  return {
+    ...latest,
+    messages: [...previous.messages.slice(0, overlap), ...latest.messages],
+    truncated: previous.truncated,
+    olderEntryId: previous.olderEntryId,
+  };
+}
 export function createChatStore() {
   const store = createStore<{
     threads: Record<string, Thread>;
@@ -108,6 +122,37 @@ export function createChatStore() {
       });
     }
   }
+  async function loadOlder(projectId: string) {
+    const { sessionId, snapshot, olderStatus } = current(projectId);
+    const cursor = snapshot?.olderEntryId;
+    if (
+      !sessionId ||
+      !snapshot ||
+      cursor === undefined ||
+      olderStatus === 'loading'
+    )
+      return;
+    patch(projectId, { olderStatus: 'loading' });
+    // 生成增量不替换 snapshot；换会话或收到终态快照后丢弃迟到的分页响应。
+    const isCurrent = () =>
+      current(projectId).sessionId === sessionId &&
+      current(projectId).snapshot === snapshot;
+    try {
+      const page = await window.lure.chat.older(projectId, sessionId, cursor);
+      if (!isCurrent()) return;
+      patch(projectId, {
+        snapshot: {
+          ...snapshot,
+          messages: [...page.messages, ...snapshot.messages],
+          truncated: page.truncated,
+          olderEntryId: page.olderEntryId,
+        },
+        olderStatus: undefined,
+      });
+    } catch {
+      if (isCurrent()) patch(projectId, { olderStatus: 'failed' });
+    }
+  }
   async function selectSession(projectId: string, sessionId: string | null) {
     let thread = current(projectId);
     if (thread.loading) return;
@@ -156,6 +201,7 @@ export function createChatStore() {
           ? { messages: [], state: 'idle', truncated: false }
           : undefined,
       ...active,
+      olderStatus: undefined,
       hasBlank: sessionId === null || drafts.has(blank),
     });
     await load(projectId);
@@ -310,7 +356,8 @@ export function createChatStore() {
     try {
       const result = await request();
       update(runId, {
-        snapshot: result,
+        snapshot: mergeLatest(jobs.get(runId)?.thread.snapshot, result),
+        olderStatus: undefined,
         sessionId: result.sessionId ?? id,
         run: undefined,
         steering: false,
@@ -335,6 +382,7 @@ export function createChatStore() {
         steering: false,
         unsaved,
         snapshot: history,
+        olderStatus: undefined,
         draft:
           jobs.get(runId)?.thread.draft ||
           (history?.state === 'recovery' ? '' : (before?.draft ?? '')),
@@ -410,6 +458,7 @@ export function createChatStore() {
     store,
     patch,
     load,
+    loadOlder,
     subscribe,
     send,
     steer,

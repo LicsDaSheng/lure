@@ -1,5 +1,5 @@
 import { Play, Square } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import {
   type ChatChoice,
@@ -66,6 +66,37 @@ export function Conversation({
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const anchor = useRef<{
+    message: ChatSnapshot['messages'][number];
+    top: number;
+  } | null>(null);
+  function loadOlder() {
+    if (
+      snapshot?.olderEntryId === undefined ||
+      thread.olderStatus === 'loading'
+    )
+      return;
+    follow.current = false;
+    const first = log.current?.querySelector<HTMLElement>(
+      '.chat-turn > article',
+    );
+    const message = snapshot.messages[0];
+    anchor.current =
+      first && message ? { message, top: first.offsetTop } : null;
+    void chat.loadOlder(projectId);
+  }
+  useLayoutEffect(() => {
+    const box = log.current;
+    const saved = anchor.current;
+    anchor.current = null;
+    if (!box || !saved || !snapshot) return;
+    // 只补偿原首条消息上方新增的高度，不计入加载期间底部流式输出的增长。
+    const index = snapshot.messages.indexOf(saved.message);
+    const entry = box.querySelectorAll<HTMLElement>('.chat-turn > article')[
+      index
+    ];
+    if (entry) box.scrollTop += entry.offsetTop - saved.top;
+  }, [snapshot]);
   useEffect(() => {
     if (thread.focusRequest && thread.sessionId === null)
       input.current?.focus();
@@ -133,6 +164,8 @@ export function Conversation({
           const box = event.currentTarget;
           follow.current =
             box.scrollHeight - box.clientHeight - box.scrollTop < 60;
+          if (box.scrollTop <= 100 && !follow.current && !thread.olderStatus)
+            loadOlder();
         }}
       >
         <div
@@ -143,8 +176,19 @@ export function Conversation({
         >
           {thread.loading && <p role="status">正在加载对话…</p>}
           {isBlank && <ProjectWelcome {...welcome} />}
-          {snapshot?.truncated && (
-            <p className="chat-hint">显示最近 100 条记录</p>
+          {snapshot?.olderEntryId !== undefined && (
+            <button
+              type="button"
+              className="chat-older"
+              disabled={thread.olderStatus === 'loading'}
+              onClick={loadOlder}
+            >
+              {thread.olderStatus === 'loading'
+                ? '正在加载更早的消息…'
+                : thread.olderStatus === 'failed'
+                  ? '加载失败，点击重试'
+                  : '加载更早的消息'}
+            </button>
           )}
           <Timeline
             messages={snapshot?.messages ?? []}

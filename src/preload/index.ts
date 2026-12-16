@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   chatEvent,
+  chatPage,
   chatSnapshot,
   sessionList,
   thinkingCatalog,
@@ -50,6 +51,10 @@ const api: Bridge = {
     history: async (projectId, sessionId, waitFor) =>
       chatSnapshot.parse(
         await invoke('chat.history', { projectId, sessionId, waitFor }),
+      ),
+    older: async (projectId, sessionId, maxEntryId) =>
+      chatPage.parse(
+        await invoke('chat.older', { projectId, sessionId, maxEntryId }),
       ),
     recover: async (input) =>
       chatSnapshot.parse(await invoke('chat.recover', input)),

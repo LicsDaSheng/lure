@@ -113,9 +113,15 @@ export const activeRun = chatProgress.extend({
   sequence: z.number().int().nonnegative(),
 });
 export type ActiveRun = z.infer<typeof activeRun>;
-export const chatSnapshot = z.strictObject({
-  sessionId: sessionTarget,
+export const entryId = z.int().nonnegative();
+export const chatPage = z.strictObject({
   messages: z.array(chatMessage),
+  truncated: z.boolean(),
+  olderEntryId: entryId.optional(),
+});
+export type ChatPage = z.infer<typeof chatPage>;
+export const chatSnapshot = chatPage.extend({
+  sessionId: sessionTarget,
   active: activeRun.optional(),
   choice: chatChoice.optional(),
   state: z.enum(['idle', 'failed', 'aborted', 'recovery']),
@@ -135,7 +141,6 @@ export const chatSnapshot = z.strictObject({
   continueId,
   turns: z.int().positive().optional(),
   recoveryId: z.string().min(1).max(256).optional(),
-  truncated: z.boolean(),
 });
 export type ChatSnapshot = z.infer<typeof chatSnapshot>;
 export const recoveryInput = z.strictObject({

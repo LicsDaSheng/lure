@@ -263,6 +263,15 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         queued: [{ text: steer.text }],
       });
     });
+    // 运行中仍能独立翻页，不能通过会话 ID 跨项目读取。
+    const firstEntryId = Number(reopened.messages[0]?.id);
+    await expect(api.chat.older(other, first, firstEntryId)).rejects.toThrow(
+      'invalid',
+    );
+    expect(await api.chat.older(id, first, firstEntryId)).toMatchObject({
+      messages: [reopened.messages[0]],
+      truncated: false,
+    });
     const callsBeforeSteer = request.mock.calls.length;
     finish();
     await vi.waitFor(async () => {

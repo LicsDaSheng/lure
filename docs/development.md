@@ -31,7 +31,7 @@ LURE_BINARY="$PWD/release/mac-arm64/Lure.app/Contents/MacOS/Lure" pnpm exec play
 ## 运行边界
 
 - `out/main/index.js` 按需启动同目录的 `agent.js`。健康检查在独立进程中运行离线模型，使用系统临时目录的 `session.sqlite`。验证通过后才握手；请求按 ID 匹配。超时或进程退出不会自动重发。
-- SDK 的 SQLite 入口为 `@earendil-works/pi-durable/storage/sqlite/node`。预览使用 `readOnly: true` 的 Harness 和 `conversation(ROOT_CONVERSATION_ID, ...)`，不调用 `submit`、`wait` 或 `resume`。项目历史只读加载最近 100 条记录，不会重新执行工具。
+- SDK 的 SQLite 入口为 `@earendil-works/pi-durable/storage/sqlite/node`。预览使用 `readOnly: true` 的 Harness 和 `conversation(ROOT_CONVERSATION_ID, ...)`，不调用 `submit`、`wait` 或 `resume`。项目历史按记录 ID 从新到旧分页，每批读取 100 条底层记录，优先按用户输入分轮，并保持工具调用与结果在同一页。加载早期消息不会重新执行工具。
 - Renderer 通过 `window.lure` 的受限接口操作项目、对话、模型和设置，不直接访问文件系统或启动 Shell。沙箱 Preload 内联 Zod 契约；主进程只接受目标窗口、主框架和预期页面的请求。新增操作需同步更新 Schema、桥接、控制器、用例和测试。
 - 应用库 `app.sqlite` 与 SDK 会话库独立。应用库迁移按序执行，失败回滚，遇到更新的版本拒绝启动。后续变更前先备份应用库；升级 SDK 前用旧会话副本验证重开和恢复。不要直接修改 SDK 表。
 - 测试使用临时目录。Playwright 设置 `NODE_ENV=test` 和 `LURE_TEST_ROOT`，并传入独立的 Chromium `--user-data-dir`。不要把测试根目录指向真实工作区或生产数据。
