@@ -1,14 +1,15 @@
-import { ArrowUp, MessageSquare, Square } from 'lucide-react';
+import { Play, Square } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import {
   type ChatChoice,
-  type ChatSnapshot,
   levelsFor,
   type Thinking,
 } from '../../../shared/chat';
 import type { ModelSnapshot } from '../../../shared/models';
+import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
 import { type ChatStore, emptyThread } from './store';
+import { Timeline } from './Timeline';
 
 const labels: Record<Thinking, string> = {
   off: '关闭',
@@ -22,62 +23,30 @@ const labels: Record<Thinking, string> = {
 function choiceKey(choice: Pick<ChatChoice, 'providerId' | 'modelId'>) {
   return JSON.stringify([choice.providerId, choice.modelId]);
 }
-function Message({ message }: { message: ChatSnapshot['messages'][number] }) {
-  if (message.role !== 'tool')
-    return (
-      <article className={`chat-message ${message.role}`}>
-        <h3>{message.role === 'user' ? '你' : (message.modelId ?? '助手')}</h3>
-        <div>{message.text}</div>
-      </article>
-    );
-  const title = (
-    <>
-      <strong>
-        {
-          { read: '读取', edit: '修改', write: '写入', bash: '执行' }[
-            message.name
-          ]
-        }
-      </strong>{' '}
-      <code>{message.path}</code>{' '}
-      <span>
-        {message.status === 'failed' ? '失败：' : ''}
-        {message.text}
-      </span>
-    </>
-  );
-  return (
-    <article className="file-record" data-status={message.status}>
-      {message.preview !== undefined ? (
-        <details>
-          <summary>{title}</summary>
-          <pre>{message.preview || '（空内容）'}</pre>
-        </details>
-      ) : (
-        title
-      )}
-    </article>
-  );
-}
 export function Conversation({
-  projectId,
   chat,
   models,
   ready,
   configure,
-}: {
-  projectId: string;
+  ...welcome
+}: ProjectWelcomeProps & {
   chat: ChatStore;
   models?: ModelSnapshot;
   ready: boolean;
   configure: () => void;
 }) {
+  const projectId = welcome.project.id;
   const thread = useStore(
     chat.store,
     (state) => state.threads[projectId] ?? emptyThread,
   );
   const catalog = useStore(chat.store, (state) => state.catalog);
   const { draft, run, snapshot, error, choice } = thread;
+  const isBlank =
+    thread.sessionId === null &&
+    snapshot?.state === 'idle' &&
+    !snapshot.messages.length &&
+    !run;
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -157,45 +126,15 @@ export function Conversation({
           aria-live="polite"
         >
           {thread.loading && <p role="status">正在加载对话…</p>}
-          {snapshot && !snapshot.messages.length && !run && (
-            <div className="conversation-empty">
-              <MessageSquare size={28} aria-hidden="true" />
-              <h2>开始对话</h2>
-              <p>选择模型，输入你想讨论的内容。</p>
-            </div>
-          )}
+          {isBlank && <ProjectWelcome {...welcome} />}
           {snapshot?.truncated && (
             <p className="chat-hint">显示最近 100 条记录</p>
           )}
-          {snapshot?.messages.map((message) => (
-            <Message key={message.id} message={message} />
-          ))}
-          {run && (
-            <>
-              {!run.action && (
-                <article className="chat-message user">
-                  <h3>你</h3>
-                  <div>{run.text}</div>
-                </article>
-              )}
-              {run.records?.map((message) => (
-                <Message key={message.id} message={message} />
-              ))}
-              <article className="chat-message assistant">
-                <h3>{choice?.modelId}</h3>
-                <div>
-                  {run.partial ||
-                    (run.stopping
-                      ? '正在停止…'
-                      : run.action === 'discard'
-                        ? '正在放弃任务…'
-                        : run.action === 'resume'
-                          ? '正在恢复…'
-                          : '正在生成…')}
-                </div>
-              </article>
-            </>
-          )}
+          <Timeline
+            messages={snapshot?.messages ?? []}
+            run={run}
+            modelId={choice?.modelId}
+          />
         </div>
       </div>
       <div className="chat-compose-area">
@@ -258,6 +197,11 @@ export function Conversation({
               发送后，本次对话的上下文也会提供给新选的模型服务商。
             </p>
           )}
+        {selected?.kind === 'openai_compatible' && (
+          <p className="chat-hint">
+            兼容网关的思考档位取决于模型支持；关闭时不发送强度参数。
+          </p>
+        )}
         <form
           className="chat-composer"
           onSubmit={(event) => {
@@ -268,8 +212,8 @@ export function Conversation({
           <textarea
             ref={input}
             aria-label="消息"
-            placeholder="输入消息，Enter 发送，Shift + Enter 换行"
-            rows={3}
+            placeholder={isBlank ? '随心输入' : '和 Lure 一起工作'}
+            rows={2}
             maxLength={64000}
             value={draft}
             readOnly={!!run}
@@ -289,79 +233,87 @@ export function Conversation({
             }}
           />
           <div className="chat-controls">
-            <select
-              aria-label="模型"
-              className="chat-model"
-              disabled={!!run || !catalog || !snapshot || !options.length}
-              value={selected ? choiceKey(selected) : ''}
-              onChange={(event) => {
-                const model = options.find(
-                  (option) => choiceKey(option) === event.target.value,
-                );
-                if (!model || !catalog) return;
-                const supported = levelsFor(catalog, model.kind, model.modelId);
-                const thinking =
-                  choice && supported.includes(choice.thinking)
-                    ? choice.thinking
-                    : (supported[0] ?? 'off');
-                chat.patch(projectId, {
-                  choice: {
-                    providerId: model.providerId,
-                    modelId: model.modelId,
-                    thinking,
-                  },
-                  error: undefined,
-                });
-              }}
-            >
-              <option value="" disabled>
-                选择模型
-              </option>
-              {options.map((option) => (
-                <option key={choiceKey(option)} value={choiceKey(option)}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="思考强度"
-              disabled={
-                !!run ||
-                !choice ||
-                !levels.length ||
-                (levels.length === 1 && active)
-              }
-              value={active ? choice?.thinking : ''}
-              onChange={(event) => {
-                const level = levels.find(
-                  (value) => value === event.target.value,
-                );
-                if (level && choice)
+            <div className="chat-picker chat-model">
+              <select
+                aria-label="模型"
+                disabled={!!run || !catalog || !snapshot || !options.length}
+                value={selected ? choiceKey(selected) : ''}
+                onChange={(event) => {
+                  const model = options.find(
+                    (option) => choiceKey(option) === event.target.value,
+                  );
+                  if (!model || !catalog) return;
+                  const supported = levelsFor(
+                    catalog,
+                    model.kind,
+                    model.modelId,
+                  );
+                  const thinking =
+                    choice && supported.includes(choice.thinking)
+                      ? choice.thinking
+                      : (supported[0] ?? 'off');
                   chat.patch(projectId, {
-                    choice: { ...choice, thinking: level },
+                    choice: {
+                      providerId: model.providerId,
+                      modelId: model.modelId,
+                      thinking,
+                    },
+                    error: undefined,
                   });
-              }}
-            >
-              {!active && (
+                }}
+              >
                 <option value="" disabled>
-                  思考强度
+                  选择模型
                 </option>
-              )}
-              {levels.map((level) => (
-                <option key={level} value={level}>
-                  思考：{labels[level]}
-                </option>
-              ))}
-            </select>
+                {options.map((option) => (
+                  <option key={choiceKey(option)} value={choiceKey(option)}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="chat-picker chat-thinking">
+              <select
+                aria-label="思考强度"
+                title="思考强度"
+                disabled={
+                  !!run ||
+                  !choice ||
+                  !levels.length ||
+                  (levels.length === 1 && active)
+                }
+                value={active ? choice?.thinking : ''}
+                onChange={(event) => {
+                  const level = levels.find(
+                    (value) => value === event.target.value,
+                  );
+                  if (level && choice)
+                    chat.patch(projectId, {
+                      choice: { ...choice, thinking: level },
+                    });
+                }}
+              >
+                {!active && (
+                  <option value="" disabled>
+                    思考强度
+                  </option>
+                )}
+                {levels.map((level) => (
+                  <option key={level} value={level}>
+                    {labels[level]}
+                  </option>
+                ))}
+              </select>
+            </div>
             {run ? (
               <button
                 aria-label="停止生成"
-                className="chat-submit"
+                className="chat-submit chat-stop"
                 type="button"
                 disabled={run.stopping || run.action === 'discard'}
                 onClick={() => void chat.stop(projectId)}
               >
-                <Square size={16} aria-hidden="true" />
+                <Square size={13} fill="currentColor" aria-hidden="true" />
               </button>
             ) : (
               <button
@@ -370,16 +322,11 @@ export function Conversation({
                 type="submit"
                 disabled={!canSend}
               >
-                <ArrowUp size={19} aria-hidden="true" />
+                <Play fill="currentColor" size={12} aria-hidden="true" />
               </button>
             )}
           </div>
         </form>
-        {selected?.kind === 'openai_compatible' && (
-          <p className="chat-hint">
-            兼容网关的思考档位取决于模型支持；关闭时不发送强度参数。
-          </p>
-        )}
       </div>
     </div>
   );

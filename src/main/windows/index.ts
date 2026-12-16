@@ -2,6 +2,10 @@ import { join } from 'node:path';
 import { BrowserWindow } from 'electron';
 export function createWindow(url: string) {
   const win = new BrowserWindow({
+    ...(process.platform === 'darwin' && {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 16, y: 16 },
+    }),
     width: 980,
     height: 690,
     minWidth: 480,

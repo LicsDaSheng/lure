@@ -67,7 +67,11 @@ function setup() {
   const renderChat = (id: string) => (
     <Conversation
       key={id}
-      projectId={id}
+      project={{ id, name: '示例', path: '/demo' }}
+      projects={[{ id, name: '示例', path: '/demo' }]}
+      onChoose={vi.fn()}
+      onAdd={vi.fn()}
+      adding={false}
       chat={chat}
       models={models}
       ready
@@ -91,7 +95,7 @@ afterEach(() => {
 
 test('只允许选用已启用模型；切换会重置不支持的档位，输入法确认及换行不发送', async () => {
   const { send } = setup();
-  await screen.findByText('开始对话');
+  await screen.findByRole('button', { name: '切换项目：示例' });
   const model = screen.getByLabelText('模型');
   const strength = screen.getByLabelText('思考强度') as HTMLSelectElement;
   expect(screen.queryByText('DeepSeek · disabled')).toBeNull();
@@ -122,7 +126,7 @@ test('只允许选用已启用模型；切换会重置不支持的档位，输�
 
 test('切换项目后保留输入草稿；过期帧不串入新项目，停止等待终态', async () => {
   const { projectId, send, stop, emit, switchTo } = setup();
-  await screen.findByText('开始对话');
+  await screen.findByRole('button', { name: '切换项目：示例' });
   fireEvent.change(screen.getByLabelText('模型'), {
     target: { value: JSON.stringify([providerId, 'first']) },
   });
@@ -140,7 +144,7 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
   const runId = send.mock.calls[0]?.[0].runId ?? '';
   const other = crypto.randomUUID();
   switchTo(other);
-  await screen.findByText('开始对话');
+  await screen.findByRole('button', { name: '切换项目：示例' });
   fireEvent.change(screen.getByLabelText('消息'), {
     target: { value: '未发送的草稿' },
   });
@@ -180,7 +184,7 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
 
 test('默认展示工具状态、受限预览和最终结果', async () => {
   const { projectId, send, emit } = setup();
-  await screen.findByText('开始对话');
+  await screen.findByRole('button', { name: '切换项目：示例' });
   expect(screen.queryByRole('button', { name: '项目读写' })).toBeNull();
   fireEvent.change(screen.getByLabelText('模型'), {
     target: { value: JSON.stringify([providerId, 'first']) },
@@ -238,7 +242,7 @@ test('默认展示工具状态、受限预览和最终结果', async () => {
 
 test('同项目切换时保留两个运行，后台输出与终态只更新对应会话', async () => {
   const { chat, projectId, send, emit } = setup();
-  await screen.findByText('开始对话');
+  await screen.findByRole('button', { name: '切换项目：示例' });
   function deferred() {
     type Snapshot = Awaited<ReturnType<Bridge['chat']['send']>>;
     let resolve: (result: Snapshot) => void = () => {};
@@ -285,7 +289,7 @@ test.each(['resume', 'discard'] as const)(
   '待恢复时禁止发送，只有明确选择 %s 后才处置原任务',
   async (action) => {
     const { chat, projectId, send } = setup();
-    await screen.findByText('开始对话');
+    await screen.findByRole('button', { name: '切换项目：示例' });
     const sessionId = crypto.randomUUID();
     const choice = { providerId, modelId: 'first', thinking: 'off' as const };
     const recover = vi.mocked(window.lure.chat.recover).mockResolvedValue({
@@ -334,7 +338,7 @@ test.each(['resume', 'discard'] as const)(
 
 test('重开运行会话接回增量，跳帧时只读补齐工具记录，忽略旧帧', async () => {
   const { chat, projectId, emit } = setup();
-  await screen.findByText('开始对话');
+  await screen.findByRole('button', { name: '切换项目：示例' });
   const sessionId = crypto.randomUUID(),
     runId = crypto.randomUUID();
   const active = {
@@ -384,4 +388,46 @@ test('重开运行会话接回增量，跳帧时只读补齐工具记录，忽�
   });
   expect(screen.getByText('输出')).toBeDefined();
   expect(screen.getByText('已读取')).toBeDefined();
+});
+
+test('按用户消息分轮，截断的历史和正在生成的回答各自保留在所属轮次', async () => {
+  const { chat, projectId } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  act(() =>
+    chat.patch(projectId, {
+      snapshot: {
+        state: 'idle',
+        truncated: true,
+        messages: [
+          { id: '1', role: 'assistant', text: '上轮结尾' },
+          { id: '2', role: 'user', text: '第二问' },
+          {
+            id: '3',
+            role: 'tool',
+            name: 'read',
+            path: 'a.ts',
+            status: 'success',
+            text: '已读取',
+            preview: '内容',
+          },
+          { id: '4', role: 'assistant', text: '第二答' },
+        ],
+      },
+      run: {
+        id: crypto.randomUUID(),
+        text: '第三问',
+        partial: '正在回复',
+        stopping: false,
+        sequence: 1,
+      },
+    }),
+  );
+  expect(
+    screen.getByRole('region', { name: '第 1 轮对话' }).textContent,
+  ).toContain('上轮结尾');
+  const second = screen.getByRole('region', { name: '第 2 轮对话' });
+  expect(second.textContent).toMatch(/第二问.*已读取.*第二答/);
+  expect(
+    screen.getByRole('region', { name: '第 3 轮对话' }).textContent,
+  ).toMatch(/第三问.*正在回复/);
 });

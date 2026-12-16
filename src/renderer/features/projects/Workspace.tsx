@@ -1,16 +1,15 @@
 import {
-  CircleCheck,
-  Cpu,
   Folder,
+  FolderOpen,
   FolderPlus,
-  MessageSquare,
   Plus,
   RefreshCw,
+  Search,
   Settings,
+  SquarePen,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import logo from '../../../../assets/logo.svg';
 import type { SessionList } from '../../../shared/chat';
 import type { ModelSnapshot } from '../../../shared/models';
 import type { Project } from '../../../shared/projects';
@@ -78,7 +77,25 @@ export function Workspace({
 
   const current =
     projects?.find((project) => project.id === selected) ?? projects?.[0];
-  async function addProject() {
+  const sessionId = useStore(
+    chat.store,
+    (state) => current && state.threads[current.id]?.sessionId,
+  );
+  const loadingChat = useStore(
+    chat.store,
+    (state) => !!current && !!state.threads[current.id]?.loading,
+  );
+  const title =
+    sessions.find(
+      (item) => item.id === sessionId && item.projectId === current?.id,
+    )?.title ??
+    current?.name ??
+    '对话';
+  function startChat(id: string) {
+    select(id);
+    void chat.selectSession(id, null);
+  }
+  async function addProject(startBlank = false) {
     if (adding) return;
     setAdding(true);
     setAddError('');
@@ -89,7 +106,8 @@ export function Workspace({
         added,
         ...(list ?? []).filter((item) => item.id !== added.id),
       ]);
-      select(added.id);
+      if (startBlank) startChat(added.id);
+      else select(added.id);
       if (listError) reload.current();
     } catch (error) {
       setAddError(
@@ -104,29 +122,40 @@ export function Workspace({
 
   const ready = status === '离线验证成功';
   return (
-    <main className="workspace-page">
-      <aside
-        className="workspace-projects"
-        aria-labelledby="workspace-projects-title"
-      >
+    <main className="workspace-page" data-agent-ready={ready}>
+      <aside className="workspace-projects" aria-label="项目列表">
         <header className="workspace-projects-header">
-          <div className="workspace-projects-title">
-            <img src={logo} width={24} height={24} alt="" />
-            <h2 id="workspace-projects-title">项目列表</h2>
+          <div className="workspace-brand">
+            <span>Lure</span>
+            <button type="button" aria-label="搜索" disabled>
+              <Search size={16} aria-hidden="true" />
+            </button>
           </div>
           <button
-            className="model-button model-primary"
             type="button"
-            disabled={
-              loadingConfiguration || adding || (!projects && !listError)
-            }
-            onClick={() => void addProject()}
+            className="workspace-start"
+            disabled={!current || loadingChat || loadingConfiguration}
+            onClick={() => current && void chat.selectSession(current.id, null)}
           >
-            <FolderPlus size={16} aria-hidden="true" />
-            新增项目
+            <SquarePen size={15} aria-hidden="true" />
+            新聊天
           </button>
         </header>
         <div className="workspace-projects-body">
+          <div className="workspace-projects-heading">
+            <h2>项目</h2>
+            <button
+              type="button"
+              aria-label="新增项目"
+              title="新增项目"
+              disabled={
+                loadingConfiguration || adding || (!projects && !listError)
+              }
+              onClick={() => void addProject()}
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
+          </div>
           {listError && (
             <div className="workspace-project-notice">
               <p role="alert">无法读取项目列表。</p>
@@ -177,12 +206,26 @@ export function Workspace({
           )}
         </div>
         <footer className="workspace-projects-footer">
+          {status === '连接中断' && (
+            <div className="workspace-offline">
+              <p role="status">{status}</p>
+              <button
+                className="model-button"
+                type="button"
+                onClick={retryAgent}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                重试
+              </button>
+            </div>
+          )}
+          {status === '正在重连' && <p role="status">{status}</p>}
           <button
-            className="workspace-settings model-button"
+            className="workspace-settings"
             type="button"
             onClick={openSettings}
           >
-            <Settings size={19} aria-hidden="true" />
+            <Settings size={16} aria-hidden="true" />
             设置
           </button>
         </footer>
@@ -194,13 +237,16 @@ export function Workspace({
       ) : (
         <section className="workspace-conversation" aria-label="对话区">
           <header className="workspace-conversation-header">
-            <h1>{current?.name ?? '对话'}</h1>
-            {current && <p className="model-wrap">{current.path}</p>}
+            <h1 title={title}>{title}</h1>
           </header>
           {current ? (
             <Conversation
               key={current.id}
-              projectId={current.id}
+              project={current}
+              projects={projects ?? []}
+              onChoose={startChat}
+              onAdd={() => void addProject(true)}
+              adding={adding}
               chat={chat}
               models={models}
               ready={ready}
@@ -208,7 +254,7 @@ export function Workspace({
             />
           ) : (
             <div className="conversation-empty">
-              <MessageSquare size={28} aria-hidden="true" />
+              <FolderPlus size={32} aria-hidden="true" />
               <h2>
                 {projects?.length === 0 && !listError
                   ? '添加项目以开始'
@@ -217,25 +263,6 @@ export function Workspace({
               <p>可在左侧选中已有项目，或添加本地项目目录。</p>
             </div>
           )}
-          <footer className="workspace-health">
-            <Cpu size={16} aria-hidden="true" />
-            <span>Agent 运行环境</span>
-            <p role="status">{status}</p>
-            {ready ? (
-              <CircleCheck size={16} aria-label="就绪" />
-            ) : (
-              status === '连接中断' && (
-                <button
-                  className="model-button"
-                  type="button"
-                  onClick={retryAgent}
-                >
-                  <RefreshCw size={14} aria-hidden="true" />
-                  重试
-                </button>
-              )
-            )}
-          </footer>
         </section>
       )}
     </main>
@@ -256,6 +283,7 @@ function ProjectRow({
   sessions: SessionList;
 }) {
   const { id } = project;
+  const FolderIcon = active ? FolderOpen : Folder;
   const selected = useStore(
     chat.store,
     (state) => state.threads[id]?.sessionId,
@@ -279,10 +307,9 @@ function ProjectRow({
           aria-current={active ? 'true' : undefined}
           onClick={() => select(id)}
         >
-          <Folder size={17} aria-hidden="true" />
-          <span className="workspace-project-label">
-            <strong>{project.name}</strong>
-            <span title={project.path}>{project.path}</span>
+          <FolderIcon size={16} aria-hidden="true" />
+          <span className="workspace-project-label" title={project.path}>
+            {project.name}
           </span>
         </button>
         <button
@@ -293,7 +320,7 @@ function ProjectRow({
           type="button"
           onClick={() => open(null)}
         >
-          <Plus size={17} aria-hidden="true" />
+          <SquarePen size={15} aria-hidden="true" />
         </button>
       </div>
       {(hasBlank || sessions.length > 0) && (
@@ -324,8 +351,10 @@ function ProjectRow({
                 disabled={busy}
                 onClick={() => open(item.id)}
               >
-                {running.includes(item.id) ? '生成中 · ' : ''}
-                {item.title}
+                <span>
+                  {running.includes(item.id) ? '生成中 · ' : ''}
+                  {item.title}
+                </span>
               </button>
             </li>
           ))}

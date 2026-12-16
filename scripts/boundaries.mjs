@@ -4,7 +4,15 @@ import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 const allowed = {
-  renderer: ['react', 'react-dom', 'lucide-react', 'zustand', '@radix-ui'],
+  renderer: [
+    'react',
+    'react-dom',
+    'react-markdown',
+    'remark-gfm',
+    'lucide-react',
+    'zustand',
+    '@radix-ui',
+  ],
   shared: ['zod'],
   preload: ['electron'],
   main: ['electron', 'zod'],

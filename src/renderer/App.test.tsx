@@ -107,10 +107,22 @@ it('断线提示可重试，保存失败不更改主题', async () => {
     },
   };
   const view = render(<App />);
-  await screen.findByText('离线验证成功');
+  const workspace = await screen.findByRole('main');
+  const projects = screen.getByRole('complementary', { name: '项目列表' });
+  expect(within(projects).getByText('Lure')).toBeDefined();
+  expect(
+    within(projects)
+      .getByRole('button', { name: '搜索' })
+      .hasAttribute('disabled'),
+  ).toBe(true);
+  expect(screen.queryByText('项目列表')).toBeNull();
+  await waitFor(() => expect(workspace.dataset.agentReady).toBe('true'));
+  expect(screen.queryByText('Agent 运行环境')).toBeNull();
+  expect(screen.queryByText('离线验证成功')).toBeNull();
   offline();
   fireEvent.click(await screen.findByText('重试'));
-  await screen.findByText('离线验证成功');
+  await waitFor(() => expect(workspace.dataset.agentReady).toBe('true'));
+  expect(screen.queryByText('重试')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '设置' }));
   await screen.findByRole('heading', { name: '通用设置' });
   fireEvent.click(screen.getByRole('switch'));
@@ -197,6 +209,8 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
   });
   const add = within(projects).getByRole('button', { name: '新增项目' });
   await within(projects).findByText('还没有项目');
+  const newChat = within(projects).getByRole('button', { name: '新聊天' });
+  expect(newChat.hasAttribute('disabled')).toBe(true);
   fireEvent.click(add);
   await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false));
   expect(
@@ -204,6 +218,7 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
   ).toBeNull();
   fireEvent.click(add);
   await within(projects).findByRole('button', { name: /示例项目/ });
+  await waitFor(() => expect(newChat.hasAttribute('disabled')).toBe(false));
   const conversation = screen.getByRole('region', { name: '对话区' });
   expect(
     within(conversation).getByRole('heading', { name: '示例项目' }),
@@ -237,19 +252,23 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
   };
   render(<App />);
   await screen.findByText('历史回答');
+  expect(screen.queryByRole('button', { name: /切换项目：/ })).toBeNull();
+  expect(screen.getByRole('heading', { name: '第一条消息' })).toBeDefined();
   const sidebar = within(
     screen.getByRole('complementary', { name: '项目列表' }),
   );
   const input = () => screen.getByLabelText('消息') as HTMLTextAreaElement;
   fireEvent.change(input(), { target: { value: '历史草稿' } });
-  fireEvent.click(sidebar.getByRole('button', { name: '新建对话' }));
-  await screen.findByText('开始对话');
+  fireEvent.click(sidebar.getByRole('button', { name: '新聊天' }));
+  await screen.findByRole('button', { name: '切换项目：项目甲' });
   expect(screen.queryByText('历史回答')).toBeNull();
   expect(input().value).toBe('');
   expect(screen.queryByRole('button', { name: '项目读写' })).toBeNull();
   fireEvent.change(input(), { target: { value: '空白对话草稿' } });
   fireEvent.click(sidebar.getByRole('button', { name: '第一条消息' }));
   await screen.findByText('历史回答');
+  expect(screen.queryByRole('button', { name: /切换项目：/ })).toBeNull();
+  expect(screen.getByRole('heading', { name: '第一条消息' })).toBeDefined();
   expect(input().value).toBe('历史草稿');
   fireEvent.click(sidebar.getByRole('button', { name: '新对话' }));
   expect(input().value).toBe('空白对话草稿');

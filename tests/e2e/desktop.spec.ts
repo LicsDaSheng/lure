@@ -27,9 +27,13 @@ test('沙箱、离线 Agent、主题持久化与正常退出', async () => {
         ]),
       ).toEqual(['undefined', 'undefined']);
       await page.getByRole('button', { name: '稍后配置' }).click();
-      await expect(page.getByText('离线验证成功')).toBeVisible({
-        timeout: 15000,
-      });
+      await expect(page.getByRole('main')).toHaveAttribute(
+        'data-agent-ready',
+        'true',
+        {
+          timeout: 15000,
+        },
+      );
       const pid = await app.evaluate(
         ({ app }) =>
           app.getAppMetrics().find((m) => m.name === 'Lure Agent')?.pid,
@@ -39,9 +43,13 @@ test('沙箱、离线 Agent、主题持久化与正常退出', async () => {
         process.kill(pid, 'SIGKILL');
         await expect(page.getByText('连接中断')).toBeVisible();
         await page.getByRole('button', { name: '重试' }).click();
-        await expect(page.getByText('离线验证成功')).toBeVisible({
-          timeout: 15000,
-        });
+        await expect(page.getByRole('main')).toHaveAttribute(
+          'data-agent-ready',
+          'true',
+          {
+            timeout: 15000,
+          },
+        );
         await page.getByRole('button', { name: '设置', exact: true }).click();
         await expect(
           page.getByRole('heading', { name: '通用设置' }),
@@ -182,6 +190,8 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
           projectsBox &&
           conversationBox.x >= projectsBox.x + projectsBox.width,
       ).toBe(true);
+      expect(projectsBox?.y).toBe(0);
+      expect(conversationBox?.y).toBe(0);
       if (initial) {
         await app.evaluate(({ dialog }, directory) => {
           dialog.showOpenDialog = async () => ({
@@ -197,6 +207,80 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       await expect(
         conversation.getByRole('heading', { name: projectName }),
       ).toBeVisible();
+      const input = page.getByRole('textbox', { name: '消息' });
+      await expect(input).toBeVisible();
+      for (const [width, height] of [
+        [1440, 900],
+        [1238, 884],
+        [480, 480],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        const log = page.getByRole('log', { name: '对话消息' });
+        const send = page.getByRole('button', { name: '发送消息' });
+        await expect(send).toBeInViewport({ ratio: 1 });
+        await expect(settings).toBeInViewport({ ratio: 1 });
+        const editor = await input.boundingBox();
+        const timeline = await log.boundingBox();
+        if (width >= 1238) {
+          expect((await projects.boundingBox())?.width).toBe(276);
+          expect(timeline?.width).toBe(736);
+          expect(timeline?.x).toBe(276 + (width - 276 - 736) / 2);
+          expect(editor?.width).toBe(734);
+        } else {
+          expect(editor?.width).toBeGreaterThan(240);
+        }
+        expect(Math.abs((editor?.x ?? 0) - (timeline?.x ?? 0))).toBeLessThan(3);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+      }
+      if (!initial) {
+        const other = temp();
+        await app.evaluate(({ dialog }, directory) => {
+          dialog.showOpenDialog = async () => ({
+            canceled: false,
+            filePaths: [directory],
+          });
+        }, other);
+        const picker = page.getByRole('dialog', { name: '选择项目' });
+        const trigger = conversation.getByRole('button', {
+          name: /切换项目：/,
+        });
+        await input.fill('原项目草稿');
+        await trigger.click();
+        await expect(picker).toBeInViewport({ ratio: 1 });
+        await picker.getByRole('button', { name: '新建项目' }).click();
+        await expect(trigger).toHaveText(basename(other));
+        await expect(input).toBeFocused();
+        await expect(input).toHaveValue('');
+        await input.fill('另一个草稿');
+        await page.setViewportSize({ width: 1238, height: 884 });
+        await trigger.click();
+        const filter = picker.getByRole('searchbox', { name: '搜索项目' });
+        await expect(filter).toBeFocused();
+        await expect(picker.getByRole('button', { pressed: true })).toHaveText(
+          basename(other),
+        );
+        await filter.fill('无匹配项目');
+        await expect(picker.getByText('没有匹配的项目')).toBeVisible();
+        await filter.fill(projectName);
+        await filter.press('Enter');
+        await expect(trigger).toHaveText(projectName);
+        await expect(input).toHaveValue('原项目草稿');
+        await trigger.click();
+        await expect(filter).toHaveValue('');
+        await picker.getByRole('button', { name: basename(other) }).click();
+        await expect(input).toHaveValue('另一个草稿');
+        await trigger.click();
+        await expect(filter).toBeFocused();
+        await filter.press('ArrowDown');
+        await expect(picker.getByRole('button').first()).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(picker).toBeHidden();
+        expect(await page.evaluate(() => window.lure.chat.list())).toHaveLength(
+          0,
+        );
+      }
     } finally {
       await app.close();
     }
@@ -380,8 +464,23 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       const plus = sidebar.getByRole('button', { name: '新建对话' });
       const first = sidebar.getByRole('button', { name: '第一问 more' });
       await expect(first).toHaveAttribute('aria-current', 'true');
+      const projectRow = sidebar.getByRole('button', {
+        name: basename(project),
+        exact: true,
+      });
+      await page.mouse.move(600, 100);
+      await expect(first).toHaveCSS('background-color', 'rgb(237, 238, 238)');
+      await expect(projectRow).toHaveCSS(
+        'background-color',
+        'rgba(0, 0, 0, 0)',
+      );
+      await expect(plus).toHaveCSS('opacity', '0');
+      await projectRow.hover();
+      await expect(plus).toHaveCSS('opacity', '1');
       await plus.click();
-      await expect(page.getByText('开始对话')).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: `切换项目：${basename(project)}` }),
+      ).toBeVisible();
       await expect(input).toBeFocused();
       await expect(thinking).toHaveValue('high');
       expect(await page.evaluate(() => window.lure.chat.list())).toHaveLength(
@@ -450,7 +549,10 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       const discard = page.getByRole('button', { name: '放弃任务' });
       await expect(discard).toBeVisible({ timeout: 15000 });
       expect(received).toHaveLength(6);
-      await expect(page.getByText('离线验证成功')).toBeVisible();
+      await expect(page.getByRole('main')).toHaveAttribute(
+        'data-agent-ready',
+        'true',
+      );
       await discard.click();
       await expect(page.getByText('已停止生成。')).toBeVisible();
       await sidebar.getByRole('button', { name: /并行乙/ }).click();
