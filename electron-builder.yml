@@ -1,5 +1,7 @@
 appId: app.lure.desktop
 productName: Lure
+# 原始 Logo 更新后，用 rsvg-convert -w 1024 -h 1024 assets/logo.svg -o resources/icon.png 重新导出。
+icon: resources/icon.png
 directories:
   output: release
   buildResources: resources
