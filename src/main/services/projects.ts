@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { Projects } from '../repositories';
+import { readGitStatus } from './git-status';
 
 export class ProjectFailure extends Error {
   constructor(readonly code: 'busy' | 'unavailable') {
@@ -19,6 +20,14 @@ export class ProjectService {
 
   list() {
     return this.repository.list();
+  }
+
+  async gitStatus(projectId: string) {
+    if (this.closed) throw new ProjectFailure('unavailable');
+    const project = this.repository.list().find((p) => p.id === projectId);
+    if (!project || (await realpath(project.path)) !== project.path)
+      throw new ProjectFailure('unavailable');
+    return readGitStatus(project.path);
   }
 
   async open() {

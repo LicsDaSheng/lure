@@ -124,7 +124,7 @@ export class ChatService {
           truncated: false,
           active: {
             id: params.runId,
-            text: 'text' in params ? params.text : '',
+            text: 'text' in params && !params.continueId ? params.text : '',
             action: 'action' in params ? params.action : undefined,
             partial: '',
             sequence: 0,
@@ -248,7 +248,13 @@ export class ChatService {
       return this.resolvePending(dir, snapshot, params, signal, progress);
     }
     if (snapshot?.state === 'recovery') throw new ModelFailure('recovery');
-    const { modelId, thinking, text, providerId } = params;
+    const { modelId, thinking, text, providerId, maxTurns, continueId } =
+      params;
+    if (
+      continueId &&
+      (!params.sessionId || snapshot?.continueId !== continueId)
+    )
+      throw new ModelFailure('invalid');
     if (view) view.choice = { modelId, thinking, providerId };
     const project = await this.project(projectId);
     const catalog = await this.levels();
@@ -276,7 +282,7 @@ export class ChatService {
           requestId,
           dir,
           existing: !!previous,
-          input: { provider, modelId, thinking, text },
+          input: { provider, modelId, thinking, text, maxTurns, continueId },
         },
         signal,
         progress,

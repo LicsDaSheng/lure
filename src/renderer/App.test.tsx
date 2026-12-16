@@ -21,6 +21,11 @@ const proxyBridge: Bridge['proxy'] = {
   update: async (input) => input,
   test: vi.fn(),
 };
+const projectBridge: Bridge['projects'] = {
+  list: async () => [],
+  open: async () => null,
+  gitStatus: async () => ({ state: 'not-repository' }),
+};
 const chatBridge = (): Bridge['chat'] => ({
   list: async () => [],
   history: async () => ({ messages: [], state: 'idle', truncated: false }),
@@ -61,7 +66,7 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
   window.lure = {
     proxy: proxyBridge,
     chat: chatBridge(),
-    projects: { list: async () => [], open: async () => null },
+    projects: projectBridge,
     models: modelBridge(),
     settings: {
       get: async () => ({ theme: 'light' }),
@@ -90,7 +95,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
   window.lure = {
     proxy: proxyBridge,
     chat: chatBridge(),
-    projects: { list: async () => [], open: async () => null },
+    projects: projectBridge,
     models: modelBridge(),
     settings: {
       get: async () => ({ theme: 'dark' }),
@@ -135,7 +140,7 @@ it('无提供商直接进入模型设置；返回工作区后可从右侧菜单�
   window.lure = {
     proxy: proxyBridge,
     chat: chatBridge(),
-    projects: { list: async () => [], open: async () => null },
+    projects: projectBridge,
     models: modelBridge([]),
     settings: {
       get: async () => ({ theme: 'light' }),
@@ -194,7 +199,7 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
   window.lure = {
     proxy: proxyBridge,
     chat: chatBridge(),
-    projects: { list: async () => [], open },
+    projects: { ...projectBridge, open },
     models: modelBridge(),
     settings: {
       get: async () => ({ theme: 'light' }),
@@ -241,7 +246,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
   window.lure = {
     proxy: proxyBridge,
     chat,
-    projects: { list: async () => [project], open: async () => null },
+    projects: { ...projectBridge, list: async () => [project] },
     models: modelBridge(),
     settings: {
       get: async () => ({ theme: 'light' }),

@@ -2,9 +2,10 @@ import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import { openApp } from '../../src/main/database';
 import { controller } from '../../src/main/ipc/controller';
-import { Settings } from '../../src/main/repositories';
+import { Projects, Settings } from '../../src/main/repositories';
 import { Host } from '../../src/main/runtime/host';
 import { service } from '../../src/main/services';
+import { ProjectService } from '../../src/main/services/projects';
 import type { Bridge } from '../../src/shared/ipc';
 import { temp } from '../fixtures/temp';
 
@@ -16,6 +17,8 @@ it('受限桥接贯通设置，拒绝非法输入与错误响应，脱敏进程�
       new Host(() => {
         throw Error('私密错误');
       }, vi.fn()),
+      undefined,
+      new ProjectService(new Projects(db), async () => null),
     ),
   );
   const bus = Object.assign(new EventEmitter(), {
@@ -34,6 +37,10 @@ it('受限桥接贯通设置，拒绝非法输入与错误响应，脱敏进程�
       theme: 'dark',
     });
     await expect(api.system.health()).rejects.toThrow('unavailable');
+    await expect(api.projects.gitStatus('/arbitrary/path')).rejects.toThrow();
+    await expect(api.projects.gitStatus(crypto.randomUUID())).rejects.toThrow(
+      'unavailable',
+    );
     await expect(
       api.settings.update({ theme: 'red' } as never),
     ).rejects.toThrow();

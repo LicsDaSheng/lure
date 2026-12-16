@@ -3,14 +3,30 @@ import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import {
   type ChatChoice,
+  type ChatSnapshot,
   levelsFor,
   type Thinking,
 } from '../../../shared/chat';
 import type { ModelSnapshot } from '../../../shared/models';
+import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
 import { type ChatStore, emptyThread } from './store';
 import { Timeline } from './Timeline';
 
+function failureMessage({ failure, turns }: ChatSnapshot) {
+  if (!failure) return '任务未完成，未收到具体失败原因。';
+  return {
+    turn_limit: `已达到工具调用上限${turns ? `（${turns} 轮）` : ''}。可从已有结果继续。`,
+    model_error: '模型服务请求失败，未能完成回复。',
+    no_model: '所选模型不可用，请重新选择模型。',
+    reset: '对话已重置，任务已结束。',
+    faulted: '任务执行出错，请核查已执行的操作。',
+    orphaned: '无法加载任务，请核查已执行的操作。',
+    interrupted: '任务执行中断，请核查已执行的操作。',
+    restart_limit: '已达到任务重启次数上限。',
+    nothing_to_answer: '当前对话没有待回复的内容。',
+  }[failure];
+}
 const labels: Record<Thinking, string> = {
   off: '关闭',
   minimal: '最低',
@@ -153,7 +169,25 @@ export function Conversation({
           </div>
         )}
         {!run && snapshot?.state === 'failed' && (
-          <p role="alert">模型未能完成回复，请检查模型权限、思考强度和网络。</p>
+          <div className="model-actions">
+            <p role="alert">{failureMessage(snapshot)}</p>
+            {snapshot.failure === 'turn_limit' && snapshot.continueId && (
+              <button
+                type="button"
+                className="model-button"
+                disabled={!ready || !active}
+                onClick={() => {
+                  if (!choice || !snapshot.continueId) return;
+                  follow.current = true;
+                  void chat.send(projectId, choice, {
+                    continueId: snapshot.continueId,
+                  });
+                }}
+              >
+                继续执行
+              </button>
+            )}
+          </div>
         )}
         {!run && snapshot?.state === 'aborted' && (
           <p role="status">已停止生成。</p>
@@ -202,6 +236,7 @@ export function Conversation({
             兼容网关的思考档位取决于模型支持；关闭时不发送强度参数。
           </p>
         )}
+        <ProjectStatus project={welcome.project} running={!!run} />
         <form
           className="chat-composer"
           onSubmit={(event) => {

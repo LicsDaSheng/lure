@@ -3,6 +3,7 @@ import type {
   ActiveRun,
   ChatChoice,
   ChatSnapshot,
+  ExecutionOptions,
   RecoveryInput,
   SessionList,
   ThinkingCatalog,
@@ -203,15 +204,26 @@ export function createChatStore() {
     projectId: string,
     choice?: ChatChoice,
     action?: RecoveryInput['action'],
+    options: ExecutionOptions = {},
   ) {
     const before = current(projectId);
     const { draft, sessionId, snapshot } = before;
     if (!snapshot || before.run) return;
+    const continuing = !!options.continueId;
+    if (
+      continuing &&
+      (!sessionId ||
+        before.unsaved ||
+        options.continueId !== snapshot.continueId)
+    )
+      return;
     const recoveryId = snapshot.recoveryId;
     if (
       action
         ? !sessionId || !recoveryId || snapshot.state !== 'recovery'
-        : !choice || !draft.trim() || snapshot.state === 'recovery'
+        : !choice ||
+          (!continuing && !draft.trim()) ||
+          snapshot.state === 'recovery'
     )
       return;
     const runId = crypto.randomUUID();
@@ -238,13 +250,13 @@ export function createChatStore() {
       unsaved: false,
       hasBlank: sessionId === null ? false : before.hasBlank,
       choice: choice ?? snapshot.choice,
-      draft: action ? draft : '',
+      draft: action || continuing ? draft : '',
       error: undefined,
       run: {
         id: runId,
         sequence: 0,
         action,
-        text: action ? '' : draft,
+        text: action || continuing ? '' : draft,
         partial: '',
         stopping: false,
       },
@@ -270,7 +282,8 @@ export function createChatStore() {
               sessionId: fresh ? null : id,
               runId,
               ...(choice as ChatChoice),
-              text: draft,
+              ...options,
+              text: continuing ? '继续执行' : draft,
             }),
       before,
     );
@@ -326,8 +339,12 @@ export function createChatStore() {
       void refresh();
     }
   }
-  function send(projectId: string, choice: ChatChoice) {
-    return execute(projectId, choice);
+  function send(
+    projectId: string,
+    choice: ChatChoice,
+    options?: ExecutionOptions,
+  ) {
+    return execute(projectId, choice, undefined, options);
   }
   function recover(projectId: string, action: RecoveryInput['action']) {
     return execute(projectId, undefined, action);

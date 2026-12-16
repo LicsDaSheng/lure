@@ -48,10 +48,17 @@ export const sessionList = z.array(
 export type SessionList = z.infer<typeof sessionList>;
 // 未指定时进入最近的对话；null 明确表示新对话，不得回退到历史。
 export const sessionTarget = z.uuid().nullable().optional();
+const continueId = z.string().min(1).max(128).optional();
+const executionOptions = {
+  maxTurns: z.int().positive().optional(),
+  continueId,
+};
+export type ExecutionOptions = Pick<SendInput, 'maxTurns' | 'continueId'>;
 export const sendInput = chatChoice.extend({
   sessionId: sessionTarget,
   projectId: z.uuid(),
   text: chatText,
+  ...executionOptions,
 });
 export type SendInput = z.infer<typeof sendInput>;
 export const toolRecord = z.strictObject({
@@ -98,6 +105,21 @@ export const chatSnapshot = z.strictObject({
   active: activeRun.optional(),
   choice: chatChoice.optional(),
   state: z.enum(['idle', 'failed', 'aborted', 'recovery']),
+  failure: z
+    .enum([
+      'turn_limit',
+      'model_error',
+      'no_model',
+      'reset',
+      'faulted',
+      'orphaned',
+      'interrupted',
+      'restart_limit',
+      'nothing_to_answer',
+    ])
+    .optional(),
+  continueId,
+  turns: z.int().positive().optional(),
   recoveryId: z.string().min(1).max(256).optional(),
   truncated: z.boolean(),
 });
@@ -129,5 +151,6 @@ export const turn = z.strictObject({
   modelId,
   thinking: thinkingLevel,
   text: chatText,
+  ...executionOptions,
 });
 export type Turn = z.infer<typeof turn>;

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
@@ -157,6 +158,12 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
   const dir = temp();
   const folder = temp();
   const projectName = basename(folder);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: folder });
+  git('init', '-q', '-b', 'feature/status');
+  git('remote', 'add', 'origin', 'git@example.com:team/test-repo.git');
+  writeFileSync(join(folder, 'file.txt'), 'new');
+  git('add', 'file.txt');
+  writeFileSync(join(folder, 'file.txt'), 'changed');
   const executablePath = process.env.LURE_BINARY;
   for (const initial of [true, false]) {
     const app = await electron.launch({
@@ -209,6 +216,20 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       ).toBeVisible();
       const input = page.getByRole('textbox', { name: '消息' });
       await expect(input).toBeVisible();
+      const status = conversation.getByRole('region', {
+        name: '项目与 Git 状态',
+      });
+      for (const text of [
+        projectName,
+        'test-repo',
+        'feature/status',
+        '新增 1',
+        '修改 1',
+        '已暂存 1',
+        '未暂存 1',
+      ]) {
+        await expect(status.getByText(text, { exact: true })).toBeVisible();
+      }
       for (const [width, height] of [
         [1440, 900],
         [1238, 884],
@@ -219,7 +240,10 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
         const send = page.getByRole('button', { name: '发送消息' });
         await expect(send).toBeInViewport({ ratio: 1 });
         await expect(settings).toBeInViewport({ ratio: 1 });
+        await expect(status).toBeInViewport({ ratio: 1 });
+        const bar = await status.boundingBox();
         const editor = await input.boundingBox();
+        expect(bar && editor && bar.y + bar.height < editor.y).toBe(true);
         const timeline = await log.boundingBox();
         if (width >= 1238) {
           expect((await projects.boundingBox())?.width).toBe(276);

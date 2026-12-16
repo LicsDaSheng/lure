@@ -7,9 +7,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
+import { createModels } from '@earendil-works/pi-ai/models';
+import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { afterEach, expect, test, vi } from 'vitest';
 import { readChat, sendChat } from '../../src/agent/chat';
+import { openHarness } from '../../src/agent/sessions';
 import { temp } from '../fixtures/temp';
 
 const input = {
@@ -23,7 +27,7 @@ const input = {
   thinking: 'off' as const,
   text: '处理项目文件',
 };
-function gateway(calls: [string, object][]) {
+function gateway(calls: [string, object][], rounds = 1) {
   const bodies: {
     tools?: { function: { name: string } }[];
     messages: { role: string }[];
@@ -35,14 +39,15 @@ function gateway(calls: [string, object][]) {
       bodies.push(body);
       const tools =
         body.tools?.length &&
-        !body.messages.some((m: { role: string }) => m.role === 'tool');
+        body.messages.filter((m: { role: string }) => m.role === 'tool')
+          .length < rounds;
       const delta = tools
         ? {
             role: 'assistant',
             content: '开始处理',
             tool_calls: calls.map(([name, args], index) => ({
               index,
-              id: `call_${index}`,
+              id: `call_${bodies.length}_${index}`,
               type: 'function',
               function: { name, arguments: JSON.stringify(args) },
             })),
@@ -294,4 +299,50 @@ test('命令超时和输出截断会通知模型，不影响后续工具', async
   );
   expect(messages).toContain('Full output:');
   expect(messages).toContain('Command exited with code 9');
+});
+test('工具调用默认上限为 200 轮，超过十二轮后仍可完成', async () => {
+  const root = realpathSync(temp());
+  const dir = temp();
+  writeFileSync(join(root, 'a'), '内容');
+  const bodies = gateway([['read', { path: 'a' }]], 13);
+  expect((await run(root, dir)).state).toBe('idle');
+  expect(bodies).toHaveLength(14);
+  const harness = await openHarness(dir, { models: createModels() }, true);
+  try {
+    const conversation = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
+    expect((await conversation?.agent(ctx))?.maxTurns).toBe(200);
+  } finally {
+    await harness.close(ctx);
+  }
+});
+test('触顶后重开可用原工具结果继续，清除旧上限且不重发输入', async () => {
+  const project = { projectRoot: realpathSync(temp()) },
+    dir = temp();
+  writeFileSync(join(project.projectRoot, 'a'), '内容');
+  const bodies = gateway([['read', { path: 'a' }]], 3);
+  const signal = new AbortController().signal;
+  const first = await sendChat(
+    dir,
+    { ...input, maxTurns: 1 },
+    signal,
+    vi.fn(),
+    false,
+    project,
+  );
+  expect(first).toMatchObject({
+    state: 'failed',
+    failure: 'turn_limit',
+    turns: 1,
+  });
+  const history = await readChat(dir);
+  expect(history.continueId).toEqual(expect.any(String));
+  const next = { ...input, continueId: history.continueId };
+  const result = await sendChat(dir, next, signal, vi.fn(), true, project);
+  expect(result.state).toBe('idle');
+  expect(bodies).toHaveLength(4);
+  expect(bodies[1]?.messages.at(-1)?.role).toBe('tool');
+  expect(result.messages.filter((m) => m.role === 'user')).toHaveLength(1);
+  await expect(
+    sendChat(dir, next, signal, vi.fn(), true, project),
+  ).rejects.toThrow();
 });

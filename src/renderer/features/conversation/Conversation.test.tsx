@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Bridge } from '../../../shared/ipc';
@@ -36,7 +37,11 @@ const models: ModelSnapshot = {
     },
   ],
 };
-function setup() {
+function setup(
+  gitStatus: Bridge['projects']['gitStatus'] = async () => ({
+    state: 'not-repository',
+  }),
+) {
   const projectId = crypto.randomUUID();
   let emit: Parameters<Bridge['chat']['subscribe']>[0] = () => {};
   const send = vi.fn<Bridge['chat']['send']>();
@@ -59,7 +64,7 @@ function setup() {
     },
   };
   Object.defineProperty(window, 'lure', {
-    value: { chat: bridge },
+    value: { chat: bridge, projects: { gitStatus } },
     configurable: true,
   });
   const chat = createChatStore();
@@ -91,6 +96,62 @@ function setup() {
 afterEach(() => {
   cleanup();
   Reflect.deleteProperty(window, 'lure');
+});
+
+test('输入框上方显示当前项目和 Git 变更，重新聚焦时更新，切换项目后忽略迟到的状态', async () => {
+  const gitStatus = vi.fn<Bridge['projects']['gitStatus']>().mockResolvedValue({
+    state: 'repository',
+    name: 'demo-repo',
+    branch: 'feature/test',
+    ahead: 1,
+    behind: 0,
+    changes: {
+      modified: 2,
+      added: 1,
+      deleted: 1,
+      renamed: 0,
+      conflicted: 0,
+      staged: 1,
+      unstaged: 3,
+      untracked: 4,
+    },
+  });
+  const { projectId, switchTo } = setup(gitStatus);
+  const bar = within(screen.getByRole('region', { name: '项目与 Git 状态' }));
+  await bar.findByText('demo-repo');
+  expect(gitStatus).toHaveBeenCalledWith(projectId);
+  expect(bar.getByTitle('/demo').textContent).toBe('示例');
+  for (const label of [
+    'feature/test',
+    '领先 1',
+    '有变更',
+    '修改 2',
+    '新增 1',
+    '删除 1',
+    '已暂存 1',
+    '未暂存 3',
+    '未跟踪 4',
+  ])
+    expect(bar.getByText(label)).toBeDefined();
+  expect(bar.queryByText(/冲突/)).toBeNull();
+
+  let finish = () => {};
+  gitStatus.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ state: 'unavailable' });
+      }),
+  );
+  fireEvent.focus(window);
+  expect(gitStatus).toHaveBeenCalledTimes(2);
+  gitStatus.mockResolvedValueOnce({ state: 'not-repository' });
+  const other = crypto.randomUUID();
+  switchTo(other);
+  await screen.findByText('非 Git 仓库');
+  expect(gitStatus).toHaveBeenLastCalledWith(other);
+  await act(async () => finish());
+  expect(screen.queryByText('Git 状态不可用')).toBeNull();
+  expect(screen.queryByText('demo-repo')).toBeNull();
 });
 
 test('只允许选用已启用模型；切换会重置不支持的档位，输入法确认及换行不发送', async () => {
@@ -430,4 +491,36 @@ test('按用户消息分轮，截断的历史和正在生成的回答各自保�
   expect(
     screen.getByRole('region', { name: '第 3 轮对话' }).textContent,
   ).toMatch(/第三问.*正在回复/);
+});
+test('触顶显示实际轮数，继续执行沿用会话并保留草稿', async () => {
+  const { chat, send, projectId } = setup();
+  await screen.findByLabelText('消息');
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const sessionId = crypto.randomUUID();
+  act(() =>
+    chat.patch(projectId, {
+      sessionId,
+      draft: '另一个问题',
+      choice: { providerId, modelId: 'first', thinking: 'off' },
+      snapshot: {
+        state: 'failed',
+        failure: 'turn_limit',
+        turns: 12,
+        continueId: '42',
+        messages: [],
+        truncated: false,
+      },
+    }),
+  );
+  expect(screen.getByRole('alert').textContent).toContain('12 轮');
+  expect(screen.queryByLabelText('工具轮次上限')).toBeNull();
+  expect(screen.queryByText('不限轮次')).toBeNull();
+  send.mockResolvedValue({ state: 'idle', messages: [], truncated: false });
+  fireEvent.click(screen.getByRole('button', { name: '继续执行' }));
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId, continueId: '42' }),
+    ),
+  );
+  expect(screen.getByDisplayValue('另一个问题')).toBeTruthy();
 });

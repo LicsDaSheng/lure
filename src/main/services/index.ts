@@ -54,6 +54,9 @@ export function service(
       case 'projects.list':
         if (!projects) throw new ProjectFailure('unavailable');
         return { projects: projects.list() };
+      case 'projects.gitStatus':
+        if (!projects) throw new ProjectFailure('unavailable');
+        return projects.gitStatus(cmd.params.projectId);
       case 'projects.open':
         if (!projects) throw new ProjectFailure('unavailable');
         return { project: await projects.open() };

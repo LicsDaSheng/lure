@@ -95,7 +95,7 @@ export function Timeline({
   }
   for (const message of messages) append(message);
   if (run) {
-    if (!run.action)
+    if (!run.action && run.text)
       append({ id: `user:${run.id}`, role: 'user', text: run.text });
     for (const record of run.records ?? []) append(record);
     if (run.partial)
