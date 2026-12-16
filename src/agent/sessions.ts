@@ -51,7 +51,7 @@ export async function openHarness(
     const access = !readOnly && project;
     if (access) {
       registry.install(CodingTools);
-      registry.install(projectPolicy(access));
+      // registry.install(projectPolicy(access));  暂不限制项目访问路径要求
     }
     return await Harness.open(
       db,

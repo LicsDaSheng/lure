@@ -1,10 +1,63 @@
 import {
   type EntryRecord,
   type LiveState,
+  type ToolDiagnostic,
   ToolResultEntry,
 } from '@earendil-works/pi-durable';
 import { type ChatSnapshot, chatChoice, type ToolRecord } from '../shared/chat';
 import { relativeFile } from './project-policy';
+
+function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
+  return diagnostics.some(
+    (d) => d.code === 'full_output' || d.code === 'truncated',
+  );
+}
+
+function commandResult(
+  record: ToolRecord,
+  content: string,
+  diagnostics: readonly ToolDiagnostic[],
+  legacy?: string,
+) {
+  // 旧版会话把状态摘要放在命令输出的开头。
+  const output =
+    legacy && (content === legacy || content.startsWith(`${legacy}\n`))
+      ? content.slice(legacy.length + 1)
+      : content;
+  record.preview = output.slice(-4096);
+  if (output.length > 4096 || outputTruncated(diagnostics))
+    record.truncated = true;
+
+  if (record.status === 'success') {
+    record.text = legacy ?? '退出码 0';
+    record.description = output
+      .split(/\r?\n/)
+      .findLast((line) => line.trim())
+      ?.trim()
+      .slice(0, 512);
+    return;
+  }
+
+  const exit = diagnostics.find((d) => d.code === 'exit_code')?.message;
+  const code =
+    exit?.match(/Command exited with code (-?\d+)/)?.[1] ??
+    legacy?.match(/^(?:退出码|Command exited with code|exit) (-?\d+)/)?.[1];
+  const errors = diagnostics
+    .filter((d) => d.severity === 'error' && d.code !== 'exit_code')
+    .map((d) => d.message)
+    .join('\n');
+  record.text =
+    code !== undefined
+      ? `exit ${code}`
+      : errors.includes('Command timed out') || legacy === '命令执行超时'
+        ? 'timed out'
+        : errors.includes('Command aborted')
+          ? 'aborted'
+          : 'Failed';
+  if (errors) record.commandError = errors.slice(0, 4096);
+  const reason = errors.trim() || output.trim() || exit || legacy;
+  record.description = reason?.split(/\r?\n/, 1)[0]?.trim().slice(0, 512);
+}
 
 export function projectEntries(
   entries: readonly EntryRecord[],
@@ -79,6 +132,7 @@ export function projectEntries(
         const record = calls.get(message.toolCallId);
         if (!record || record.name !== message.toolName) continue;
         calls.delete(message.toolCallId);
+        // 会话被取消或打断时，工具结果未确认；区别于 Shell 返回的 Command aborted 错误。
         if (
           entry.data?.diagnostics.some(
             (d) => d.code === 'aborted' || d.code === 'interrupted',
@@ -95,53 +149,31 @@ export function projectEntries(
           typeof details.summary === 'string'
             ? details.summary.slice(0, 160)
             : undefined;
-        const exit = diagnostics
-          .find((d) => d.code === 'exit_code')
-          ?.message.match(/code (-?\d+)/)?.[1];
-        const timeout = diagnostics.some((d) =>
-          d.message.includes('Command timed out'),
-        );
-        record.text =
-          legacy ??
-          (exit
-            ? `退出码 ${exit}`
-            : timeout
-              ? '命令执行超时'
-              : message.isError
-                ? '工具调用失败'
-                : {
-                    read: '已读取',
-                    write: '已写入',
-                    edit: '已修改',
-                    bash: '退出码 0',
-                  }[record.name]);
-        if (
-          diagnostics.some(
-            (d) => d.code === 'full_output' || d.code === 'truncated',
-          )
-        )
-          record.text += '，输出已截断';
-        if (
-          record.name === 'bash' ||
-          (record.name === 'read' && !message.isError)
-        ) {
-          const content = message.content
+        // Durable 将面向模型的 <harness> 诊断作为最后一个独立内容块追加。
+        const output = () =>
+          message.content
             .slice(0, diagnostics.length ? -1 : undefined)
             .map((p) => (p.type === 'text' ? p.text : ''))
             .join('');
-          const prefix = `${record.text}\n`;
-          const text =
-            legacy && record.name === 'bash' && content.startsWith(prefix)
-              ? content.slice(prefix.length)
-              : content;
-          if (record.name === 'bash' && (!content || content === record.text))
-            continue;
+        if (record.name === 'bash') {
+          record.durationMs = message.durationMs;
+          commandResult(record, output(), diagnostics, legacy);
+          continue;
+        }
+        record.text =
+          legacy ??
+          (message.isError
+            ? '工具调用失败'
+            : {
+                read: '已读取',
+                write: '已写入',
+                edit: '已修改',
+              }[record.name]);
+        if (outputTruncated(diagnostics)) record.text += '，输出已截断';
+        if (record.name === 'read' && !message.isError) {
+          const text = output();
           record.preview = text.slice(0, 4096);
-          if (text.length > 4096)
-            record.text =
-              record.name === 'bash'
-                ? `${record.text}，预览已截断`
-                : '已读取，预览已截断';
+          if (text.length > 4096) record.text = '已读取，预览已截断';
         }
       }
     }

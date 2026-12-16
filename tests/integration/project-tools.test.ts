@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
+import { ExecutionError } from '@earendil-works/pi-durable/env';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { afterEach, expect, test, vi } from 'vitest';
 import { readChat, sendChat } from '../../src/agent/chat';
@@ -245,13 +246,38 @@ test('项目命令返回输出、错误与退出码，历史重开不重复执�
     dir = temp();
   gateway([
     ['bash', { command: 'printf hello >> result; cat result' }],
-    ['bash', { command: 'echo bad >&2; exit 7' }],
+    ['bash', { command: 'printf "\\n  bad\\nsecond\\n" >&2; exit 7' }],
+    ['bash', { command: './deploy.sh --dry-run' }],
+    ['bash', { command: 'exit 1' }],
   ]);
   const result = await run(root, dir);
-  expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
+  const records = result.messages.filter((m) => m.role === 'tool');
+  expect(records).toMatchObject([
     { name: 'bash', status: 'success', preview: 'hello', text: '退出码 0' },
-    { name: 'bash', status: 'failed', preview: 'bad\n', text: '退出码 7' },
+    {
+      status: 'failed',
+      preview: '\n  bad\nsecond\n',
+      text: 'exit 7',
+      description: 'bad',
+    },
+    {
+      status: 'failed',
+      text: 'exit 127',
+      durationMs: expect.any(Number),
+      description: expect.stringContaining('./deploy.sh'),
+    },
+    {
+      status: 'failed',
+      text: 'exit 1',
+      preview: '',
+      description: 'Command exited with code 1',
+    },
   ]);
+  expect(records[2]?.preview?.trim()).toBe(records[2]?.description);
+  expect(JSON.stringify(records[2])).not.toMatch(
+    /Command exited|<harness>|\[error\]/,
+  );
+  expect(records[3]?.commandError).toBeUndefined();
   expect(await readChat(dir)).toEqual(result);
   expect(readFileSync(join(root, 'result'), 'utf8')).toBe('hello');
 });
@@ -282,23 +308,65 @@ test('本机 Shell 使用项目工作目录和开发工具路径，文件工具�
 });
 test('命令超时和输出截断会通知模型，不影响后续工具', async () => {
   const bodies = gateway([
-    ['bash', { command: 'sleep 2', timeout: 0.1 }],
+    ['bash', { command: 'echo starting; sleep 2', timeout: 0.2 }],
     ['bash', { command: 'printf "%70000s" x' }],
     ['bash', { command: 'echo done; exit 9' }],
   ]);
   const result = await run(realpathSync(temp()));
   const records = result.messages.filter((m) => m.role === 'tool');
   expect(records).toMatchObject([
-    { status: 'failed', text: '命令执行超时' },
-    { status: 'success', text: '退出码 0，输出已截断，预览已截断' },
-    { status: 'failed', text: '退出码 9' },
+    {
+      status: 'failed',
+      text: 'timed out',
+      preview: 'starting\n',
+      description: 'Command timed out after 0.2 seconds',
+      commandError: 'Command timed out after 0.2 seconds',
+    },
+    { status: 'success', text: '退出码 0', truncated: true, description: 'x' },
+    { status: 'failed', text: 'exit 9', description: 'done' },
   ]);
   expect(records[1]?.preview).toHaveLength(4096);
+  expect(records[1]?.preview?.endsWith('x')).toBe(true);
   const messages = JSON.stringify(
     bodies[1]?.messages.filter((m) => m.role === 'tool'),
   );
   expect(messages).toContain('Full output:');
   expect(messages).toContain('Command exited with code 9');
+});
+test('Shell 中止和启动错误保留具体原因，不显示诊断包装', async () => {
+  const exec = vi
+    .spyOn(NodeExecutionEnv.prototype, 'exec')
+    .mockResolvedValueOnce({
+      ok: false,
+      error: new ExecutionError('aborted', 'aborted'),
+    })
+    .mockResolvedValueOnce({
+      ok: false,
+      error: new ExecutionError('spawn_error', 'Cannot start shell'),
+    });
+  try {
+    gateway([
+      ['bash', { command: 'first' }],
+      ['bash', { command: 'second' }],
+    ]);
+    const result = await run(realpathSync(temp()));
+    expect(result.messages.filter((m) => m.role === 'tool')).toMatchObject([
+      {
+        text: 'aborted',
+        preview: '',
+        description: 'Command aborted',
+        commandError: 'Command aborted',
+      },
+      {
+        text: 'Failed',
+        preview: '',
+        description: 'Cannot start shell',
+        commandError: 'Cannot start shell',
+      },
+    ]);
+  } finally {
+    exec.mockRestore();
+  }
 });
 test('工具调用默认上限为 200 轮，超过十二轮后仍可完成', async () => {
   const root = realpathSync(temp());

@@ -69,6 +69,10 @@ export const toolRecord = z.strictObject({
   status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),
   text: z.string().max(200),
   preview: z.string().max(4096).optional(),
+  description: z.string().max(512).optional(),
+  commandError: z.string().max(4096).optional(),
+  durationMs: z.number().optional(),
+  truncated: z.boolean().optional(),
 });
 export type ToolRecord = z.infer<typeof toolRecord>;
 export const chatMessage = z.union([

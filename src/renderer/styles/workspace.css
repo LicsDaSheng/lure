@@ -189,7 +189,12 @@
 .work-entry-heading svg { flex: none; color: inherit; }
 .work-entry-heading .work-chevron { order: 1; }
 .work-entry details[open] .work-chevron { transform: rotate(90deg); }
-.work-entry summary { cursor: pointer; }
+.work-entry summary { display: block; cursor: pointer; border-radius: 4px; }
+.work-description {
+  display: block; padding: 0 8px 4px 22px; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; font: 12px/1.6 ui-monospace, monospace;
+}
+.work-entry details[open] .work-description { display: none; }
 .work-entry summary:hover { background: var(--hover); }
 .work-entry summary:focus-visible { outline: 2px solid var(--ring); }
 .work-target { min-width: 0; max-width: 64ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -197,12 +202,21 @@
 .work-status { flex: none; margin-left: auto; max-width: 50%; font-size: 11px; text-align: right; }
 .work-entry[data-status='running'] .work-status { color: var(--info); }
 .work-entry:is([data-status='unconfirmed'], [data-status='pending']) .work-status { color: var(--warning); }
-.work-entry[data-status='failed'] .work-status { color: var(--error); }
+.work-duration { color: var(--subtle-foreground); font-variant-numeric: tabular-nums; }
+.work-entry[data-status='failed'] :is(.work-status, .work-terminal-label, .work-command-error) { color: var(--error); }
 .work-entry pre {
   margin-top: 8px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--code); color: var(--foreground); font: 12px/1.75 ui-monospace, monospace;
   max-height: 16rem; overflow: auto; white-space: pre-wrap;
 }
+
+.work-terminal { margin-top: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.work-terminal pre { margin-top: 4px; }
+.work-entry[data-status='failed'] .work-terminal pre {
+  color: var(--error); background: color-mix(in srgb, var(--error) 8%, var(--content));
+  border-color: color-mix(in srgb, var(--error) 22%, var(--content));
+}
+.work-command-error { margin-top: 6px; white-space: pre-wrap; }
 
 .chat-compose-area { min-width: 0; padding: 8px 0 16px; font-size: 12px; overflow-wrap: anywhere; }
 .chat-compose-area > * + * { margin-top: 8px; }

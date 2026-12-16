@@ -17,10 +17,27 @@ const tools = {
   bash: { icon: Terminal, label: '执行' },
 };
 
+function CommandDetail({ message }: { message: ToolRecord }) {
+  return (
+    <div className="work-terminal">
+      <div className="work-terminal-label">
+        Terminal{message.truncated && ' · 输出已截断，仅显示末尾'}
+      </div>
+      <pre>
+        {`$ ${message.path}`}
+        {message.preview && `\n${message.preview}`}
+      </pre>
+      {message.commandError && (
+        <div className="work-command-error">{message.commandError}</div>
+      )}
+    </div>
+  );
+}
+
 function WorkEntry({ message }: { message: ToolRecord }) {
   const { icon: Icon, label } = tools[message.name];
   const heading = (
-    <>
+    <span className="work-entry-heading">
       {message.preview !== undefined && (
         <ChevronRight className="work-chevron" size={14} aria-hidden="true" />
       )}
@@ -29,10 +46,18 @@ function WorkEntry({ message }: { message: ToolRecord }) {
         {label} <code>{message.path}</code>
       </span>
       <span className="work-status">
-        {message.status === 'failed' ? '失败：' : ''}
-        {message.text}
+        <span>
+          {message.status === 'failed' && message.name !== 'bash' && '失败：'}
+          {message.text}
+        </span>
+        {message.durationMs !== undefined && (
+          <span className="work-duration">
+            {' '}
+            · {Math.round(message.durationMs)}ms
+          </span>
+        )}
       </span>
-    </>
+    </span>
   );
   return (
     <article
@@ -42,11 +67,22 @@ function WorkEntry({ message }: { message: ToolRecord }) {
     >
       {message.preview !== undefined ? (
         <details>
-          <summary className="work-entry-heading">{heading}</summary>
-          <pre>{message.preview || '（空内容）'}</pre>
+          <summary>
+            {heading}
+            {message.description && (
+              <span className="work-description" title={message.description}>
+                {message.description}
+              </span>
+            )}
+          </summary>
+          {message.name === 'bash' ? (
+            <CommandDetail message={message} />
+          ) : (
+            <pre>{message.preview || '（空内容）'}</pre>
+          )}
         </details>
       ) : (
-        <div className="work-entry-heading">{heading}</div>
+        heading
       )}
     </article>
   );
