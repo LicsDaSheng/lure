@@ -197,7 +197,7 @@ Renderer 仅通过 `window.lure` 访问白名单能力。Preload 对外暴露明
 | `agent` | `send`、`abort`、`resume`、`subscribe` | 运行标识、控制结果、事件取消订阅函数 |
 | `settings` | `get`、`update` | 可展示的偏好，不回传密钥 |
 | `proxy` | `get`、`update`、`test` | 网络代理配置与无凭据的 HTTPS 隧道测试 |
-| `models` | `get`、`save`、`refresh`、`login` | 提供商配置、模型目录及受控授权状态，不回传已保存的凭据 |
+| `models` | `get`、`save`、`refresh`、`login`、`usage` | 提供商配置、模型目录、受控授权状态及账户额度摘要，不回传已保存的凭据 |
 
 - **命令**：包含 `requestId`、操作名与经 Schema 校验的参数。响应携带相同 ID，区分成功结果与结构化错误。超时不代表未执行，有副作用的请求不可自动重试。
 - **事件**：按会话携带 `sessionId`、可选 `runId`、事件类型、流实例标识与递增序号。覆盖文本增量、工具状态和执行终态。流切换或序号缺失时重新获取快照；忽略过期流和重复事件。
@@ -251,6 +251,8 @@ Lure 的生产业务数据统一存放在用户主目录下的 `.lure` 目录。
 - OpenAI Codex：Agent 通过 Pi AI 发起浏览器 OAuth，主进程校验授权地址并打开系统浏览器。只有凭据加密落库后才读取 `openai-codex` SDK 目录；该目录不代表账号级可用性。已过期的凭据可在后台续期。
 - DeepSeek：使用官方 Base URL 和手动填写的 API Key，通过 `/models` 发现模型。
 - OpenAI 兼容模式：手动填写 Base URL、API Key 和模型 ID，可配置多个实例。支持 `/models` 的网关提供额外发现结果；网关不支持时保留手动模型。连接测试只读取目录，不调用推理接口。
+
+输入框状态栏仅针对选中的官方提供商请求 `models.usage`。主进程复用凭据解密和续期逻辑，向 Codex 的 `/backend-api/wham/usage` 查询七天窗口，或向 DeepSeek 的 `/user/balance` 查询各币种总余额。仅返回周剩余百分比和重置时间，或币种和金额；不存储原始响应。相同提供商的请求在内存中合并缓存 30 秒，更换凭据或断开时失效。
 
 ### 7.2 应用网络代理
 

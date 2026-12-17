@@ -248,6 +248,7 @@
 .project-status-state { color: var(--success); }
 .project-status-state[data-dirty=true] { color: var(--warning); }
 .project-status-state[data-conflict=true] { color: var(--error); }
+.model-usage { margin-left: auto; color: var(--muted-foreground); white-space: normal; text-align: right; }
 .message-queue {
   max-height: min(28vh, 240px); overflow-y: auto; overscroll-behavior: contain;
   background: var(--sidebar); border: 1px solid var(--border); border-radius: 14px; padding: 4px 10px;

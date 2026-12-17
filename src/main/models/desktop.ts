@@ -5,6 +5,7 @@ import type { Host } from '../runtime/host';
 import { discoverModels, ModelFailure } from './discovery';
 import { ModelRepository } from './repository';
 import { ModelService } from './service';
+import { readUsage } from './usage';
 
 function requireEncryption() {
   if (
@@ -65,6 +66,7 @@ export function desktopModels(
     },
     submit: (id, value) => host.submitCodex(id, value),
     discover: discoverModels,
+    usage: readUsage,
     openBrowser: (url) => shell.openExternal(url),
     notify,
   });

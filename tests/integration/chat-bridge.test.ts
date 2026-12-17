@@ -27,6 +27,10 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       seal: (text) => Buffer.from(text).reverse(),
       open: (bytes) => Buffer.from(bytes).reverse().toString(),
     },
+    usage: async () => ({
+      kind: 'deepseek',
+      balances: [{ currency: 'USD', total: '2.52' }],
+    }),
     discover: async () => [],
     login: vi.fn(),
     codexList: vi.fn(),
@@ -114,6 +118,15 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     await ready;
     await import('../../src/preload/index');
     const api: Bridge = expose.mock.calls[0]?.[1];
+    await expect(api.models.usage(providerId)).rejects.toThrow('invalid');
+    const deepseek = models.save({
+      kind: 'deepseek',
+      apiKey: 'fixture-deepseek',
+    });
+    await expect(api.models.usage(deepseek)).resolves.toEqual({
+      kind: 'deepseek',
+      balances: [{ currency: 'USD', total: '2.52' }],
+    });
     expect((await api.chat.levels()).levels.length).toBeGreaterThan(0);
     expect((await api.chat.history(id)).messages).toEqual([]);
     expect(sessions.list(id)).toHaveLength(0);

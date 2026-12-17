@@ -15,7 +15,7 @@ import {
   preferences,
   response,
 } from '../shared/ipc';
-import { modelSnapshot, refreshState } from '../shared/models';
+import { modelSnapshot, modelUsage, refreshState } from '../shared/models';
 import { gitStatus, projectList, projectSelection } from '../shared/projects';
 
 import { proxySettings, proxyTestResult } from '../shared/proxy';
@@ -88,6 +88,7 @@ const api: Bridge = {
   },
   models: {
     get: async () => modelSnapshot.parse(await invoke('models.get')),
+    usage: async (id) => modelUsage.parse(await invoke('models.usage', { id })),
     save: async (params) => {
       await invoke('models.save', params);
     },

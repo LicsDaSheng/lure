@@ -28,8 +28,10 @@ import type { Status } from './events';
 import {
   catalogEntry,
   type ModelSnapshot,
+  type ModelUsage,
   modelId,
   modelSnapshot,
+  modelUsage,
   oauthCredential,
   providerId,
   type RefreshState,
@@ -134,6 +136,11 @@ export const command = z.discriminatedUnion('op', [
   z.strictObject({ requestId, op: z.literal('models.get') }),
   z.strictObject({
     requestId,
+    op: z.literal('models.usage'),
+    params: z.strictObject({ id: providerId }),
+  }),
+  z.strictObject({
+    requestId,
     op: z.literal('models.save'),
     params: saveProvider,
   }),
@@ -181,6 +188,7 @@ export const response = z.discriminatedUnion('ok', [
       proxyTestResult,
       health,
       modelSnapshot,
+      modelUsage,
       projectList,
       projectSelection,
       gitStatus,
@@ -233,6 +241,7 @@ export interface Bridge {
   };
   models: {
     get(): Promise<ModelSnapshot>;
+    usage(id: string): Promise<ModelUsage>;
     save(params: SaveProvider): Promise<void>;
     test(params: SaveProvider): Promise<RefreshState>;
     refresh(id: string): Promise<void>;

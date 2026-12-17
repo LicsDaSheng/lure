@@ -62,6 +62,30 @@ export const providerModel = catalogEntry.extend({
   missing: z.boolean(),
   enabled: z.boolean(),
 });
+export const modelUsage = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('openai_codex'),
+    remainingPercent: z.number().min(0).max(100),
+    resetsAt: z.int().positive().max(8_640_000_000_000_000),
+  }),
+  z.strictObject({
+    kind: z.literal('deepseek'),
+    balances: z
+      .array(
+        z.strictObject({
+          currency: z.enum(['CNY', 'USD']),
+          total: z
+            .string()
+            .max(32)
+            .regex(/^-?\d+(?:\.\d+)?$/),
+        }),
+      )
+      .min(1)
+      .max(2),
+  }),
+]);
+export type ModelUsage = z.infer<typeof modelUsage>;
+
 export const modelSnapshot = z.strictObject({
   providers: z.array(
     z.strictObject({

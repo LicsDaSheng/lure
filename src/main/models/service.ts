@@ -3,6 +3,7 @@ import type {
   CatalogEntry,
   LoginState,
   ModelSnapshot,
+  ModelUsage,
   OAuthCredential,
   RefreshState,
   SaveProvider,
@@ -16,6 +17,7 @@ import {
   validateCallback,
 } from './discovery';
 import type { ModelRepository } from './repository';
+import type { readUsage } from './usage';
 
 export type LoginInteraction = {
   id: string;
@@ -31,6 +33,7 @@ interface Dependencies {
     compatible: boolean,
     signal: AbortSignal,
   ): Promise<CatalogEntry[]>;
+  usage: typeof readUsage;
   codexList(signal: AbortSignal): Promise<CatalogEntry[]>;
   renew?(
     credential: OAuthCredential,
@@ -53,6 +56,14 @@ export class ModelService {
   private readonly running = new Map<
     string,
     { controller: AbortController; done: Promise<void> }
+  >();
+  private readonly usageCache = new Map<
+    string,
+    {
+      controller: AbortController;
+      expires: number;
+      result: Promise<ModelUsage>;
+    }
   >();
   private readonly refreshState = new Map<string, RefreshState>();
   private readonly reauth = new Set<string>();
@@ -179,8 +190,54 @@ export class ModelService {
   }
 
   async forChat(id: string, modelId: string): Promise<ChatProvider> {
+    const { provider } = await this.authorize(id, modelId);
+    return provider;
+  }
+
+  async usage(id: string): Promise<ModelUsage> {
+    if (this.closed) throw new ModelFailure('unavailable');
+    const cached = this.usageCache.get(id);
+    if (cached && cached.expires > Date.now()) return cached.result;
+    const p = this.repo.get(id);
+    if (!p?.enabled || p.kind === 'openai_compatible')
+      throw new ModelFailure('invalid');
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = async () => {
+      try {
+        const { provider, accountId } = await this.authorize(id);
+        signal.throwIfAborted();
+        if (provider.kind === 'openai_compatible')
+          throw new ModelFailure('invalid');
+        const result = await this.deps.usage(
+          provider.kind,
+          provider.key,
+          accountId,
+          signal,
+        );
+        signal.throwIfAborted();
+        return result;
+      } catch {
+        throw new ModelFailure('unavailable');
+      }
+    };
+    // 同一账号的模型共享额度，合并切换项目、窗口聚焦和可见性变化触发的请求。
+    const result = load();
+    this.usageCache.set(id, {
+      controller,
+      expires: Date.now() + 30_000,
+      result,
+    });
+    return result;
+  }
+
+  private async authorize(
+    id: string,
+    modelId?: string,
+  ): Promise<{ provider: ChatProvider; accountId?: string }> {
     const p = this.repo.get(id);
     const active = () =>
+      modelId === undefined ||
       this.repo
         .models(id)
         .some(
@@ -212,16 +269,21 @@ export class ModelService {
       if (stored.type !== 'oauth') throw new ModelFailure('invalid');
       const oauth = oauthCredential.parse(JSON.parse(secret));
       if (oauth.expires <= Date.now()) throw new ModelFailure('unavailable');
-      return { id, kind: p.kind, key: oauth.access, baseUrl: null };
+      return {
+        provider: { id, kind: p.kind, key: oauth.access, baseUrl: null },
+        accountId: oauth.accountId,
+      };
     }
     if (stored.type !== 'api_key' || !p.baseUrl || !secret)
       throw new ModelFailure('invalid');
     return {
-      id,
-      kind: p.kind,
-      key: secret,
-      baseUrl:
-        p.kind === 'deepseek' ? deepSeekUrl : normalizeEndpoint(p.baseUrl),
+      provider: {
+        id,
+        kind: p.kind,
+        key: secret,
+        baseUrl:
+          p.kind === 'deepseek' ? deepSeekUrl : normalizeEndpoint(p.baseUrl),
+      },
     };
   }
 
@@ -240,6 +302,8 @@ export class ModelService {
   }
 
   private invalidate(id: string) {
+    this.usageCache.get(id)?.controller.abort();
+    this.usageCache.delete(id);
     this.running.get(id)?.controller.abort();
     this.running.delete(id);
     this.refreshState.delete(id);
@@ -468,5 +532,6 @@ export class ModelService {
     this.closed = true;
     this.cancelLogin();
     for (const id of this.running.keys()) this.invalidate(id);
+    for (const id of this.usageCache.keys()) this.invalidate(id);
   }
 }

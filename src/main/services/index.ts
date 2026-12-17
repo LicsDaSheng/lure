@@ -88,6 +88,8 @@ export function service(
         switch (cmd.op) {
           case 'models.get':
             return models.snapshot();
+          case 'models.usage':
+            return models.usage(cmd.params.id);
           case 'models.save':
             models.save(cmd.params);
             break;

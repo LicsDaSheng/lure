@@ -306,7 +306,11 @@ export function Conversation({
             }
           />
         ) : null}
-        <ProjectStatus project={welcome.project} running={!!run} />
+        <ProjectStatus
+          project={welcome.project}
+          running={!!run}
+          provider={selected}
+        />
         <form
           className="chat-composer"
           onSubmit={(event) => {

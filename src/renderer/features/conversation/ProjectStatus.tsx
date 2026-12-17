@@ -1,5 +1,6 @@
 import { Folder, GitBranch } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import type { ModelUsage, ProviderKind } from '../../../shared/models';
 import type { GitStatus, Project } from '../../../shared/projects';
 
 const labels = {
@@ -89,12 +90,65 @@ function useStatus<T>(
   return status;
 }
 
+const resetTime = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+function usageText(usage: ModelUsage) {
+  if (usage.kind === 'deepseek') {
+    const amounts = usage.balances.map(
+      ({ currency, total }) => `${currency === 'CNY' ? '¥' : '$'}${total}`,
+    );
+    return `余额 ${amounts.join(' · ')}`;
+  }
+  const percent = Number(usage.remainingPercent.toFixed(2));
+  return `周剩余 ${percent}% · ${resetTime.format(usage.resetsAt)} 重置`;
+}
+
+function ModelStatus({
+  id,
+  kind,
+  running,
+}: {
+  id: string;
+  kind: ModelUsage['kind'];
+  running: boolean;
+}) {
+  const usage = useStatus(
+    id,
+    window.lure.models.usage,
+    running ? 60_000 : 120_000,
+  );
+  const codex = kind === 'openai_codex';
+  const label = codex ? '周额度' : '余额';
+  return (
+    <span
+      className="model-usage"
+      title={
+        codex ? 'OpenAI Codex 订阅周额度（本地时间）' : 'DeepSeek 账户余额'
+      }
+    >
+      {usage === undefined
+        ? `${label} …`
+        : usage
+          ? usageText(usage)
+          : `${label}不可用`}
+    </span>
+  );
+}
+
 export function ProjectStatus({
   project,
   running,
+  provider,
 }: {
   project: Project;
   running: boolean;
+  provider?: { providerId: string; kind: ProviderKind };
 }) {
   const status = useStatus(
     project.id,
@@ -110,6 +164,14 @@ export function ProjectStatus({
         </span>
         <RepositoryStatus status={status} />
       </section>
+      {provider && provider.kind !== 'openai_compatible' && (
+        <ModelStatus
+          key={provider.providerId}
+          id={provider.providerId}
+          kind={provider.kind}
+          running={running}
+        />
+      )}
     </div>
   );
 }

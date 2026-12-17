@@ -41,8 +41,13 @@ function setup(
   gitStatus: Bridge['projects']['gitStatus'] = async () => ({
     state: 'not-repository',
   }),
+  providers = models.providers,
 ) {
   const projectId = crypto.randomUUID();
+  const usage = vi.fn<Bridge['models']['usage']>().mockResolvedValue({
+    kind: 'deepseek',
+    balances: [{ currency: 'CNY', total: '12.34' }],
+  });
   let emit: Parameters<Bridge['chat']['subscribe']>[0] = () => {};
   const send = vi.fn<Bridge['chat']['send']>();
   const stop = vi.fn<Bridge['chat']['stop']>().mockResolvedValue(undefined);
@@ -67,7 +72,7 @@ function setup(
     },
   };
   Object.defineProperty(window, 'lure', {
-    value: { chat: bridge, projects: { gitStatus } },
+    value: { chat: bridge, projects: { gitStatus }, models: { usage } },
     configurable: true,
   });
   const chat = createChatStore();
@@ -81,7 +86,7 @@ function setup(
       onAdd={vi.fn()}
       adding={false}
       chat={chat}
-      models={models}
+      models={{ ...models, providers }}
       ready
       configure={() => {}}
     />
@@ -90,6 +95,7 @@ function setup(
   return {
     projectId,
     chat,
+    usage,
     send,
     queue,
     stop,
@@ -150,6 +156,62 @@ test('输入框上方显示当前项目和 Git 变更，重新聚焦时更新，
   await act(async () => finish());
   expect(screen.queryByText('Git 状态不可用')).toBeNull();
   expect(screen.queryByText('demo-repo')).toBeNull();
+});
+
+test('按当前提供商展示余额或本地周重置时间，切换后忽略迟到结果，兼容网关不查询', async () => {
+  const deepseek = models.providers[0];
+  if (!deepseek) throw Error();
+  const codex = crypto.randomUUID();
+  const gateway = crypto.randomUUID();
+  const { usage } = setup(undefined, [
+    deepseek,
+    {
+      ...deepseek,
+      id: codex,
+      kind: 'openai_codex',
+      name: 'Codex',
+      baseUrl: null,
+    },
+    { ...deepseek, id: gateway, kind: 'openai_compatible', name: '网关' },
+  ]);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const select = (id: string) =>
+    fireEvent.change(screen.getByLabelText('模型'), {
+      target: { value: JSON.stringify([id, 'first']) },
+    });
+  expect(usage).not.toHaveBeenCalled();
+  select(providerId);
+  await screen.findByText('余额 ¥12.34');
+  expect(usage).toHaveBeenCalledWith(providerId);
+  let finish = () => {};
+  usage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            kind: 'deepseek',
+            balances: [{ currency: 'USD', total: '98.00' }],
+          });
+      }),
+  );
+  fireEvent.focus(window);
+  usage.mockResolvedValueOnce({
+    kind: 'openai_codex',
+    remainingPercent: 76,
+    resetsAt: new Date(2030, 11, 25, 15, 30).getTime(),
+  });
+  select(codex);
+  expect(usage).toHaveBeenLastCalledWith(codex);
+  await screen.findByText(/周剩余 76% · 12\/25 15:30 重置/);
+  await act(async () => finish());
+  expect(screen.queryByText(/余额/)).toBeNull();
+  select(gateway);
+  expect(screen.queryByText(/周剩余/)).toBeNull();
+  expect(usage).toHaveBeenCalledTimes(3);
+  usage.mockRejectedValueOnce(Error('内部错误'));
+  select(providerId);
+  await screen.findByText('余额不可用');
+  expect(screen.queryByText(/内部错误/)).toBeNull();
 });
 
 test('只允许选用已启用模型；切换会重置不支持的档位，输入法确认及换行不发送', async () => {

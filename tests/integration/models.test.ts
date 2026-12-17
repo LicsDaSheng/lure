@@ -18,15 +18,17 @@ function setup(path = temp()) {
   const codexList =
     vi.fn<ConstructorParameters<typeof ModelService>[1]['codexList']>();
   const login = vi.fn<ConstructorParameters<typeof ModelService>[1]['login']>();
+  const usage = vi.fn<ConstructorParameters<typeof ModelService>[1]['usage']>();
   const service = new ModelService(repo, {
     vault,
+    usage,
     discover: fetchModels,
     codexList,
     login,
     openBrowser: vi.fn(),
     notify: vi.fn(),
   });
-  return { db, repo, service, fetchModels, codexList, login, path };
+  return { db, repo, service, fetchModels, usage, codexList, login, path };
 }
 const compatible = {
   kind: 'openai_compatible',
@@ -35,6 +37,38 @@ const compatible = {
   apiKey: 'fixture-key',
   modelIds: ['local'],
 } as const;
+
+test('相同提供商合并额度查询，替换密钥或断开后不复用旧余额', async () => {
+  const { db, service, usage, fetchModels } = setup();
+  try {
+    fetchModels.mockResolvedValue([]);
+    const id = service.save({ kind: 'deepseek', apiKey: 'first' });
+    const first = {
+      kind: 'deepseek' as const,
+      balances: [{ currency: 'CNY' as const, total: '18.00' }],
+    };
+    usage.mockResolvedValueOnce(first).mockRejectedValueOnce(Error('private'));
+    expect(await Promise.all([service.usage(id), service.usage(id)])).toEqual([
+      first,
+      first,
+    ]);
+    expect(usage).toHaveBeenCalledOnce();
+    service.save({ kind: 'deepseek', id, apiKey: 'second' });
+    await expect(service.usage(id)).rejects.toThrow('unavailable');
+    expect(usage).toHaveBeenLastCalledWith(
+      'deepseek',
+      'second',
+      undefined,
+      expect.any(AbortSignal),
+    );
+    service.disconnect(id);
+    await expect(service.usage(id)).rejects.toThrow('unavailable');
+    expect(usage).toHaveBeenCalledTimes(2);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
 
 test('兼容配置安全落库，重启读取缓存，刷新失败保留模型', async () => {
   const first = setup();
@@ -192,6 +226,7 @@ test('密钥存储不可用时授权不落库，也不触发模型刷新', async
       open: vi.fn(),
     },
     discover: vi.fn(),
+    usage: vi.fn(),
     openBrowser: vi.fn(),
     notify: vi.fn(),
     codexList,
@@ -227,6 +262,7 @@ test('过期 Codex 凭据单次续期并更新密文版本，目录仍来自 SDK
   };
   const next = {
     ...token,
+    accountId: 'account',
     access: 'fixture-new',
     refresh: 'fixture-new-refresh',
     expires: Date.now() + 60_000,
@@ -247,8 +283,14 @@ test('过期 Codex 凭据单次续期并更新密文版本，目录仍来自 SDK
       expires: token.expires,
     },
   );
+  const usage = vi.fn().mockResolvedValue({
+    kind: 'openai_codex',
+    remainingPercent: 20,
+    resetsAt: Date.now() + 3600000,
+  });
   const service = new ModelService(repo, {
     vault,
+    usage,
     renew,
     codexList,
     discover: vi.fn(),
@@ -257,8 +299,18 @@ test('过期 Codex 凭据单次续期并更新密文版本，目录仍来自 SDK
     notify: vi.fn(),
   });
   try {
-    await Promise.all([service.startup(), service.refresh(id)]);
+    await Promise.all([
+      service.startup(),
+      service.refresh(id),
+      service.usage(id),
+    ]);
     expect(renew).toHaveBeenCalledOnce();
+    expect(usage).toHaveBeenCalledWith(
+      'openai_codex',
+      'fixture-new',
+      'account',
+      expect.any(AbortSignal),
+    );
     const stored = repo.credential(id);
     expect(stored).toMatchObject({ version: 2, expires: next.expires });
     expect(stored && JSON.parse(vault.open(stored.encrypted))).toEqual(next);

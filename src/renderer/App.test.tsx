@@ -56,6 +56,7 @@ const disconnected: ModelSnapshot['providers'] = [
 ];
 const modelBridge = (providers = disconnected): Bridge['models'] => ({
   get: async () => ({ providers, login: { state: 'idle', manual: false } }),
+  usage: vi.fn(),
   save: vi.fn(),
   test: async () => 'ready',
   refresh: vi.fn(),

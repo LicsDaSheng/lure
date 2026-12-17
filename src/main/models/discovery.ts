@@ -69,15 +69,26 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-export async function discoverModels(
-  baseUrl: string,
+export async function requestJson(
+  url: string,
   key: string,
-  compatible: boolean,
   signal: AbortSignal,
-  request = fetch,
-): Promise<CatalogEntry[]> {
-  const response = await request(`${normalizeEndpoint(baseUrl)}/models`, {
-    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+  {
+    compatible = false,
+    accountId,
+    request = fetch,
+  }: {
+    compatible?: boolean;
+    accountId?: string;
+    request?: typeof fetch;
+  },
+) {
+  const response = await request(url, {
+    headers: {
+      Authorization: `Bearer ${key}`,
+      Accept: 'application/json',
+      ...(accountId && { 'ChatGPT-Account-Id': accountId }),
+    },
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
   });
@@ -88,7 +99,23 @@ export async function discoverModels(
     if ([401, 403].includes(response.status)) throw new ModelFailure('auth');
     throw new ModelFailure('unavailable');
   }
-  const result = listing.safeParse(await readJson(response));
+  return readJson(response);
+}
+
+export async function discoverModels(
+  baseUrl: string,
+  key: string,
+  compatible: boolean,
+  signal: AbortSignal,
+  request = fetch,
+): Promise<CatalogEntry[]> {
+  const body = await requestJson(
+    `${normalizeEndpoint(baseUrl)}/models`,
+    key,
+    signal,
+    { compatible, request },
+  );
+  const result = listing.safeParse(body);
   if (!result.success) throw new ModelFailure('unavailable');
   return result.data.data
     .filter(
