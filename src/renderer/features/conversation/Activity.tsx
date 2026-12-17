@@ -1,4 +1,4 @@
-import { ChevronRight, ListChecks, LoaderCircle } from 'lucide-react';
+import { ChevronRight, ListChecks } from 'lucide-react';
 import { memo, useMemo, useState, useSyncExternalStore } from 'react';
 import { duration } from '../../../../plugins/tools/coding-words';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
@@ -6,6 +6,7 @@ import { cardFor } from '../../../../plugins/tools/web';
 import type { ToolRecord } from '../../../shared/chat';
 import type { Row } from './conversation-model';
 import { MessageRow } from './MessageRow';
+import { busyIcon, type Progress, thoughtIcon } from './progress';
 
 function useActivitySummary(steps: Row[]) {
   const group = useMemo(() => {
@@ -31,11 +32,11 @@ function useActivitySummary(steps: Row[]) {
 export const Activity = memo(
   function Activity({
     steps,
-    liveLabel,
+    progress,
     load,
   }: {
     steps: Row[];
-    liveLabel?: string;
+    progress?: Progress;
     load?: LoadToolDetail;
   }) {
     const [open, setOpen] = useState(false);
@@ -66,16 +67,16 @@ export const Activity = memo(
       counts,
       ([name, count]) => cardFor(name).summary?.(count) ?? `${name} × ${count}`,
     ).join(' · ');
-    const summary =
-      tools ||
-      (steps.some((step) => step.role === 'assistant')
-        ? '执行过程'
-        : '思考过程');
+    const onlyThoughts = steps.every((step) => step.role === 'thought');
+    const summary = tools || (onlyThoughts ? '思考过程' : '执行过程');
     const title = current && cardFor(current.name).describe(current);
     const live =
       current && title
-        ? `${current.status === 'pending' ? '等待执行' : (cardFor(current.name).running?.(current) ?? current.text)} ${title.target || title.label}`
-        : liveLabel;
+        ? {
+            icon: busyIcon,
+            label: `${current.status === 'pending' ? '等待执行' : (cardFor(current.name).running?.(current) ?? current.text)} ${title.target || title.label}`,
+          }
+        : progress;
     return (
       <article className="work-activity" data-message-id={first.id}>
         <button
@@ -84,13 +85,14 @@ export const Activity = memo(
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          {live ? (
-            <LoaderCircle size={15} className="work-spin" aria-hidden="true" />
-          ) : (
-            <ListChecks size={16} aria-hidden="true" />
-          )}
+          {live?.icon ??
+            (onlyThoughts ? (
+              thoughtIcon
+            ) : (
+              <ListChecks size={16} aria-hidden="true" />
+            ))}
           <span className="work-activity-label" title={summary}>
-            {live || summary}
+            {live?.label || summary}
           </span>
           <span className="work-count">
             {active ? `${active} 进行中 · ` : ''}
@@ -121,7 +123,7 @@ export const Activity = memo(
   },
   (before, after) =>
     before.load === after.load &&
-    before.liveLabel === after.liveLabel &&
+    before.progress === after.progress &&
     before.steps.length === after.steps.length &&
     before.steps.every((step, index) => step === after.steps[index]),
 );

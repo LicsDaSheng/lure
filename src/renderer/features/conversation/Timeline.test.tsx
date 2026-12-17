@@ -75,7 +75,11 @@ test('一档流式正文不提前当作最终回答，提交后替换进度且�
   };
   const { rerender } = render(<Timeline messages={[]} run={run} />);
   rerender(<Timeline messages={[]} run={{ ...run, partial: '准备修改' }} />);
-  expect(screen.getByRole('status').textContent).toBe('正在生成…');
+  const status = screen.getByRole('status');
+  expect(status.textContent).toBe('正在生成…');
+  expect(
+    status.querySelector('.chat-generating-icon[aria-hidden="true"]'),
+  ).not.toBeNull();
   expect(screen.queryByText('准备修改')).toBeNull();
   rerender(
     <Timeline
@@ -87,7 +91,9 @@ test('一档流式正文不提前当作最终回答，提交后替换进度且�
       }}
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: /正在思考.*3 步/ }));
+  const activity = screen.getByRole('button', { name: /正在思考.*3 步/ });
+  expect(activity.querySelector('.chat-thought-icon')).not.toBeNull();
+  fireEvent.click(activity);
   expect(screen.getByText('核对文件')).toBeDefined();
   rerender(
     <Timeline
@@ -98,11 +104,13 @@ test('一档流式正文不提前当作最终回答，提交后替换进度且�
   expect(
     screen.getByRole('button', { name: /正在生成.*3 步/, expanded: true }),
   ).toBeDefined();
+  expect(activity.querySelector('.chat-generating-icon')).not.toBeNull();
   expect(screen.queryByText('已完')).toBeNull();
   rerender(<Timeline messages={[note, readStep, thought, answer]} />);
   expect(screen.getByText('已完成')).toBeDefined();
   expect(screen.getAllByText('核对文件')).toHaveLength(1);
   expect(screen.queryByText(/正在生成/)).toBeNull();
+  expect(activity.querySelector('.chat-generating-icon')).toBeNull();
 });
 
 test('二档按正文分组，三档单列折叠的思考，四档展开思考并逐项展示工具', () => {
@@ -141,7 +149,29 @@ test('二档按正文分组，三档单列折叠的思考，四档展开思考�
   expect(screen.queryByText('核对文件')).toBeNull();
 });
 
-test('只对助手回复排版，保留表格、引用、任务列表及代码原文', () => {
+test('摘要内的思考展开后渲染 Markdown，不加载图片或创建可导航链接', () => {
+  render(
+    <Timeline
+      messages={[
+        {
+          ...thought,
+          text: '- 核对 `a.ts`\n- [参考](https://example.org) ![图](https://example.org/a.png)',
+        },
+        readStep,
+        answer,
+      ]}
+    />,
+  );
+  expect(screen.queryByLabelText('模型思考')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /读取 1 个文件.*2 步/ }));
+  const content = screen.getByLabelText('模型思考');
+  expect(content.querySelector('h4 .chat-thought-icon')).not.toBeNull();
+  expect(content.querySelector('li code')?.textContent).toBe('a.ts');
+  expect(content.textContent).toContain('参考');
+  expect(content.querySelector('img, a')).toBeNull();
+});
+
+test('用户消息保留原文，助手回复排版表格、引用、任务列表及代码', () => {
   render(
     <Timeline
       messages={[
@@ -347,6 +377,7 @@ test('历史思考独立折叠，没有流式计时时不显示耗时', () => {
   expect(buttons).toHaveLength(2);
   const second = buttons[1];
   if (!second) throw Error('缺少第二条思考');
+  expect(second.querySelector('.chat-thought-icon')).not.toBeNull();
   fireEvent.click(second);
   expect(screen.queryByText('先读取文件')).toBeNull();
   expect(screen.getByText('整理结论')).toBeDefined();

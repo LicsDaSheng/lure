@@ -1,6 +1,7 @@
 import { isValidElement, memo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import './markdown.css';
 
 const plugins = [remarkGfm];
 const components: Components = {
@@ -22,9 +23,15 @@ const components: Components = {
   ),
 };
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({
+  text,
+  className,
+}: {
+  text: string;
+  className?: string;
+}) {
   return (
-    <div className="chat-markdown">
+    <div className={className ? `chat-markdown ${className}` : 'chat-markdown'}>
       <ReactMarkdown remarkPlugins={plugins} skipHtml components={components}>
         {text}
       </ReactMarkdown>

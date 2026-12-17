@@ -19,10 +19,11 @@ const allowed = {
   main: ['electron', 'zod'],
   agent: ['@earendil-works'],
 };
-// Static tool plugin facets have the same process boundaries as src/.
+// Static plugin facets have the same process boundaries as src/.
 function scopeOf(file) {
   const [root, folder, name] = file.split(/[\\/]/);
   if (root === 'src') return folder;
+  if (root === 'plugins' && folder === 'markdown') return 'renderer';
   if (root === 'plugins' && folder === 'tools') {
     if (/^contract(\.ts)?$/.test(name)) return 'shared';
     if (/^worker(\.ts)?$/.test(name)) return 'agent';

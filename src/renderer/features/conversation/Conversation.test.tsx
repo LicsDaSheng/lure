@@ -361,13 +361,14 @@ test('三档思考自动展开，正文开始时收起，增量不打断手动�
   expect(screen.getByText(thought.text)).toBeDefined();
   expect(screen.queryByText('正在生成…')).toBeNull();
   fireEvent.click(button);
-  const latest = { ...thought, text: '查看示例 <b>纯文本</b>' };
+  const latest = { ...thought, text: '查看示例 **检查依赖** <b>纯文本</b>' };
   act(() =>
     emit({ ...target, sequence: 2, thought: { ...latest, streaming: true } }),
   );
   expect(button.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(button);
-  expect(screen.getByText(latest.text)).toBeDefined();
+  expect(screen.getByText('检查依赖').tagName).toBe('STRONG');
+  expect(screen.getByLabelText('模型思考').querySelector('b')).toBeNull();
   act(() =>
     emit({
       ...target,
@@ -378,10 +379,10 @@ test('三档思考自动展开，正文开始时收起，增量不打断手动�
   );
   expect(button.getAttribute('aria-expanded')).toBe('false');
   expect(button.textContent).toMatch(/思考过程.*秒/);
-  expect(screen.queryByText(latest.text)).toBeNull();
+  expect(screen.queryByText('检查依赖')).toBeNull();
   fireEvent.click(button);
   act(() => emit({ ...target, sequence: 4, partial: '回答完成' }));
-  expect(screen.getByText(latest.text)).toBeDefined();
+  expect(screen.getByText('检查依赖').tagName).toBe('STRONG');
   act(() =>
     emit({
       ...target,
@@ -391,9 +392,9 @@ test('三档思考自动展开，正文开始时收起，增量不打断手动�
     }),
   );
   expect(screen.getAllByLabelText('模型思考')).toHaveLength(1);
-  expect(screen.getByText(latest.text)).toBeDefined();
+  expect(screen.getByText('检查依赖').tagName).toBe('STRONG');
   expect(screen.getByLabelText('助手回复').textContent).not.toContain(
-    latest.text,
+    '检查依赖',
   );
 });
 

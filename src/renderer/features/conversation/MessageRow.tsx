@@ -1,8 +1,9 @@
 import { memo, useSyncExternalStore } from 'react';
+import { Markdown } from '../../../../plugins/markdown/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { ToolCard, ToolResult } from '../../../../plugins/tools/web';
 import type { Row } from './conversation-model';
-import { Markdown } from './Markdown';
+import { thoughtIcon } from './progress';
 import { ThoughtRow } from './ThoughtRow';
 
 // Mounted rows follow their own slot, never the whole run. Collapsed groups mount no details.
@@ -31,8 +32,8 @@ export const MessageRow = memo(function MessageRow({
   if (message.role === 'thought') {
     return grouped ? (
       <article className="chat-thought" aria-label="模型思考">
-        <h4>思考过程</h4>
-        <div className="chat-thought-text">{message.text}</div>
+        <h4>{thoughtIcon}思考过程</h4>
+        <Markdown className="chat-thought-text" text={message.text} />
       </article>
     ) : (
       <ThoughtRow

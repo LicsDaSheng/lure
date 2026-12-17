@@ -8,6 +8,7 @@
     "src/renderer",
     "src/shared",
     "src/preload/index.d.ts",
+    "plugins/markdown",
     "plugins/tools"
   ],
   "exclude": ["plugins/tools/worker.ts", "plugins/tools/test/worker.test.ts"]

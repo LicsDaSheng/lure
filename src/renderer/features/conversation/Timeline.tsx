@@ -4,6 +4,7 @@ import type { TranscriptDetail } from '../../../shared/ipc';
 import { Activity } from './Activity';
 import type { ConversationModel, Layout, Row } from './conversation-model';
 import { MessageRow } from './MessageRow';
+import { progressFor, thinking } from './progress';
 
 // Only the last committed text can be a final answer. Group within a user turn, never across one.
 function rows(turn: Row[], detail: TranscriptDetail) {
@@ -21,13 +22,6 @@ function rows(turn: Row[], detail: TranscriptDetail) {
     }
   }
   return items;
-}
-
-function progressLabel(run: Layout) {
-  if (run.stopping) return '正在停止…';
-  if (run.action === 'discard') return '正在放弃任务…';
-  if (run.action === 'resume') return '正在恢复…';
-  return '正在生成…';
 }
 
 type Options = {
@@ -52,11 +46,11 @@ const Turn = memo(function Turn({
             key={item[0]?.id}
             steps={item}
             load={loadDetail}
-            liveLabel={
+            progress={
               live?.thinking && item.at(-1)?.id === live.thinking
-                ? '正在思考…'
+                ? thinking
                 : live?.answering && detail === 1 && item.at(-1) === turn.at(-1)
-                  ? progressLabel(live)
+                  ? progressFor(live)
                   : undefined
             }
           />
@@ -106,6 +100,7 @@ export const Timeline = memo(function Timeline({
     return visible;
   }, [layout, detail]);
   const tail = turns.at(-1)?.at(-1);
+  const progress = progressFor(layout);
   const generating = detail === 1 && !!layout.answering;
   const generatingInActivity =
     generating && (tail?.role === 'thought' || tail?.role === 'tool');
@@ -133,7 +128,8 @@ export const Timeline = memo(function Timeline({
         !layout.executing &&
         !layout.thinking && (
           <p className="chat-progress" role="status">
-            {progressLabel(layout)}
+            {progress.icon}
+            {progress.label}
           </p>
         )}
     </div>

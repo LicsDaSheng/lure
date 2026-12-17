@@ -1,5 +1,7 @@
-import { ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { Markdown } from '../../../../plugins/markdown/web';
+import { thinking, thoughtIcon } from './progress';
 
 export const ThoughtRow = memo(function ThoughtRow({
   id,
@@ -36,8 +38,8 @@ export const ThoughtRow = memo(function ThoughtRow({
       aria-label="模型思考"
     >
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Sparkles size={15} aria-hidden="true" />
-        {streaming ? '正在思考…' : '思考过程'}
+        {thoughtIcon}
+        {streaming ? thinking.label : '思考过程'}
         {elapsed !== undefined && (
           <span title="本次界面观察到的思考用时">
             {elapsed < 1000 ? '< 1 秒' : `${(elapsed / 1000).toFixed(1)} 秒`}
@@ -45,7 +47,7 @@ export const ThoughtRow = memo(function ThoughtRow({
         )}
         <ChevronRight size={14} aria-hidden="true" />
       </button>
-      {open && <div className="chat-thought-text">{text}</div>}
+      {open && <Markdown className="chat-thought-text" text={text} />}
     </article>
   );
 });
