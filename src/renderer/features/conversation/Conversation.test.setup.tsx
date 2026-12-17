@@ -46,6 +46,7 @@ export function setup(
   const queue = vi.fn<Bridge['chat']['queue']>().mockResolvedValue(undefined);
   const bridge: Bridge['chat'] = {
     recover: vi.fn(),
+    compact: vi.fn(),
     list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     older: vi.fn(),

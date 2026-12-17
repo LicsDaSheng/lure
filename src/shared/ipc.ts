@@ -10,11 +10,14 @@ import {
   type ChatPage,
   type ChatSnapshot,
   type ChatUpdate,
+  type CompactInput,
+  chatChoice,
   chatImage,
   chatPage,
   chatProgress,
   chatProvider,
   chatSnapshot,
+  compactInput,
   entryId,
   type ImageRef,
   imageRef,
@@ -119,6 +122,11 @@ export const command = z.discriminatedUnion('op', [
     requestId,
     op: z.literal('chat.image'),
     params: projectTarget.extend({ sessionId: z.uuid(), ref: imageRef }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.compact'),
+    params: compactInput,
   }),
   z.strictObject({
     requestId,
@@ -258,6 +266,7 @@ export interface Bridge {
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
     queue(input: QueueInput): Promise<void>;
     recover(input: RecoveryInput): Promise<ChatSnapshot>;
+    compact(input: CompactInput): Promise<ChatSnapshot>;
     stop(projectId: string, runId: string, sessionId?: string): Promise<void>;
     levels(): Promise<ThinkingCatalog>;
     subscribe(fn: (frame: ChatUpdate) => void): () => void;
@@ -323,6 +332,13 @@ export const workerCommand = z.discriminatedUnion('type', [
     requestId,
     dir: z.string().min(1),
     ref: imageRef,
+  }),
+  z.strictObject({
+    type: z.literal('chat-compact'),
+    requestId,
+    dir: z.string().min(1),
+    choice: chatChoice,
+    provider: chatProvider,
   }),
   z.strictObject({
     type: z.literal('chat-send'),

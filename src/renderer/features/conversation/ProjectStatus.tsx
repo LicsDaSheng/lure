@@ -1,5 +1,5 @@
 import { Folder, GitBranch } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { ModelUsage, ProviderKind } from '../../../shared/models';
 import type { GitStatus, Project } from '../../../shared/projects';
 
@@ -145,7 +145,9 @@ export function ProjectStatus({
   project,
   running,
   provider,
+  children,
 }: {
+  children?: ReactNode;
   project: Project;
   running: boolean;
   provider?: { providerId: string; kind: ProviderKind };
@@ -164,6 +166,7 @@ export function ProjectStatus({
         </span>
         <RepositoryStatus status={status} />
       </section>
+      {children}
       {provider && provider.kind !== 'openai_compatible' && (
         <ModelStatus
           key={provider.providerId}

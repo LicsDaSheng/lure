@@ -8,6 +8,7 @@ import {
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
 import {
+  CompactionEntry,
   type Conversation,
   type EntryId,
   type EntryRecord,
@@ -27,6 +28,7 @@ import {
   type ChatProgress,
   type ChatProvider,
   type ChatSnapshot,
+  fallbackContextWindow,
   type ImageRef,
   levelsFor,
   type ProjectContext,
@@ -35,6 +37,13 @@ import {
   type Turn,
 } from '../shared/chat';
 import type { RunActivity } from './activity';
+import {
+  ContextDoc,
+  compactionPolicy,
+  contextSnapshot,
+  finishCompactions,
+  liveContext,
+} from './context';
 import { userImage, userSummary, withImages } from './images';
 import { openHarness } from './sessions';
 import { outputTail, projectEntries, thoughtOf } from './transcript';
@@ -46,12 +55,14 @@ export function capabilities(): ThinkingCatalog {
     levels: [
       ...codex.getModels().map((m) => ({
         kind: 'openai_codex' as const,
+        contextWindow: m.contextWindow,
         vision: m.input.includes('image'),
         modelId: m.id,
         levels: getSupportedThinkingLevels(m),
       })),
       ...deepseek.getModels().map((m) => ({
         kind: 'deepseek' as const,
+        contextWindow: m.contextWindow,
         vision: m.input.includes('image'),
         modelId: m.id,
         levels: getSupportedThinkingLevels(m),
@@ -100,7 +111,7 @@ function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
           api: 'openai-completions' as const,
           reasoning: !official,
           input: ['text'],
-          contextWindow: 128000,
+          contextWindow: fallbackContextWindow,
           maxTokens: 8192,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           compat: {
@@ -135,34 +146,40 @@ const pageSize = 100;
 async function messagePage(
   root: Conversation,
   maxEntryId?: number,
-): Promise<ChatPage & Pick<ChatSnapshot, 'choice'>> {
+): Promise<ChatPage & ReturnType<typeof projectEntries> & { last: number }> {
   // 使用包含上界的 ID 查询；运行中追加记录不会使历史分页发生偏移。
   const query =
     maxEntryId === undefined ? {} : { maxEntryId: maxEntryId as EntryId };
   const pending: EntryRecord[] = [];
   let page = await root.entries(query, pageSize, undefined, ctx);
+  const last = page.items[0]?.id ?? 0;
   while (true) {
     const entries = page.items;
     if (!page.next) {
       pending.push(...entries);
-      return { ...projectEntries(pending.reverse()), truncated: false };
+      return { last, ...projectEntries(pending.reverse()), truncated: false };
     }
     // 优先在用户输入处断页。超长轮次从助手消息开始，避免拆开工具调用和结果。
-    const user = entries.findLastIndex((entry) =>
-      entry.model?.some((m) => m.role === 'user'),
+    const user = entries.findLastIndex(
+      (entry) =>
+        !CompactionEntry.is(entry) &&
+        entry.model?.some((m) => m.role === 'user'),
     );
     const end =
       user >= pageSize / 2
         ? user
-        : entries.findLastIndex((entry) =>
-            entry.model?.some(
-              (m) => m.role === 'assistant' || m.role === 'user',
-            ),
+        : entries.findLastIndex(
+            (entry) =>
+              !CompactionEntry.is(entry) &&
+              entry.model?.some(
+                (m) => m.role === 'assistant' || m.role === 'user',
+              ),
           );
     const oldest = entries[end];
     if (oldest) {
       pending.push(...entries.slice(0, end + 1));
       return {
+        last,
         ...projectEntries(pending.reverse()),
         truncated: true,
         olderEntryId: oldest.id - 1,
@@ -177,18 +194,31 @@ async function transcript(
   harness: Session,
   root: Conversation,
   state: ChatSnapshot['state'],
+  save = false,
 ): Promise<ChatSnapshot> {
   // 只传递结构化原因，不把模型服务返回的原始错误或凭据传给界面。
   const failure =
     state === 'idle' || state === 'failed'
       ? await lastFailure(harness)
       : undefined;
-  const reason = failure?.reason;
+  const { last, choice, overflow, ...page } = await messagePage(root);
+  const reason =
+    failure?.reason === 'model_error' && overflow
+      ? 'context_overflow'
+      : failure?.reason;
   const limit = reason === 'turn_limit' ? failure : undefined;
   const turns = Number(limit?.detail?.match(/^(\d+) turns?$/)?.[1]);
   const continueId = continuationId(failure);
   return {
-    ...(await messagePage(root)),
+    ...page,
+    ...(await contextSnapshot(
+      harness,
+      root,
+      last,
+      page.olderEntryId,
+      choice,
+      save,
+    )),
     state,
     ...(reason &&
       reason !== 'aborted' && { state: 'failed' as const, failure: reason }),
@@ -333,7 +363,7 @@ function queueFor(
     if (mode === 'followUp') followUps.add(submission.id);
   };
   async function finish(state: ChatSnapshot['state']) {
-    const result = await transcript(harness, root, state);
+    const result = await transcript(harness, root, state, true);
     if (result.state === 'failed' || result.state === 'aborted') {
       let skipped = 0;
       for (const id of followUps) {
@@ -350,12 +380,14 @@ function queueFor(
 }
 
 async function watchProgress(
+  harness: Session,
   root: Conversation,
   signal: AbortSignal,
   progress: (frame: ChatProgress) => void,
   shown = new Set<string>(),
   activity?: RunActivity,
 ) {
+  const usage = await liveContext(harness, root);
   const watch = await root.watch(ctx, { min: 100, max: 200 });
   let previousPartial = '';
   let previousThought: ChatProgress['thought'];
@@ -365,8 +397,10 @@ async function watchProgress(
   watch.start(async (call) => {
     if (call.kind !== 'value' || signal.aborted) return;
     const live = call.value.docs['pi.live'] as LiveState | undefined;
-    if (!live?.run) return;
+    if (!live?.run && !live?.compactions?.length) return;
     activity?.observe(live);
+    const context = await usage(call.value.entries.at(-1)?.id ?? 0, live);
+    if (signal.aborted) return;
     const answer = live.generation?.message;
     const partial =
       answer?.content
@@ -425,6 +459,7 @@ async function watchProgress(
     }
     if (
       !records &&
+      !context &&
       !queueChanged &&
       !thoughtChanged &&
       partial === previousPartial
@@ -437,6 +472,7 @@ async function watchProgress(
       partial,
       ...(thoughtChanged && { thought: thought ?? null }),
       ...(records && { records }),
+      ...(context && { context }),
       ...(queueChanged && { queued }),
     });
   });
@@ -483,14 +519,20 @@ export async function recoverChat(
     if (action === 'discard') {
       await root.abort(ctx, { background: true });
       if (await pendingId(harness)) throw Error('未能放弃任务');
-      const result = await transcript(harness, root, 'aborted');
+      const result = await transcript(harness, root, 'aborted', true);
       if (snapshot.pendingFollowUps)
         result.skippedFollowUps = snapshot.pendingFollowUps;
       return result;
     }
     if (!choice) throw Error('原模型不可用');
     // 旧会话将工具指令保存在 agent 上；现在由 Harness 按请求提供，恢复时也不要重复注入。
-    await root.configure({ instructions: null }, ctx);
+    await root.configure(
+      {
+        instructions: null,
+        compaction: compactionPolicy(source.definition?.contextWindow),
+      },
+      ctx,
+    );
     const queue = queueFor(
       harness,
       root,
@@ -501,6 +543,7 @@ export async function recoverChat(
     );
     const watch = progress
       ? await watchProgress(
+          harness,
           root,
           signal,
           progress,
@@ -508,7 +551,8 @@ export async function recoverChat(
           activity,
         )
       : undefined;
-    const abort = () => void root.abort(ctx).catch(() => {});
+    const abort = () =>
+      void root.abort(ctx, { background: true }).catch(() => {});
     signal.addEventListener('abort', abort, { once: true });
     try {
       const { submissions } = await harness.inspect(ctx);
@@ -520,6 +564,7 @@ export async function recoverChat(
       onReady?.(queue.handle);
       const result = await submission?.wait(ctx);
       await harness.waitForIdle(ctx);
+      await finishCompactions(harness, root);
       if (await pendingId(harness)) throw Error('仍有待恢复任务');
       return await queue.finish(
         signal.aborted || result?.reason === 'aborted'
@@ -536,6 +581,60 @@ export async function recoverChat(
     await harness.close(ctx);
   }
 }
+// 手动压缩只提交摘要任务，不调用 submit(input/continue)，不改变上一轮的失败或续跑状态。
+export async function compactChat(
+  dir: string,
+  choice: ChatChoice,
+  provider: ChatProvider,
+  signal: AbortSignal,
+): Promise<ChatSnapshot> {
+  if (provider.id !== choice.providerId) throw Error('原模型不可用');
+  const source = chatModels({ ...choice, provider });
+  const harness = await openHarness(dir, source, false, true);
+  try {
+    const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
+    if (!root || (await pendingId(harness))) throw Error('会话不可压缩');
+    const policy = compactionPolicy(source.definition?.contextWindow);
+    await root.configure(
+      {
+        model: source.model,
+        thinkingLevel: choice.thinking,
+        compaction: compactionPolicy(source.definition?.contextWindow, true),
+      },
+      ctx,
+    );
+    const abort = () =>
+      void root.abort(ctx, { background: true }).catch(() => {});
+    try {
+      signal.throwIfAborted();
+      const task = await root.compact(undefined, ctx);
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+      const { outcome } = (await harness.waitForTask(task, ctx)).state;
+      let compactResult: ChatSnapshot['compactResult'] = 'failed';
+      if (outcome.status === 'aborted') compactResult = 'aborted';
+      if (outcome.status === 'completed') {
+        const id = outcome.result.submissionId;
+        if (id === undefined) compactResult = 'skipped';
+        else {
+          const write = await harness.submission(id, ctx);
+          const result = await write?.wait(ctx);
+          if (result?.status === 'done') compactResult = 'done';
+        }
+      }
+      return {
+        ...(await transcript(harness, root, 'idle', true)),
+        compactResult,
+      };
+    } finally {
+      signal.removeEventListener('abort', abort);
+      await root.configure({ compaction: policy }, ctx);
+    }
+  } finally {
+    await harness.close(ctx);
+  }
+}
+
 export async function sendChat(
   dir: string,
   input: Turn,
@@ -582,7 +681,7 @@ export async function sendChat(
         tools: project ? CodingTools.tools : [],
         instructions: null,
         maxTurns: input.maxTurns ?? 200,
-        compaction: { enabled: false },
+        compaction: compactionPolicy(source.definition?.contextWindow),
       },
       ctx,
     );
@@ -595,29 +694,43 @@ export async function sendChat(
       ? await withImages(input.text, input.images, source.definition, signal)
       : input.text;
     const queue = queueFor(harness, root, signal, choice, source.definition);
-    const watch = await watchProgress(root, signal, progress, shown, activity);
+    const watch = await watchProgress(
+      harness,
+      root,
+      signal,
+      progress,
+      shown,
+      activity,
+    );
     const abort = () => {
-      void root.abort(ctx).catch(() => {});
+      void root.abort(ctx, { background: true }).catch(() => {});
     };
     try {
       signal.throwIfAborted();
-      const submission = await root.submit(
-        input.continueId
-          ? { type: 'continue' }
-          : {
-              type: 'input',
-              content,
-              whenBusy: 'reject',
-              entry: { kind: 'lure.input', data: choice },
-            },
-        ctx,
-      );
+      const id = await root.commit(async (tx) => {
+        const index = await tx.doc(ContextDoc, root.id);
+        index.choice = choice;
+        return root.admit(
+          tx,
+          input.continueId
+            ? { type: 'continue' }
+            : {
+                type: 'input',
+                content,
+                whenBusy: 'reject',
+                entry: { kind: 'lure.input', data: choice },
+              },
+        );
+      }, ctx);
+      const submission = await harness.submission(id, ctx);
+      if (!submission) throw Error('提交不存在');
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) abort();
       else onReady?.(queue.handle);
       const result = await submission.wait(ctx);
       // 原提交完成后，后续消息仍可能开启多轮运行，直到整个会话空闲才释放。
       await root.waitForIdle(ctx);
+      await finishCompactions(harness, root);
       return await queue.finish(
         signal.aborted || result.reason === 'aborted'
           ? 'aborted'

@@ -1,4 +1,4 @@
-import { memo, useSyncExternalStore } from 'react';
+import { memo, useState, useSyncExternalStore } from 'react';
 import { Markdown } from '../../../../plugins/markdown/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { ToolCard, ToolResult } from '../../../../plugins/tools/web';
@@ -6,6 +6,31 @@ import { MessageImages } from './ChatImages';
 import type { Row } from './conversation-model';
 import { thoughtIcon } from './progress';
 import { ThoughtRow } from './ThoughtRow';
+
+function Summary({
+  id,
+  reason,
+  text,
+}: {
+  id: string;
+  reason: 'threshold' | 'overflow' | 'manual';
+  text: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = {
+    manual: '已手动压缩上下文',
+    threshold: '已自动压缩上下文',
+    overflow: '上下文超限，已压缩',
+  }[reason];
+  return (
+    <article className="chat-compaction" data-message-id={id}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label} · {open ? '收起摘要' : '查看摘要'}
+      </button>
+      {open && <Markdown className="chat-compaction-text" text={text} />}
+    </article>
+  );
+}
 
 // Mounted rows follow their own slot, never the whole run. Collapsed groups mount no details.
 export const MessageRow = memo(function MessageRow({
@@ -26,6 +51,7 @@ export const MessageRow = memo(function MessageRow({
   result?: boolean;
 }) {
   const message = useSyncExternalStore(row.content.subscribe, row.content.read);
+  if (message.role === 'compaction') return <Summary {...message} />;
   if (message.role === 'tool') {
     const Card = result ? ToolResult : ToolCard;
     return <Card message={message} load={load} />;

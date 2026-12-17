@@ -2,7 +2,7 @@ import type { Layout, Row } from './conversation-model';
 
 // Only a committed assistant row at the very end of a turn can be a final answer.
 export function finalAnswer(turn: Row[], answering?: string) {
-  const last = turn.at(-1);
+  const last = turn.findLast((row) => row.role !== 'compaction');
   return last?.role === 'assistant' && last.id !== answering ? last : undefined;
 }
 

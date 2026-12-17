@@ -1,5 +1,7 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai';
+import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import {
+  CompactionEntry,
   type EntryRecord,
   type LiveState,
   type ToolDiagnostic,
@@ -102,14 +104,32 @@ export function projectEntries(
   // 成功的历史调用只处理实际差异，不再生成一份参数预览。
   const proposals = new Map<ToolRecord, () => ToolRecord['changes']>();
   let choice: ChatSnapshot['choice'];
+  let overflow = false;
   for (const entry of entries) {
+    // Durable 用 user 消息携带摘要；它不是用户输入，也不能产生新的导航轮次。
+    if (CompactionEntry.is(entry)) {
+      overflow = false;
+      const summary = entry.model?.[0];
+      if (summary?.role === 'user') {
+        const { text } = userSummary(summary.content);
+        messages.push({
+          id: String(entry.id),
+          role: 'compaction',
+          reason: entry.data.reason,
+          text: text.match(/<summary>\n([\s\S]*)\n<\/summary>$/)?.[1] ?? text,
+        });
+      }
+      continue;
+    }
     if (entry.kind === 'lure.input' || entry.kind === 'lure.followUp')
       choice = chatChoice.safeParse(entry.data).data;
     for (const message of entry.model ?? []) {
       const id = String(entry.id);
       if (message.role === 'user') {
+        overflow = false;
         messages.push({ id, role: 'user', ...userSummary(message.content) });
       } else if (message.role === 'assistant') {
+        overflow = message.stopReason === 'error' && isContextOverflow(message);
         const thought = thoughtOf(message);
         if (thought) messages.push(thought);
         let previousText: ChatSnapshot['messages'][number] | undefined;
@@ -284,5 +304,5 @@ export function projectEntries(
     const changes = proposed();
     if (changes) record.changes = changes;
   }
-  return { messages, choice };
+  return { messages, choice, overflow };
 }

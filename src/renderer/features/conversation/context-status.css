@@ -1,0 +1,79 @@
+.context-toggle {
+  min-height: 24px;
+  gap: 5px;
+  border-radius: 6px;
+  padding: 0 5px;
+}
+.context-toggle:hover,
+.context-toggle[aria-expanded="true"] {
+  color: var(--primary);
+  background: var(--hover);
+}
+.context-toggle svg {
+  color: var(--primary);
+}
+.context-panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 8px;
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  width: min(310px, 95%);
+  padding: 16px;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--popover-shadow);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  white-space: normal;
+  max-height: 50vh;
+  overflow: auto;
+}
+.context-panel h3 {
+  color: var(--heading);
+  font-size: 14px;
+  font-weight: 600;
+}
+.context-panel div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+.context-panel progress {
+  width: 100%;
+  accent-color: var(--primary);
+  height: 8px;
+}
+.chat-compaction > button {
+  width: 100%;
+  justify-content: center;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.chat-compaction > button:hover {
+  color: var(--primary);
+}
+.chat-compaction > button::before,
+.chat-compaction > button::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--divider);
+}
+.chat-compaction-text {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--sidebar);
+  font-size: 13px;
+}
+@media (max-height: 560px) {
+  .context-panel {
+    position: static;
+    width: 100%;
+  }
+  .context-status:has(.context-panel) {
+    width: 100%;
+  }
+}

@@ -20,6 +20,7 @@ import {
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
+import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
@@ -34,6 +35,8 @@ function failureMessage({ failure, turns }: ChatSnapshot) {
   return {
     turn_limit: `已达到工具调用上限${turns ? `（${turns} 轮）` : ''}。可从已有结果继续。`,
     model_error: '模型服务请求失败，未能完成回复。',
+    context_overflow:
+      '请求超出模型上下文限制。请尝试手动压缩、切换到更大窗口的模型，或新建对话。',
     no_model: '所选模型不可用，请重新选择模型。',
     reset: '对话已重置，任务已结束。',
     faulted: '任务执行出错，请核查已执行的操作。',
@@ -246,6 +249,7 @@ export function Conversation({
     !!run &&
     !run.stopping &&
     run.action !== 'discard' &&
+    run.action !== 'compact' &&
     !thread.queueing;
   const vision =
     selected && catalog
@@ -272,7 +276,9 @@ export function Conversation({
         onClickCapture={(event) => {
           if (
             event.target instanceof Element &&
-            event.target.closest('.work-entry,.work-activity,.chat-thought')
+            event.target.closest(
+              '.work-entry,.work-activity,.chat-thought,.chat-compaction',
+            )
           )
             follow.current = false;
         }}
@@ -349,6 +355,22 @@ export function Conversation({
             )}
           </div>
         )}
+        {!run && snapshot?.context?.failed && (
+          <p role="alert">
+            上次上下文压缩失败，未应用该摘要。请检查模型连接后重试。
+          </p>
+        )}
+        {!run &&
+          snapshot?.compactResult === 'failed' &&
+          !snapshot.context?.failed && (
+            <p role="alert">压缩未完成，请核对历史后重试。</p>
+          )}
+        {!run && snapshot?.compactResult === 'skipped' && (
+          <p role="status">保留近期消息后，没有可压缩的早期内容。</p>
+        )}
+        {!run && snapshot?.compactResult === 'aborted' && (
+          <p role="status">已停止压缩上下文。</p>
+        )}
         {!run && snapshot?.state === 'failed' && (
           <div className="model-actions">
             <p role="alert">{failureMessage(snapshot)}</p>
@@ -372,6 +394,7 @@ export function Conversation({
         )}
         {!run &&
           snapshot?.state !== 'recovery' &&
+          !snapshot?.compactResult &&
           (snapshot?.stopReason || snapshot?.state === 'aborted') && (
             <p
               role={
@@ -451,7 +474,34 @@ export function Conversation({
           project={welcome.project}
           running={!!run}
           provider={selected}
-        />
+        >
+          {selected && snapshot && (
+            <ContextStatus
+              key={sessionId}
+              model={model}
+              snapshot={snapshot}
+              windowSize={
+                catalog?.levels.find(
+                  (item) =>
+                    item.kind === selected.kind &&
+                    item.modelId === selected.modelId,
+                )?.contextWindow
+              }
+              sameModel={
+                !!snapshot.choice &&
+                choiceKey(snapshot.choice) === choiceKey(selected)
+              }
+              disabled={
+                !ready ||
+                !active ||
+                !sessionId ||
+                !!run ||
+                snapshot.state === 'recovery'
+              }
+              compact={() => void chat.compact(projectId)}
+            />
+          )}
+        </ProjectStatus>
         {thread.imageError && <p role="alert">{thread.imageError}</p>}
         {attachments.length > 0 && selected && catalog && vision !== true && (
           <p role="alert">
@@ -473,7 +523,10 @@ export function Conversation({
             onPaste={(event) => pasteImages(event, chat, projectId)}
             aria-label="消息"
             placeholder={
-              run && !run.stopping && run.action !== 'discard'
+              run &&
+              !run.stopping &&
+              run.action !== 'discard' &&
+              run.action !== 'compact'
                 ? `Enter 补充当前任务，${shortcut} 后续执行`
                 : isBlank
                   ? '随心输入'
@@ -575,8 +628,12 @@ export function Conversation({
             </div>
             {run && (
               <button
-                aria-label="停止生成"
-                title="停止当前任务并撤回待处理消息"
+                aria-label={run.action === 'compact' ? '停止压缩' : '停止生成'}
+                title={
+                  run.action === 'compact'
+                    ? '停止压缩上下文'
+                    : '停止当前任务并撤回待处理消息'
+                }
                 className="chat-submit chat-stop"
                 type="button"
                 disabled={run.stopping || run.action === 'discard'}
@@ -585,7 +642,7 @@ export function Conversation({
                 <Square size={13} fill="currentColor" aria-hidden="true" />
               </button>
             )}
-            {run && (
+            {run && run.action !== 'compact' && (
               <button
                 aria-label="后续执行"
                 aria-keyshortcuts="Alt+Enter"

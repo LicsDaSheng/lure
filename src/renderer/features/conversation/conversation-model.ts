@@ -81,6 +81,7 @@ const empty: Message[] = [];
 export class ConversationModel {
   readonly layout = new Slice<Layout>(idle);
   readonly queue = new Slice<ActiveRun['queued']>(undefined);
+  readonly context = new Slice<ActiveRun['context']>(undefined);
   private history = empty;
   private committed: Row[][] = [];
   private committedById = new Map<string, Row>();
@@ -123,6 +124,7 @@ export class ConversationModel {
     const previous = this.current;
     this.current = run;
     this.queue.set(run?.queued, dirty);
+    this.context.set(run?.context, dirty);
     let rebuild =
       this.history !== messages ||
       previous?.id !== run?.id ||

@@ -160,6 +160,11 @@ test('单轮超过一页时仍能回溯原始输入，跨页工具记录保留�
   );
   const latest = await run(root, dir);
   if (latest.olderEntryId === undefined) throw Error('缺少分页游标');
+  expect(latest.choice).toMatchObject({
+    providerId: input.provider.id,
+    modelId: input.modelId,
+  });
+  expect((await readChat(dir)).choice).toEqual(latest.choice);
   const count = requests.length;
   const earlier = await readOlder(dir, latest.olderEntryId);
   expect(earlier.truncated).toBe(false);

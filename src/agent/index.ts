@@ -5,6 +5,7 @@ import { proxyRuntime, proxySettings } from '../shared/proxy';
 import { RunActivity } from './activity';
 import {
   capabilities,
+  compactChat,
   type QueueHandler,
   readChat,
   readImage,
@@ -77,6 +78,7 @@ async function start() {
       });
     else if (
       cmd.type === 'chat-recover' ||
+      cmd.type === 'chat-compact' ||
       cmd.type === 'chat-send' ||
       cmd.type === 'chat-history' ||
       cmd.type === 'chat-older' ||
@@ -117,6 +119,8 @@ async function start() {
         if (cmd.type === 'chat-tool-detail')
           return readToolDetail(dir, cmd.request);
         if (cmd.type === 'chat-history') return readChat(dir);
+        if (cmd.type === 'chat-compact')
+          return compactChat(dir, cmd.choice, cmd.provider, cancel.signal);
         if (cmd.type === 'chat-recover')
           return recoverChat(
             dir,

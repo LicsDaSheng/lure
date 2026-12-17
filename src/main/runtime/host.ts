@@ -24,6 +24,7 @@ type ChatRequest = Extract<
   {
     type:
       | 'chat-send'
+      | 'chat-compact'
       | 'chat-queue'
       | 'chat-recover'
       | 'chat-history'
@@ -247,6 +248,7 @@ export class Host {
     const { requestId } = cmd;
     const running =
       cmd.type === 'chat-send' ||
+      cmd.type === 'chat-compact' ||
       (cmd.type === 'chat-recover' && cmd.action === 'resume');
     return new Promise<ChatValue>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -350,6 +352,7 @@ export class Host {
               ...(frame.thought !== undefined && { thought: frame.thought }),
               ...(frame.records && { records: frame.records }),
               ...(frame.queued && { queued: frame.queued }),
+              ...(frame.context && { context: frame.context }),
             });
           } else if (frame.type === 'chat-failed') {
             if (frame.reason === 'storage') {

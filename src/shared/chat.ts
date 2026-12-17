@@ -19,6 +19,7 @@ export const thinkingCatalog = z.strictObject({
       modelId,
       levels: z.array(thinkingLevel).min(1),
       vision: z.boolean().optional(),
+      contextWindow: z.int().positive().optional(),
     }),
   ),
 });
@@ -34,6 +35,8 @@ export function levelsFor(
       ?.levels ?? ['off']
   );
 }
+// 与 Agent 注册未收录模型时使用的窗口保持一致，不代表网关实测值。
+export const fallbackContextWindow = 128000;
 export const chatChoice = z.strictObject({
   providerId,
   modelId,
@@ -168,7 +171,14 @@ const thoughtRecord = z.strictObject({
   role: z.literal('thought'),
   text: z.string().trim().min(1),
 });
+const compactReason = z.enum(['manual', 'threshold', 'overflow']);
 export const chatMessage = z.union([
+  z.strictObject({
+    role: z.literal('compaction'),
+    id: z.string(),
+    text: z.string(),
+    reason: compactReason,
+  }),
   toolRecord,
   thoughtRecord,
   z.strictObject({
@@ -179,8 +189,16 @@ export const chatMessage = z.union([
     modelId: z.string().optional(),
   }),
 ]);
+const contextUsage = z.strictObject({
+  tokens: z.int().nonnegative(),
+  compactions: z.int().nonnegative(),
+  compacting: compactReason.optional(),
+  failed: z.boolean().optional(),
+});
+export type ContextUsage = z.infer<typeof contextUsage>;
 export const chatProgress = z.strictObject({
   partial: z.string(),
+  context: contextUsage.optional(),
   // 增量帧省略表示不变，null 清除当前思考（提交后由 records 接替）。
   thought: thoughtRecord.extend({ streaming: z.boolean() }).nullish(),
   records: z.array(chatMessage).optional(),
@@ -197,7 +215,7 @@ export const activeRun = chatProgress.extend({
   imageCount,
   text: z.string(),
   stopping: z.boolean(),
-  action: recoveryAction.optional(),
+  action: recoveryAction.or(z.literal('compact')).optional(),
   sequence: z.number().int().nonnegative(),
 });
 export type ActiveRun = z.infer<typeof activeRun>;
@@ -218,6 +236,8 @@ export const interruption = z.enum([
 export type Interruption = z.infer<typeof interruption>;
 export const stopReason = z.union([stopRequest, interruption]);
 export const chatSnapshot = chatPage.extend({
+  context: contextUsage.optional(),
+  compactResult: z.enum(['done', 'skipped', 'failed', 'aborted']).optional(),
   stopReason: stopReason.optional(),
   sessionId: sessionTarget,
   active: activeRun.optional(),
@@ -229,6 +249,7 @@ export const chatSnapshot = chatPage.extend({
     .enum([
       'turn_limit',
       'model_error',
+      'context_overflow',
       'no_model',
       'reset',
       'faulted',
@@ -243,6 +264,14 @@ export const chatSnapshot = chatPage.extend({
   recoveryId: z.string().min(1).max(256).optional(),
 });
 export type ChatSnapshot = z.infer<typeof chatSnapshot>;
+export const compactInput = z.strictObject({
+  projectId: z.uuid(),
+  sessionId: z.uuid(),
+  runId: z.uuid(),
+  providerId,
+  modelId,
+});
+export type CompactInput = z.infer<typeof compactInput>;
 export const recoveryInput = z.strictObject({
   projectId: z.uuid(),
   sessionId: z.uuid(),

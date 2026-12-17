@@ -23,6 +23,8 @@ const resuming = { label: '正在恢复…', icon: busyIcon };
 
 export function progressFor(run: Layout): Progress {
   if (run.stopping) return stopping;
+  if (run.action === 'compact')
+    return { label: '正在压缩上下文…', icon: busyIcon };
   if (run.action === 'discard') return discarding;
   if (run.action === 'resume') return resuming;
   return generating;

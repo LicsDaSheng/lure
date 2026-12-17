@@ -44,6 +44,7 @@ function delta(value: unknown, previous: unknown): ChatUpdate {
     return chatEvent.parse(value);
   if (next.thought === before.thought) delete next.thought;
   if (next.queued === before.queued) delete next.queued;
+  if (next.context === before.context) delete next.context;
   const records = next.records;
   const old = before.records;
   if (records === old) delete next.records;

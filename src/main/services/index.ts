@@ -59,6 +59,9 @@ export function service(
           cmd.params.sessionId,
           cmd.params.request,
         );
+      case 'chat.compact':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.compact(cmd.params);
       case 'chat.send':
         if (!chat) throw new ModelFailure('unavailable');
         return chat.send(cmd.params);

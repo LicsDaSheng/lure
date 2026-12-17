@@ -626,6 +626,12 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         page.getByText('来自 chat-b 的回答', { exact: true }),
       ).toBeVisible();
       await expect(thinking).toHaveValue('high');
+      await page.getByRole('button', { name: /上下文用量/ }).click();
+      const context = page.getByRole('region', { name: '上下文窗口' });
+      await expect(context).toBeInViewport({ ratio: 1 });
+      await expect(context).toContainText('128,000 tokens');
+      await context.getByRole('button', { name: '立即压缩上下文' }).click();
+      await expect(page.getByText(/没有可压缩的早期内容/)).toBeVisible();
       expect(received).toHaveLength(2);
       await expect(page.getByRole('button', { name: '项目读写' })).toHaveCount(
         0,

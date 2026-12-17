@@ -721,6 +721,82 @@ test('重开运行会话接回增量，跳帧时只读补齐工具记录，忽�
   expect(screen.getByText('已读取')).toBeDefined();
 });
 
+test('压缩使用会话模型，保留草稿并展示独立摘要，不创建新轮次', async () => {
+  const { chat, projectId, send } = setup(undefined, undefined, 1);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const sessionId = crypto.randomUUID();
+  const choice = { providerId, modelId: 'first', thinking: 'off' as const };
+  const snapshot = {
+    state: 'idle' as const,
+    truncated: false,
+    sessionId,
+    choice,
+    messages: [
+      { id: '1', role: 'user' as const, text: '问题' },
+      { id: '2', role: 'assistant' as const, text: '回答' },
+    ],
+    context: { tokens: 64000, compactions: 0 },
+  };
+  act(() =>
+    chat.patch(projectId, { sessionId, choice, draft: '暂不发送', snapshot }),
+  );
+  const toggle = screen.getByRole('button', { name: '上下文用量 50%' });
+  fireEvent.click(toggle);
+  expect(screen.getByText('64,000 / 128,000 tokens')).toBeTruthy();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  act(() =>
+    chat.patch(projectId, { choice: { ...choice, modelId: 'second' } }),
+  );
+  fireEvent.click(toggle);
+  const action = screen.getByRole('button', { name: '立即压缩上下文' });
+  expect(action.hasAttribute('disabled')).toBe(true);
+  act(() => chat.patch(projectId, { choice }));
+  const compact = vi.mocked(window.lure.chat.compact);
+  let finish = () => {};
+  compact.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            ...snapshot,
+            context: { tokens: 12800, compactions: 1 },
+            compactResult: 'done',
+            messages: [
+              ...snapshot.messages,
+              {
+                id: '3',
+                role: 'compaction',
+                text: '**目标**',
+                reason: 'manual',
+              },
+            ],
+          });
+      }),
+  );
+  fireEvent.click(action);
+  expect(compact).toHaveBeenCalledWith({
+    projectId,
+    sessionId,
+    providerId,
+    modelId: 'first',
+    runId: expect.any(String),
+  });
+  expect(screen.getByText('正在压缩上下文…')).toBeTruthy();
+  expect(screen.queryByLabelText('后续执行')).toBeNull();
+  await act(async () => {
+    finish();
+  });
+  expect(screen.getByLabelText('上下文用量 10%')).toBeTruthy();
+  expect(screen.getByText('回答')).toBeTruthy();
+  expect(screen.getAllByLabelText('你的消息')).toHaveLength(1);
+  expect(screen.queryByText('目标')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /已手动压缩上下文/ }));
+  expect(screen.getByText('目标').tagName).toBe('STRONG');
+  expect(screen.getByDisplayValue('暂不发送')).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+});
+
 test('触顶显示实际轮数，继续执行沿用会话并保留草稿', async () => {
   const { chat, send, projectId } = setup();
   await screen.findByLabelText('消息');

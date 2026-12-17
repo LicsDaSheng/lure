@@ -196,6 +196,14 @@ Pi Durable 负责模型轮次、任务调度、工具执行与记录、持久化
 
 队列展示来自 `pi.inbox`，随进度和在途快照同步；进入历史后显示为普通用户消息。初始提交完成后仍等待会话空闲，再读取最终失败状态。停止、放弃和失败撤回未处理输入；意外中断后只读显示待执行数量，确认恢复前不启动调度。
 
+### 5.6 上下文管理
+
+发送、继续与恢复时按当前模型窗口配置 Durable 自动压缩。预留量、近期保留量、后台提前量分别取 SDK 默认值和窗口的 1/6、1/4、1/5 中的较小值。手动压缩临时将近期保留目标降至最多 4096 tokens。实际切点由 SDK 选择，不拆开工具调用与结果。`waitForIdle` 不涵盖后台任务，因此关闭可写实例前还要等待后台压缩和摘要写入；停止时同步请求取消后台压缩。
+
+`chat.compact` 复用会话写锁、运行标识、取消与终态回接。主进程核对会话归属和上次使用的服务商、模型，不接受任意模型配置、指令或路径。Agent 只提交 `compact()`，等待任务和写入回执，不提交对话输入。`pi.compaction` 的模型消息虽为 `user`，展示和历史断页均将其识别为摘要而非新问题。
+
+`lure.context` 是通过 Durable `defineDoc` 定义的会话文档。原模型选择与输入或继续操作在同一提交中记录，旧会话缺失时跨页查找。终态按末条记录 ID 缓存估算用量和已落盘摘要次数。用量依据 `Conversation.context()` 的活跃消息，使用最新摘要之后的有效用量加后续消息估算，不能用会话累计费用或历史页大小代替。运行时仅在记录提交或压缩状态变化时同步，历史只读查询不启动调度。
+
 ## 6. 跨进程协议与界面状态
 
 Renderer 仅通过 `window.lure` 访问白名单能力。Preload 对外暴露明确的方法，Main 校验来源、参数和资源归属；Main 与 Agent 使用独立消息通道，禁止转发任意渲染进程消息。`window.lure` 的接口契约如下：
@@ -204,7 +212,7 @@ Renderer 仅通过 `window.lure` 访问白名单能力。Preload 对外暴露明
 | --- | --- | --- |
 | `system` | `health` | 主进程和 Agent 就绪状态，不包含敏感环境信息 |
 | `projects` | `open`、`list`、`setStatus`、`gitStatus` | 受控目录选择、按状态列出项目、归档与恢复、Git 状态 |
-| `chat` | `list`、`history`、`older`、`toolDetail`、`levels`、`send`、`queue`、`recover`、`stop`、`subscribe` | 会话索引、历史、档位、消息排队与撤回、流式正文、工具记录与终态 |
+| `chat` | `list`、`history`、`older`、`toolDetail`、`levels`、`send`、`compact`、`queue`、`recover`、`stop`、`subscribe` | 会话索引、历史、档位、消息排队与撤回、流式正文、工具记录与终态 |
 | `sessions` | `create`、`list`、`get` | 会话索引、历史快照与恢复提示 |
 | `agent` | `send`、`abort`、`resume`、`subscribe` | 运行标识、控制结果、事件取消订阅函数 |
 | `settings` | `get`、`update` | 可展示的偏好，不回传密钥 |
@@ -218,7 +226,7 @@ Renderer 仅通过 `window.lure` 访问白名单能力。Preload 对外暴露明
 
 ### 6.1 对话读取与渲染
 
-`src/shared/conversation-rpc.ts` 声明只读的 `lure.conversations`。主进程校验窗口、顶层 frame 和 URL 后，通过 Electron MessagePort 将 Chord Host 接到隔离的 Preload。窗口导航、页面退出或进程退出时释放连接。Renderer 不持有端口、Host、凭据或原始 SDK 对象。`history`（含等待指定运行终态）、`older` 和 `toolDetail` 经固定 RPC 方法复用原 Controller 的参数、资源归属及返回值校验。发送、排队、停止和恢复仍使用原有命令 IPC；主进程与 Agent 之间的任务控制、心跳、超时、Durable 监听和持久化协议不变。
+`src/shared/conversation-rpc.ts` 声明只读的 `lure.conversations`。主进程校验窗口、顶层 frame 和 URL 后，通过 Electron MessagePort 将 Chord Host 接到隔离的 Preload。窗口导航、页面退出或进程退出时释放连接。Renderer 不持有端口、Host、凭据或原始 SDK 对象。`history`（含等待指定运行终态）、`older` 和 `toolDetail` 经固定 RPC 方法复用原 Controller 的参数、资源归属及返回值校验。发送、压缩、排队、停止和恢复仍使用命令 IPC；主进程与 Agent 之间的任务控制、心跳、超时、Durable 监听和持久化协议不变。
 
 主进程仅在运行期间按 `runId` 累积已投影的进度。一个桌面窗口共用一个 Chord 引用和 Watch，不为每张卡片建立连接。Chord 在主进程与 Preload 间同步状态差异；Preload 利用副本的结构共享，在序号连续且行序不变时只向页面转交变化的工具记录。重连重新取得在途值；序号不连续或记录不匹配时只读核对，不重放写命令。运行终态以命令响应或历史查询为准，不以 Watch 的删除为准。
 
@@ -337,6 +345,7 @@ Lure 的生产业务数据统一存放在用户主目录下的 `.lure` 目录。
 | Phase 2：真实会话 | 模型服务商、凭据、发送与流式展示、历史重载 | **已完成（文本会话）**：已接入 Codex、DeepSeek 和 OpenAI 兼容模式；凭据流程有集成测试，发送、流式展示和历史重载通过本地兼容网关端到端测试。本次未实测真实账号。 |
 | Phase 3：工具执行 | 项目默认读写、文件编辑、命令执行与结果展示 | **已完成**：直接使用 Pi Durable 内置的 `read`、`write`、`edit`、`bash`，默认无需确认。支持本机 Shell、输出预览、退出码和历史回看。细粒度授权和手动取消命令不在本阶段范围内。 |
 | Phase 4：会话可靠性 | 多会话并行、资源回收、异常中断、恢复确认和一致性核对 | **已完成**：同项目多会话并行、独立停止、窗口重连接回运行、终态释放资源、失联进程回收、异常中断后确认恢复或放弃，以及打开时核对索引与会话库。 |
+| Phase 5：上下文管理 | 长对话用量感知、压缩与历史回看 | 已接入自动压缩、超限处理、手动压缩、摘要查看和跨页模型恢复。 |
 | Phase 6：发布 | 性能、可访问性、兼容性、签名、公证和跨平台分发 | **部分完成**：已验证 macOS arm64 未签名解包应用；签名、公证、跨平台分发及发布级性能、可访问性和兼容性验收尚未完成。 |
 
 各阶段以可独立验证的用户操作为交付单位。

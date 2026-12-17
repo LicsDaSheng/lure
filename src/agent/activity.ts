@@ -16,6 +16,7 @@ export class RunActivity {
       live.run?.taskId,
       live.run?.turns,
       live.generation?.attempt,
+      live.compactions?.map(({ taskId, attempt }) => [taskId, attempt]),
       live.generation?.message?.content,
       live.tools?.map((tool) => [
         tool.taskId,

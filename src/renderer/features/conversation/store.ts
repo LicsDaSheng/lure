@@ -339,6 +339,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         thought,
         records,
         replacements,
+        context,
         queued,
         stopping,
       }) => {
@@ -373,6 +374,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
               thought: thought === undefined ? run.thought : thought,
               records: next,
               queued: queued ?? run.queued,
+              context: context ?? run.context,
             },
           });
           if (
@@ -387,7 +389,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   async function execute(
     projectId: string,
     choice?: ChatChoice,
-    action?: RecoveryInput['action'],
+    action?: ActiveRun['action'],
     options: ExecutionOptions = {},
   ) {
     const before = current(projectId);
@@ -403,18 +405,57 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       return;
     const images = !action && !continuing ? readyImages(attachments) : [];
     const recoveryId = snapshot.recoveryId;
-    if (
-      action
-        ? !sessionId || !recoveryId || snapshot.state !== 'recovery'
-        : !choice ||
-          (!continuing &&
-            ((!draft.trim() && !images.length) ||
-              images.length !== attachments.length)) ||
-          snapshot.state === 'recovery'
-    )
-      return;
     const runId = crypto.randomUUID();
     const fresh = !sessionId || before.unsaved;
+    let request: () => Promise<ChatSnapshot>;
+    if (action === 'compact') {
+      if (
+        !sessionId ||
+        before.unsaved ||
+        snapshot.state === 'recovery' ||
+        !choice ||
+        snapshot.choice?.providerId !== choice.providerId ||
+        snapshot.choice.modelId !== choice.modelId
+      )
+        return;
+      request = () =>
+        window.lure.chat.compact({
+          projectId,
+          sessionId,
+          runId,
+          providerId: choice.providerId,
+          modelId: choice.modelId,
+        });
+    } else if (action) {
+      if (!sessionId || !recoveryId || snapshot.state !== 'recovery') return;
+      request = () =>
+        window.lure.chat.recover({
+          projectId,
+          sessionId,
+          runId,
+          action,
+          recoveryId,
+        });
+    } else {
+      if (
+        !choice ||
+        snapshot.state === 'recovery' ||
+        (!continuing &&
+          ((!draft.trim() && !images.length) ||
+            images.length !== attachments.length))
+      )
+        return;
+      request = () =>
+        window.lure.chat.send({
+          projectId,
+          sessionId: fresh ? null : sessionId,
+          runId,
+          ...choice,
+          ...options,
+          text: continuing ? '继续执行' : draft,
+          ...(images.length && { images }),
+        });
+    }
     const id = fresh ? runId : sessionId;
     if (fresh) {
       if (sessionId) {
@@ -450,30 +491,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     });
     jobs.set(runId, { projectId, thread: current(projectId), images });
     publish();
-    return track(
-      projectId,
-      id,
-      runId,
-      () =>
-        action && recoveryId
-          ? window.lure.chat.recover({
-              projectId,
-              sessionId: id,
-              runId,
-              action,
-              recoveryId,
-            })
-          : window.lure.chat.send({
-              projectId,
-              sessionId: fresh ? null : id,
-              runId,
-              ...(choice as ChatChoice),
-              ...options,
-              text: continuing ? '继续执行' : draft,
-              ...(images.length && { images }),
-            }),
-      before,
-    );
+    return track(projectId, id, runId, request, before);
   }
   async function track(
     projectId: string,
@@ -561,6 +579,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       !sessionId ||
       run.stopping ||
       run.action === 'discard' ||
+      run.action === 'compact' ||
       queueing
     )
       return;
@@ -633,6 +652,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     loadOlder,
     subscribe,
     send,
+    compact: (projectId: string) =>
+      execute(projectId, current(projectId).choice, 'compact'),
     queue,
     recover,
     stop,

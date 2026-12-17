@@ -250,6 +250,23 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     expect(request).toHaveBeenCalledOnce();
     const first = reopened.sessionId;
     expect(first).toBeTruthy();
+    if (!first) throw Error('会话缺失');
+    const compact = {
+      projectId: id,
+      sessionId: first,
+      runId: crypto.randomUUID(),
+      providerId,
+      modelId: 'fixture',
+    };
+    await expect(
+      api.chat.compact({ ...compact, modelId: 'wrong' }),
+    ).rejects.toThrow('invalid');
+    await expect(api.chat.compact(compact)).resolves.toMatchObject({
+      compactResult: 'skipped',
+      messages: reopened.messages,
+      context: { compactions: 0 },
+    });
+    expect(request).toHaveBeenCalledOnce();
     expect(await api.chat.list()).toEqual([
       { id: first, projectId: id, title: '第一问' },
     ]);
@@ -432,9 +449,14 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       runId: runB,
     });
     await vi.waitFor(() =>
-      expect(new Set(events.mock.calls.map(([frame]) => frame.runId))).toEqual(
-        new Set([runA, runB]),
-      ),
+      // 上下文用量可以早于模型首字到达，等两路正文都开始流式输出。
+      expect(
+        new Set(
+          events.mock.calls
+            .filter(([frame]) => frame.partial === '正在输出')
+            .map(([frame]) => frame.runId),
+        ),
+      ).toEqual(new Set([runA, runB])),
     );
     await api.chat.stop(id, runA, fresh.sessionId);
     expect(await api.chat.history(id, first)).toMatchObject({

@@ -5,6 +5,7 @@ import { type ToolRequest, toolChunk } from '../../../plugins/tools/contract';
 import {
   type ChatProgress,
   type ChatSnapshot,
+  type CompactInput,
   type chatEvent,
   chatImage,
   chatPage,
@@ -28,7 +29,10 @@ import {
   SessionStorageError,
 } from '../runtime/host';
 
-type Operation = (SendInput & { runId: string }) | RecoveryInput;
+type Operation =
+  | (SendInput & { runId: string })
+  | RecoveryInput
+  | (CompactInput & { action: 'compact' });
 type Job = {
   projectId: string;
   view?: ChatSnapshot;
@@ -142,6 +146,12 @@ export class ChatService {
   send(params: SendInput & { runId: string }) {
     return this.start(params.projectId, params.sessionId, params);
   }
+  compact(params: CompactInput) {
+    return this.start(params.projectId, params.sessionId, {
+      ...params,
+      action: 'compact',
+    });
+  }
   async queue({ projectId, sessionId, runId, operation }: QueueInput) {
     const job = this.jobs.get(sessionId);
     if (
@@ -149,6 +159,7 @@ export class ChatService {
       job.projectId !== projectId ||
       job.runId !== runId ||
       job.view?.active?.action === 'discard' ||
+      job.view?.active?.action === 'compact' ||
       job.cancel.signal.aborted
     )
       throw new ModelFailure('invalid');
@@ -406,6 +417,7 @@ export class ChatService {
         if (frame.thought !== undefined) active.thought = frame.thought;
         if (frame.records) active.records = frame.records;
         if (frame.queued) active.queued = frame.queued;
+        if (frame.context) active.context = frame.context;
         this.notify({
           projectId,
           sessionId: id,
@@ -417,6 +429,34 @@ export class ChatService {
     };
     if ('action' in params) {
       if (!snapshot) throw new ModelFailure('invalid');
+      if (params.action === 'compact') {
+        if (snapshot.state === 'recovery') throw new ModelFailure('recovery');
+        const { choice } = snapshot;
+        // 手动压缩只允许原模型，切换选择不能将整段历史静默发送给另一服务商。
+        if (
+          !choice ||
+          choice.providerId !== params.providerId ||
+          choice.modelId !== params.modelId
+        )
+          throw new ModelFailure('invalid');
+        const provider = await this.models.forChat(
+          choice.providerId,
+          choice.modelId,
+        );
+        signal.throwIfAborted();
+        const result = await this.host.chat(
+          { type: 'chat-compact', requestId, dir, choice, provider },
+          signal,
+          progress,
+          markReady,
+          onIdleTimeout,
+        );
+        return {
+          ...chatSnapshot.parse(result),
+          sessionId: id,
+          stopReason: snapshot.stopReason,
+        };
+      }
       return this.resolvePending(
         dir,
         snapshot,

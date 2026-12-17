@@ -163,6 +163,7 @@
 .chat-configure:hover { text-decoration: underline; }
 .chat-hint { padding-inline: 8px; font-size: 11px; }
 .project-status {
+  position: relative;
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-inline: 10px;
   color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
