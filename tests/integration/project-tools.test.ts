@@ -13,6 +13,7 @@ import { ExecutionError } from '@earendil-works/pi-durable/env';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { afterEach, expect, test, vi } from 'vitest';
 import { toolChunk, toolRequest } from '../../plugins/tools/contract';
+import { RunActivity } from '../../src/agent/activity';
 import {
   readChat,
   readOlder,
@@ -272,13 +273,27 @@ test('长命令在运行中更新输出，不等退出，状态不变也能收�
     [
       'bash',
       {
+        timeout: 1200,
         command:
           'printf first; sleep 0.6; printf second; sleep 0.6; printf end',
       },
     ],
   ]);
   const progress = vi.fn();
-  const result = await run(root, temp(), progress);
+  const publish = vi.fn();
+  const result = await sendChat(
+    temp(),
+    input,
+    new AbortController().signal,
+    progress,
+    false,
+    { projectRoot: root },
+    undefined,
+    new RunActivity(publish),
+  );
+  const remaining = publish.mock.calls.map(([, ms]) => ms);
+  expect(remaining.some((ms) => ms > 1_190_000)).toBe(true);
+  expect(remaining.at(-1)).toBe(0);
   for (const preview of ['first', 'firstsecond'])
     expect(progress).toHaveBeenCalledWith(
       expect.objectContaining({

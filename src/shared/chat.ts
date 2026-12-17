@@ -139,7 +139,17 @@ export const chatPage = z.strictObject({
   olderEntryId: entryId.optional(),
 });
 export type ChatPage = z.infer<typeof chatPage>;
+export const stopRequest = z.enum(['manual', 'idle_timeout']);
+export type StopRequest = z.infer<typeof stopRequest>;
+export const interruption = z.enum([
+  'heartbeat_timeout',
+  'worker_crashed',
+  'stop_timeout',
+]);
+export type Interruption = z.infer<typeof interruption>;
+export const stopReason = z.union([stopRequest, interruption]);
 export const chatSnapshot = chatPage.extend({
+  stopReason: stopReason.optional(),
   sessionId: sessionTarget,
   active: activeRun.optional(),
   pendingFollowUps: z.int().positive().optional(),
@@ -173,6 +183,7 @@ export const recoveryInput = z.strictObject({
 });
 export type RecoveryInput = z.infer<typeof recoveryInput>;
 export const chatEvent = chatProgress.extend({
+  stopping: z.literal(true).optional(),
   sessionId: z.uuid(),
   sequence: activeRun.shape.sequence,
   projectId: z.uuid(),

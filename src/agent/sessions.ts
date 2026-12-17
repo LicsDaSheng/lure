@@ -6,10 +6,10 @@ import {
   Harness,
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable';
-import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import type { ProjectContext } from '../shared/chat';
+import { ProjectEnv, type RunActivity } from './activity';
 import { offline } from './models';
 
 async function storage(dir: string, existing: boolean) {
@@ -43,6 +43,7 @@ export async function openHarness(
   existing = readOnly,
   project?: ProjectContext,
   resuming = false,
+  activity?: RunActivity,
 ): ReturnType<typeof Harness.open> {
   const db = await storage(dir, existing);
   try {
@@ -55,12 +56,7 @@ export async function openHarness(
         models: source.models,
         registry,
         env: access
-          ? () =>
-              new NodeExecutionEnv({
-                cwd: access.projectRoot,
-                shellPath:
-                  process.platform === 'win32' ? undefined : process.env.SHELL,
-              })
+          ? () => new ProjectEnv(access.projectRoot, activity)
           : undefined,
         readOnly,
         settings: {

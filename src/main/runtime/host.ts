@@ -1,12 +1,17 @@
-import type { ChatProgress } from '../../shared/chat';
+import { isDeepStrictEqual } from 'node:util';
+import type {
+  ChatProgress,
+  Interruption,
+  StopRequest,
+} from '../../shared/chat';
 import type { Status } from '../../shared/events';
 import {
   type WorkerCommand,
   type WorkerReply,
   workerReply,
 } from '../../shared/ipc';
-
 import type { ProxySettings } from '../../shared/proxy';
+import { RunWatchdog } from './run-watchdog';
 
 type CodexRequest = Extract<
   WorkerCommand,
@@ -36,8 +41,15 @@ interface Worker {
   kill(): unknown;
 }
 export class SessionStorageError extends Error {}
+export class ChatInterrupted extends Error {
+  constructor(readonly reason: Interruption) {
+    super(reason);
+  }
+}
 export class Host {
   private worker?: Worker;
+  private watchdog?: RunWatchdog;
+  private draining = new Map<string, { dir: string; release: () => void }>();
   private ready = false;
   private offline = false;
   private pending = new Map<
@@ -48,7 +60,11 @@ export class Host {
   private proxyChange?: { id: string; finish: (ok: boolean) => void };
   private chats = new Map<
     string,
-    { reply: (value: ChatReply) => void; fail: () => void }
+    {
+      reply: (value: ChatReply) => void;
+      fail: (reason?: Interruption) => void;
+      stopping: () => boolean;
+    }
   >();
   private codexPending = new Map<
     string,
@@ -59,8 +75,11 @@ export class Host {
     private notify: (event: Status) => void,
     private timeout = 15000,
   ) {}
-  private disconnect(worker: Worker) {
+  private disconnect(worker: Worker, reason: Interruption = 'worker_crashed') {
     if (worker !== this.worker) return;
+    this.watchdog?.close();
+    this.watchdog = undefined;
+    this.draining.clear();
     this.worker = undefined;
     this.ready = false;
     for (const task of this.pending.values()) task.reject();
@@ -68,7 +87,7 @@ export class Host {
     this.proxyChange?.finish(false);
     for (const task of this.codexPending.values()) task.fail();
     this.codexPending.clear();
-    for (const task of this.chats.values()) task.fail();
+    for (const task of this.chats.values()) task.fail(reason);
     this.chats.clear();
     if (!this.closing) {
       this.offline = true;
@@ -78,6 +97,14 @@ export class Host {
   private connect() {
     const worker = this.start();
     this.worker = worker;
+    this.watchdog = new RunWatchdog(
+      (id) => this.ping(worker, id),
+      () => {
+        if (worker !== this.worker) return;
+        this.disconnect(worker, 'heartbeat_timeout');
+        worker.kill();
+      },
+    );
     worker.once('exit', () => this.disconnect(worker));
     worker.on('message', (raw) => {
       if (worker !== this.worker || this.closing) return;
@@ -91,6 +118,7 @@ export class Host {
         if (this.proxyChange?.id === reply.requestId)
           this.proxyChange.finish(reply.ok);
       } else if (reply.type === 'pong' && this.ready) {
+        this.watchdog?.pong(reply.requestId);
         if (this.offline && this.pending.has(reply.requestId)) {
           this.offline = false;
           this.notify({ type: 'online' });
@@ -102,8 +130,17 @@ export class Host {
         reply.type !== 'ready' &&
         reply.type !== 'pong'
       ) {
+        if (reply.type === 'chat-result' || reply.type === 'chat-failed') {
+          const writer = this.draining.get(reply.requestId);
+          if (writer) {
+            writer.release();
+            this.draining.delete(reply.requestId);
+            return;
+          }
+        }
         if (
           reply.type === 'chat-ready' ||
+          reply.type === 'chat-activity' ||
           reply.type === 'chat-progress' ||
           reply.type === 'chat-result' ||
           reply.type === 'chat-failed'
@@ -128,7 +165,7 @@ export class Host {
     const id = crypto.randomUUID();
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.disconnect(worker);
+        this.disconnect(worker, 'heartbeat_timeout');
         worker.kill();
       }, this.timeout);
       this.pending.set(id, {
@@ -178,74 +215,151 @@ export class Host {
     this.disconnect(worker);
     worker.kill();
   }
+  // 宽限期耗尽后只保留写入目录和心跳，不继续持有调用方、进度快照和模型凭据。
+  private retainWriter(requestId: string, dir: string) {
+    if (!this.watchdog) return;
+    this.draining.set(requestId, { dir, release: this.watchdog.watch().clear });
+  }
+  isDraining(dir: string) {
+    for (const writer of this.draining.values())
+      if (writer.dir === dir) return true;
+    return false;
+  }
   async chat(
     cmd: ChatRequest,
     signal?: AbortSignal,
     progress?: (frame: ChatProgress) => void,
     onReady?: (requestId: string) => void,
+    onIdleTimeout?: () => void,
   ) {
-    if (cmd.type === 'chat-queue' && !this.chats.has(cmd.targetId))
+    if (
+      cmd.type === 'chat-queue' &&
+      this.chats.get(cmd.targetId)?.stopping() !== false
+    )
       throw Error('任务已结束');
+    if ('dir' in cmd && this.isDraining(cmd.dir))
+      throw new ChatInterrupted('stop_timeout');
     if (!this.ready) await this.health();
     signal?.throwIfAborted();
     const worker = this.worker;
     if (!worker || this.closing) throw Error('Agent 不可用');
     const { requestId } = cmd;
+    const running =
+      cmd.type === 'chat-send' ||
+      (cmd.type === 'chat-recover' && cmd.action === 'resume');
     return new Promise<ChatValue>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let stopping: StopRequest | undefined;
+      let ready = false;
+      let partial = '';
+      let records: ChatProgress['records'] = [];
       const clear = () => {
         clearTimeout(timer);
-        signal?.removeEventListener('abort', stop);
+        watch?.clear();
+        signal?.removeEventListener('abort', manual);
         this.chats.delete(requestId);
       };
-      const fail = () => {
+      const fail = (reason?: Interruption) => {
         clear();
-        reject(Error('会话操作未完成'));
+        reject(
+          reason && running
+            ? new ChatInterrupted(reason)
+            : Error('会话操作未完成'),
+        );
       };
-      let stopping = false;
-      const unresponsive = () => {
+      const disconnect = () => {
         if (worker !== this.worker) return;
-        // 失联的写入者未释放前不能再开该库，所有在途会话都按结果未知处理。
         this.disconnect(worker);
         worker.kill();
       };
-      const stop = () => {
+      const stop = (reason: StopRequest) => {
         if (stopping) return;
-        stopping = true;
+        stopping = reason;
+        watch?.stopping();
         clearTimeout(timer);
-        timer = setTimeout(unresponsive, this.timeout);
+        // 未确认不等于已停止。保留写入者和心跳，直到终态或进程退出，不误杀其它会话。
+        timer = setTimeout(
+          running
+            ? () => {
+                this.retainWriter(requestId, cmd.dir);
+                fail('stop_timeout');
+              }
+            : disconnect,
+          this.timeout,
+        );
         try {
-          worker.postMessage({ type: 'chat-stop', requestId });
+          worker.postMessage({
+            type: 'chat-stop',
+            requestId,
+            ...(running && { reason }),
+          });
         } catch {
-          unresponsive();
+          disconnect();
         }
       };
-      let timer = setTimeout(
-        cmd.type === 'chat-queue' || cmd.type === 'chat-tool-detail'
-          ? fail
-          : stop,
-        cmd.type === 'chat-send' || cmd.type === 'chat-recover'
-          ? 600_000
-          : 30_000,
-      );
-      signal?.addEventListener('abort', stop, { once: true });
+      const manual = () => stop('manual');
+      const watch = running
+        ? this.watchdog?.watch(() => {
+            stop('idle_timeout');
+            onIdleTimeout?.();
+          })
+        : undefined;
+      if (!running)
+        timer = setTimeout(
+          cmd.type === 'chat-queue' || cmd.type === 'chat-tool-detail'
+            ? () => fail()
+            : manual,
+          30_000,
+        );
+      signal?.addEventListener('abort', manual, { once: true });
       this.chats.set(requestId, {
         fail,
+        stopping: () => !!stopping,
         reply: (frame) => {
-          if (frame.type === 'chat-ready') onReady?.(requestId);
-          else if (frame.type === 'chat-progress')
+          if (
+            stopping &&
+            frame.type !== 'chat-result' &&
+            frame.type !== 'chat-failed'
+          )
+            return;
+          if (frame.type === 'chat-ready') {
+            if (!ready) {
+              ready = true;
+              watch?.progress();
+              onReady?.(requestId);
+            }
+          } else if (frame.type === 'chat-activity') {
+            watch?.activity(frame.sequence, frame.toolWaitMs);
+          } else if (frame.type === 'chat-progress') {
+            if (
+              frame.partial !== partial ||
+              (frame.records && !isDeepStrictEqual(records, frame.records))
+            )
+              watch?.progress();
+            partial = frame.partial;
+            records = frame.records ?? records;
             progress?.({
-              partial: frame.partial,
+              partial,
               ...(frame.records && { records: frame.records }),
               ...(frame.queued && { queued: frame.queued }),
             });
-          else if (frame.type === 'chat-failed') {
+          } else if (frame.type === 'chat-failed') {
             if (frame.reason === 'storage') {
               clear();
               reject(new SessionStorageError());
-            } else fail();
+            } else fail(stopping ? 'stop_timeout' : undefined);
           } else {
             clear();
-            resolve(frame.value);
+            const value = frame.value;
+            if (
+              running &&
+              stopping &&
+              value &&
+              'state' in value &&
+              value.state === 'aborted'
+            )
+              value.stopReason = stopping;
+            resolve(value);
           }
         },
       });
@@ -320,6 +434,7 @@ export class Host {
   }
   async close() {
     this.closing = true;
+    this.watchdog?.close();
     const worker = this.worker;
     if (!worker) return;
     await new Promise<void>((resolve) => {

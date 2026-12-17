@@ -21,6 +21,7 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
     sessions.create('sid', 'a', '新会话');
     expect(sessions.list('a')).toMatchObject([{ status: 'creating' }]);
     sessions.mark('sid', 'ready');
+    sessions.setStopReason('sid', 'heartbeat_timeout');
     expect(sessions.list('a')).toMatchObject([{ status: 'ready' }]);
   } finally {
     db.close();
@@ -28,9 +29,12 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
   const reopened = openApp(dir);
   try {
     expect(new Settings(reopened).get()).toEqual({ theme: 'dark' });
+    expect(new Sessions(reopened).get('a', 'sid')?.stopReason).toBe(
+      'heartbeat_timeout',
+    );
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
   } finally {
     reopened.close();
   }
@@ -49,7 +53,7 @@ test('迁移失败回滚', () => {
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(5,0)');
+  db.exec('INSERT INTO schema_migrations VALUES(6,0)');
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });

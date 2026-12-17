@@ -33,6 +33,7 @@ import {
   type ThinkingCatalog,
   type Turn,
 } from '../shared/chat';
+import type { RunActivity } from './activity';
 import { openHarness } from './sessions';
 import { outputTail, projectEntries } from './transcript';
 
@@ -321,6 +322,7 @@ async function watchProgress(
   signal: AbortSignal,
   progress: (frame: ChatProgress) => void,
   shown = new Set<string>(),
+  activity?: RunActivity,
 ) {
   const watch = await root.watch(ctx, { min: 100, max: 200 });
   let previousPartial = '';
@@ -334,6 +336,7 @@ async function watchProgress(
       ?.map((part) => (part.type === 'text' ? part.text : ''))
       .join('');
     if (!live?.run) return;
+    activity?.observe(live);
     const inbox = call.value.docs['pi.inbox'] as InboxState | undefined;
     const queued = (inbox?.items ?? []).flatMap((item) =>
       item.mode !== 'write' && typeof item.content === 'string'
@@ -390,6 +393,7 @@ export async function recoverChat(
   provider?: ChatProvider,
   progress?: (frame: ChatProgress) => void,
   onReady?: (queue: QueueHandler) => void,
+  activity?: RunActivity,
 ) {
   const snapshot = await readChat(dir);
   if (snapshot.recoveryId !== recoveryId) throw Error('恢复状态已变化');
@@ -410,6 +414,7 @@ export async function recoverChat(
     true,
     project,
     action === 'resume',
+    activity,
   );
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
@@ -438,6 +443,7 @@ export async function recoverChat(
           signal,
           progress,
           new Set(snapshot.messages.map((m) => m.id)),
+          activity,
         )
       : undefined;
     const abort = () => void root.abort(ctx).catch(() => {});
@@ -476,9 +482,18 @@ export async function sendChat(
   existing = false,
   project?: ProjectContext,
   onReady?: (queue: QueueHandler) => void,
+  activity?: RunActivity,
 ) {
   const source = chatModels(input);
-  const harness = await openHarness(dir, source, false, existing, project);
+  const harness = await openHarness(
+    dir,
+    source,
+    false,
+    existing,
+    project,
+    false,
+    activity,
+  );
   try {
     const { tasks, submissions } = await harness.inspect(ctx);
     if (tasks.length || submissions.length) throw Error('有待恢复的任务');
@@ -517,7 +532,7 @@ export async function sendChat(
       thinking: input.thinking,
     };
     const queue = queueFor(harness, root, signal, choice);
-    const watch = await watchProgress(root, signal, progress, shown);
+    const watch = await watchProgress(root, signal, progress, shown, activity);
     const abort = () => {
       void root.abort(ctx).catch(() => {});
     };

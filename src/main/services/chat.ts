@@ -12,12 +12,17 @@ import {
   type QueueInput,
   type RecoveryInput,
   type SendInput,
+  stopReason,
   thinkingCatalog,
 } from '../../shared/chat';
 import { ModelFailure } from '../models/discovery';
 import type { ModelService } from '../models/service';
 import type { Projects, Sessions } from '../repositories';
-import { type Host, SessionStorageError } from '../runtime/host';
+import {
+  ChatInterrupted,
+  type Host,
+  SessionStorageError,
+} from '../runtime/host';
 
 type Operation = (SendInput & { runId: string }) | RecoveryInput;
 type Job = {
@@ -63,7 +68,11 @@ export class ChatService {
   isRunning(projectId: string) {
     for (const job of this.jobs.values())
       if (job.projectId === projectId && job.runId) return true;
-    return false;
+    return this.sessions
+      .list(projectId)
+      .some(({ id }) =>
+        this.host.isDraining(join(this.root, 'sessions', String(id))),
+      );
   }
   async history(
     projectId: string,
@@ -214,13 +223,47 @@ export class ChatService {
       id,
       cancel.signal,
       previous,
-      markReady,
+      (targetId) => {
+        markReady(targetId);
+        if (!this.closed && previous?.stopReason)
+          this.sessions.setStopReason(id, undefined);
+      },
+      () => {
+        if (this.closed || !view?.active || !params || cancel.signal.aborted)
+          return;
+        cancel.abort('idle_timeout');
+        this.notify({
+          projectId,
+          sessionId: id,
+          runId: params.runId,
+          sequence: ++view.active.sequence,
+          partial: view.active.partial,
+          stopping: true,
+        });
+      },
       params,
       view,
-    ).finally(() => {
-      markReady();
-      this.jobs.delete(id);
-    });
+    )
+      .then(
+        (result) => {
+          if (
+            !this.closed &&
+            params &&
+            (result.stopReason || previous?.stopReason)
+          )
+            this.sessions.setStopReason(id, result.stopReason);
+          return result;
+        },
+        (error) => {
+          if (!this.closed && params && error instanceof ChatInterrupted)
+            this.sessions.setStopReason(id, error.reason);
+          throw error;
+        },
+      )
+      .finally(() => {
+        markReady();
+        this.jobs.delete(id);
+      });
     this.jobs.set(id, {
       projectId,
       view,
@@ -252,8 +295,14 @@ export class ChatService {
       signal.throwIfAborted();
       const snapshot = chatSnapshot.parse(value);
       if (previous.status !== 'ready') this.sessions.reconcile(id, 'ready');
-      return { ...snapshot, sessionId: id };
+      const reason = stopReason.safeParse(previous.stopReason).data;
+      return {
+        ...snapshot,
+        sessionId: id,
+        ...(reason && { stopReason: reason }),
+      };
     } catch (error) {
+      if (error instanceof ChatInterrupted) throw error;
       // 握手或传输失败不能推断会话库损坏。
       if (
         error instanceof SessionStorageError ||
@@ -273,6 +322,7 @@ export class ChatService {
     signal: AbortSignal,
     progress: (frame: ChatProgress) => void,
     markReady: (targetId: string) => void,
+    onIdleTimeout: () => void,
   ) {
     const { projectId, sessionId, recoveryId, action } = params;
     if (snapshot.state !== 'recovery' || snapshot.recoveryId !== recoveryId)
@@ -298,6 +348,7 @@ export class ChatService {
       signal,
       progress,
       markReady,
+      onIdleTimeout,
     );
     return { ...chatSnapshot.parse(result), sessionId };
   }
@@ -307,6 +358,7 @@ export class ChatService {
     signal: AbortSignal,
     previous: ReturnType<Sessions['get']>,
     markReady: (targetId: string) => void,
+    onIdleTimeout: () => void,
     params?: Operation,
     view?: ChatSnapshot,
   ): Promise<ChatSnapshot> {
@@ -344,6 +396,7 @@ export class ChatService {
         signal,
         progress,
         markReady,
+        onIdleTimeout,
       );
     }
     if (snapshot?.state === 'recovery') throw new ModelFailure('recovery');
@@ -386,12 +439,14 @@ export class ChatService {
         signal,
         progress,
         markReady,
+        onIdleTimeout,
       );
       const snapshot = chatSnapshot.parse(value);
       if (!this.closed) this.sessions.mark(id, 'ready');
       return { ...snapshot, sessionId: id };
-    } catch {
+    } catch (error) {
       if (!previous && !this.closed) this.sessions.mark(id, 'failed');
+      if (error instanceof ChatInterrupted) throw error;
       throw new ModelFailure('unavailable');
     }
   }

@@ -1,7 +1,8 @@
 import { setGlobalProxyFromEnv } from 'node:http';
-import type { ChatProgress } from '../shared/chat';
+import { type ChatProgress, stopRequest } from '../shared/chat';
 import { workerCommand } from '../shared/ipc';
 import { proxyRuntime, proxySettings } from '../shared/proxy';
+import { RunActivity } from './activity';
 import {
   capabilities,
   type QueueHandler,
@@ -56,7 +57,8 @@ async function start() {
       port.postMessage({ type: 'proxy-applied', requestId: cmd.requestId, ok });
     } else if (cmd.type === 'ping')
       port.postMessage({ type: 'pong', requestId: cmd.requestId });
-    else if (cmd.type === 'chat-stop') jobs.get(cmd.requestId)?.cancel.abort();
+    else if (cmd.type === 'chat-stop')
+      jobs.get(cmd.requestId)?.cancel.abort(cmd.reason);
     else if (cmd.type === 'chat-queue') {
       const { requestId, targetId, operation } = cmd;
       const queue = jobs.get(targetId)?.queue;
@@ -96,6 +98,15 @@ async function start() {
       if (exclusive) writers.add(dir);
       const progress = (frame: ChatProgress) =>
         port.postMessage({ type: 'chat-progress', requestId, ...frame });
+      const activity = new RunActivity((sequence, toolWaitMs) => {
+        if (!cancel.signal.aborted)
+          port.postMessage({
+            type: 'chat-activity',
+            requestId,
+            sequence,
+            toolWaitMs,
+          });
+      });
       const execute = () => {
         if (cmd.type === 'chat-older') return readOlder(dir, cmd.maxEntryId);
         if (cmd.type === 'chat-tool-detail')
@@ -111,6 +122,7 @@ async function start() {
             cmd.provider,
             progress,
             onReady,
+            activity,
           );
         return sendChat(
           dir,
@@ -120,11 +132,18 @@ async function start() {
           cmd.existing,
           cmd.project,
           onReady,
+          activity,
         );
       };
       const run = async () => {
         try {
           const value = await execute();
+          if (
+            'state' in value &&
+            value.state === 'aborted' &&
+            cancel.signal.aborted
+          )
+            value.stopReason = stopRequest.safeParse(cancel.signal.reason).data;
           port.postMessage({ type: 'chat-result', requestId, value });
         } catch {
           port.postMessage({

@@ -246,6 +246,36 @@ test('只允许选用已启用模型；切换会重置不支持的档位，输�
   expect(screen.queryByText(/不可回显/)).toBeNull();
 });
 
+test('超时停止、异常中断和手动停止的提示互不混淆', async () => {
+  const { chat, projectId } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const snapshot = { messages: [], truncated: false };
+  act(() =>
+    chat.patch(projectId, {
+      snapshot: { ...snapshot, state: 'aborted', stopReason: 'idle_timeout' },
+    }),
+  );
+  expect(screen.getByText(/无进展，已超时停止/)).toBeDefined();
+  expect(screen.queryByText('已停止生成。')).toBeNull();
+  act(() =>
+    chat.patch(projectId, {
+      snapshot: {
+        ...snapshot,
+        state: 'recovery',
+        stopReason: 'heartbeat_timeout',
+      },
+    }),
+  );
+  expect(screen.getByText(/Agent 失去响应/)).toBeDefined();
+  expect(screen.getByRole('button', { name: '放弃任务' })).toBeDefined();
+  act(() =>
+    chat.patch(projectId, {
+      snapshot: { ...snapshot, state: 'idle', stopReason: 'manual' },
+    }),
+  );
+  expect(screen.getByText('已停止生成。')).toBeDefined();
+});
+
 test('切换项目后保留输入草稿；过期帧不串入新项目，停止等待终态', async () => {
   const { projectId, send, stop, emit, switchTo } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });

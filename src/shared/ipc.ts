@@ -25,6 +25,7 @@ import {
   sendInput,
   sessionList,
   sessionTarget,
+  stopRequest,
   type ThinkingCatalog,
   thinkingCatalog,
   turn,
@@ -319,7 +320,11 @@ export const workerCommand = z.discriminatedUnion('type', [
     targetId: requestId,
     operation: queueOperation,
   }),
-  z.strictObject({ type: z.literal('chat-stop'), requestId }),
+  z.strictObject({
+    type: z.literal('chat-stop'),
+    requestId,
+    reason: stopRequest.optional(),
+  }),
   z.strictObject({ type: z.literal('chat-levels'), requestId }),
   z.strictObject({ type: z.literal('close') }),
   z.strictObject({ type: z.literal('codex-list'), requestId }),
@@ -345,6 +350,13 @@ export const workerReply = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('pong'), requestId }),
   z.strictObject({ type: z.literal('chat-ready'), requestId }),
+  // 仅主进程可见。思考内容、工具参数和输出不随活动信号传输。
+  z.strictObject({
+    type: z.literal('chat-activity'),
+    requestId,
+    sequence: z.int().positive(),
+    toolWaitMs: z.int().nonnegative().max(2_147_483_647),
+  }),
   chatProgress.extend({
     type: z.literal('chat-progress'),
     requestId,

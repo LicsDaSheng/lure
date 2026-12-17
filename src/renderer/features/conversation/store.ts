@@ -9,6 +9,26 @@ import type {
   SessionList,
   ThinkingCatalog,
 } from '../../../shared/chat';
+import { interruption } from '../../../shared/chat';
+
+export const stopMessages: Record<
+  NonNullable<ChatSnapshot['stopReason']>,
+  string
+> = {
+  manual: '已停止生成。',
+  idle_timeout: '任务长时间无进展，已超时停止。',
+  heartbeat_timeout: 'Agent 失去响应，任务已中断。',
+  worker_crashed: 'Agent 异常退出，任务已中断。',
+  stop_timeout: '停止请求未获确认，任务可能仍在执行，请核查。',
+};
+
+function interruptionReason(error: unknown) {
+  return interruption.safeParse(
+    error && typeof error === 'object' && 'message' in error
+      ? error.message
+      : undefined,
+  ).data;
+}
 
 type Draft = Pick<Thread, 'draft' | 'choice' | 'error' | 'unsaved'>;
 type Thread = {
@@ -106,7 +126,12 @@ export function createChatStore() {
         sessionId: snapshot.sessionId ?? thread.sessionId ?? null,
         choice: thread.choice ?? snapshot.choice,
         loading: false,
-        error: thread.error === loadError ? undefined : thread.error,
+        error:
+          thread.error === loadError ||
+          (snapshot.stopReason &&
+            thread.error === stopMessages[snapshot.stopReason])
+            ? undefined
+            : thread.error,
       });
       if (active && snapshot.sessionId) {
         const id = snapshot.sessionId;
@@ -116,10 +141,11 @@ export function createChatStore() {
           window.lure.chat.history(projectId, id, active.id),
         );
       }
-    } catch {
+    } catch (error) {
+      const reason = interruptionReason(error);
       patch(projectId, {
         loading: false,
-        error: loadError,
+        error: reason ? stopMessages[reason] : loadError,
       });
     }
   }
@@ -234,7 +260,16 @@ export function createChatStore() {
   }
   function subscribe() {
     return window.lure.chat.subscribe(
-      ({ projectId, sessionId, runId, sequence, partial, records, queued }) => {
+      ({
+        projectId,
+        sessionId,
+        runId,
+        sequence,
+        partial,
+        records,
+        queued,
+        stopping,
+      }) => {
         const job = jobs.get(runId);
         const run = job?.thread.run;
         if (
@@ -248,6 +283,7 @@ export function createChatStore() {
             run: {
               ...run,
               sequence,
+              stopping: !!stopping,
               partial,
               records: records ?? run.records,
               queued: queued ?? run.queued,
@@ -363,7 +399,8 @@ export function createChatStore() {
         run: undefined,
         queueing: false,
       });
-    } catch {
+    } catch (error) {
+      const reason = interruptionReason(error);
       // 断线后只能按本次会话核查；绝不回退到项目最近会话或自动重发。
       let unsaved = false;
       let history: ChatSnapshot | undefined;
@@ -387,8 +424,11 @@ export function createChatStore() {
         draft:
           jobs.get(runId)?.thread.draft ||
           (history?.state === 'recovery' ? '' : (before?.draft ?? '')),
-        error:
-          '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。',
+        error: reason
+          ? history?.stopReason === reason
+            ? undefined
+            : stopMessages[reason]
+          : '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。',
       });
     } finally {
       const finished = jobs.get(runId)?.thread;

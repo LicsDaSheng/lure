@@ -179,11 +179,15 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       'busy',
     );
     await api.chat.stop(id, params.runId);
-    expect((await pending).state).toBe('aborted');
+    expect(await pending).toMatchObject({
+      state: 'aborted',
+      stopReason: 'manual',
+    });
     unsubscribe();
     expect(bus.listenerCount(chatEvents)).toBe(0);
     const reopened = await api.chat.history(id);
     expect(reopened.messages[0]?.text).toBe('第一问');
+    expect(reopened.stopReason).toBe('manual');
     expect(JSON.stringify(reopened)).not.toContain('fixture-key');
     expect(sessions.list(id)).toMatchObject([{ status: 'ready' }]);
     expect(request).toHaveBeenCalledOnce();
@@ -241,6 +245,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       text: '接着讨论',
     });
     expect(resumed.sessionId).toBe(first);
+    expect((await api.chat.history(id, first)).stopReason).toBeUndefined();
     expect(JSON.stringify(resumed.messages)).not.toContain('第二个话题');
     expect((await api.chat.list()).map((s) => s.id)).toEqual([
       first,
@@ -406,6 +411,33 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     ).rejects.toThrow('busy');
     await api.chat.stop(id, runB);
     expect((await b).state).toBe('aborted');
+    // 仅快进主进程的监控时钟，模型流保持已连接但无新输出。
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'performance'],
+    });
+    try {
+      events.mockClear();
+      const runId = crypto.randomUUID();
+      const idle = api.chat.send({ ...params, sessionId: first, runId });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledWith(
+          expect.objectContaining({ runId, partial: '正在输出' }),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(602_000);
+      expect(events).toHaveBeenCalledWith(
+        expect.objectContaining({ runId, stopping: true }),
+      );
+      await expect(idle).resolves.toMatchObject({
+        state: 'aborted',
+        stopReason: 'idle_timeout',
+      });
+      expect((await api.chat.history(id, first)).stopReason).toBe(
+        'idle_timeout',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
     off();
     sessions.mark(first, 'failed');
     await api.chat.history(id, first);

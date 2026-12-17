@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { type Command, command, response } from '../../shared/ipc';
 import { ModelFailure } from '../models/discovery';
+import { ChatInterrupted } from '../runtime/host';
 import { ProjectFailure } from '../services/projects';
 import { ProxyFailure } from '../services/proxy';
 export function controller(execute: (cmd: Command) => Promise<unknown>) {
@@ -20,17 +21,19 @@ export function controller(execute: (cmd: Command) => Promise<unknown>) {
       });
     } catch (failure) {
       const error =
-        (failure instanceof ModelFailure ||
-          failure instanceof ProxyFailure ||
-          failure instanceof ProjectFailure) &&
-        (failure.code === 'invalid' ||
-          failure.code === 'busy' ||
-          failure.code === 'recovery' ||
-          failure.code === 'unavailable')
-          ? failure.code
-          : op === 'system.health'
-            ? 'unavailable'
-            : 'storage';
+        failure instanceof ChatInterrupted
+          ? failure.reason
+          : (failure instanceof ModelFailure ||
+                failure instanceof ProxyFailure ||
+                failure instanceof ProjectFailure) &&
+              (failure.code === 'invalid' ||
+                failure.code === 'busy' ||
+                failure.code === 'recovery' ||
+                failure.code === 'unavailable')
+            ? failure.code
+            : op === 'system.health'
+              ? 'unavailable'
+              : 'storage';
       console.warn(requestId, op, error);
       return { requestId, ok: false, error };
     } finally {

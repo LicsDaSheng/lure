@@ -1,11 +1,196 @@
 import { EventEmitter } from 'node:events';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { Host } from './host';
 
 class Worker extends EventEmitter {
   kill = vi.fn();
   postMessage = vi.fn();
 }
+afterEach(() => vi.useRealTimers());
+
+async function runningHost() {
+  vi.useFakeTimers();
+  const worker = new Worker();
+  const host = new Host(() => worker, vi.fn());
+  worker.postMessage.mockImplementation((cmd) => {
+    if (cmd.type === 'ping')
+      worker.emit('message', { type: 'pong', requestId: cmd.requestId });
+  });
+  const ready = host.health();
+  worker.emit('message', { type: 'ready' });
+  await ready;
+  worker.postMessage.mockClear();
+  const run = (signal?: AbortSignal, resume = false) => {
+    const requestId = crypto.randomUUID();
+    const base = { requestId, dir: requestId };
+    const done = host.chat(
+      resume
+        ? {
+            ...base,
+            type: 'chat-recover',
+            action: 'resume',
+            recoveryId: 'task:1',
+          }
+        : {
+            ...base,
+            type: 'chat-send',
+            existing: false,
+            project: { projectRoot: '/' },
+            input: {
+              modelId: 'fixture',
+              provider: {
+                kind: 'deepseek',
+                id: crypto.randomUUID(),
+                key: 'test',
+                baseUrl: null,
+              },
+              text: 'test',
+              thinking: 'off',
+            },
+          },
+      signal,
+    );
+    const emit = (frame: object) =>
+      worker.emit('message', { ...frame, requestId });
+    const finish = (state = 'idle') =>
+      emit({
+        type: 'chat-result',
+        value: { state, messages: [], truncated: false },
+      });
+    return { requestId, done, emit, finish };
+  };
+  const stops = () =>
+    worker.postMessage.mock.calls
+      .map(([cmd]) => cmd)
+      .filter((cmd) => cmd.type === 'chat-stop');
+  return { host, worker, run, stops };
+}
+
+it('每个任务独立计时，进展可跨越多次十分钟；重复活动、队列及心跳不续期', async () => {
+  const { worker, run, stops } = await runningHost();
+  const a = run(),
+    b = run(undefined, true);
+  const activity = { type: 'chat-activity', sequence: 1, toolWaitMs: 0 };
+  const progress = { type: 'chat-progress', partial: '正在生成' };
+  b.emit(activity);
+  b.emit(progress);
+  vi.advanceTimersByTime(15_000);
+  expect(
+    worker.postMessage.mock.calls.filter(([c]) => c.type === 'ping'),
+  ).toHaveLength(1);
+  vi.advanceTimersByTime(525_000);
+  b.emit(activity);
+  b.emit({ ...progress, queued: [{ id: '1', mode: 'steer', text: '排队' }] });
+  a.emit(progress);
+  vi.advanceTimersByTime(60_000);
+  expect(stops()).toEqual([
+    { type: 'chat-stop', requestId: b.requestId, reason: 'idle_timeout' },
+  ]);
+  b.finish('aborted');
+  await expect(b.done).resolves.toMatchObject({
+    state: 'aborted',
+    stopReason: 'idle_timeout',
+  });
+  vi.advanceTimersByTime(480_000);
+  a.emit(activity);
+  vi.advanceTimersByTime(540_000);
+  expect(stops()).toHaveLength(1);
+  a.finish();
+  await expect(a.done).resolves.toMatchObject({ state: 'idle' });
+  expect(worker.kill).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('显式长命令可静默执行，提前结束后按普通无进度期限处理', async () => {
+  const { run, stops } = await runningHost();
+  const a = run(undefined, true);
+  a.emit({ type: 'chat-activity', sequence: 1, toolWaitMs: 3_600_000 });
+  vi.advanceTimersByTime(900_000);
+  expect(stops()).toEqual([]);
+  a.emit({ type: 'chat-activity', sequence: 2, toolWaitMs: 0 });
+  vi.advanceTimersByTime(600_000);
+  expect(stops()).toHaveLength(1);
+  a.finish('aborted');
+  await expect(a.done).resolves.toMatchObject({ stopReason: 'idle_timeout' });
+});
+
+it('心跳无匹配回应 30 秒回收进程，活动帧不能掩盖失联', async () => {
+  const { worker, run } = await runningHost();
+  worker.postMessage.mockImplementation(() => {});
+  const a = run(),
+    b = run();
+  vi.advanceTimersByTime(15_000);
+  expect(worker.postMessage).toHaveBeenLastCalledWith({
+    type: 'ping',
+    requestId: expect.any(String),
+  });
+  worker.emit('message', { type: 'pong', requestId: crypto.randomUUID() });
+  a.emit({ type: 'chat-progress', partial: '文本' });
+  vi.advanceTimersByTime(14_999);
+  expect(worker.kill).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  await expect(a.done).rejects.toMatchObject({ reason: 'heartbeat_timeout' });
+  await expect(b.done).rejects.toMatchObject({ reason: 'heartbeat_timeout' });
+  expect(worker.kill).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('手动停止等待确认，停止宽限期超时不误杀正常会话，异常退出单独报告', async () => {
+  const { host, worker, run, stops } = await runningHost();
+  const cancel = new AbortController();
+  const a = run(cancel.signal),
+    b = run(),
+    c = run(cancel.signal);
+  cancel.abort();
+  a.finish('aborted');
+  await expect(a.done).resolves.toMatchObject({ stopReason: 'manual' });
+  expect(stops()).toEqual(
+    [a, c].map(({ requestId }) => ({
+      type: 'chat-stop',
+      requestId,
+      reason: 'manual',
+    })),
+  );
+  c.emit({ type: 'chat-activity', sequence: 1, toolWaitMs: 600_000 });
+  vi.advanceTimersByTime(15_000);
+  await expect(c.done).rejects.toMatchObject({ reason: 'stop_timeout' });
+  expect(worker.kill).not.toHaveBeenCalled();
+  expect(host.isDraining(c.requestId)).toBe(true);
+  await expect(
+    host.chat({
+      type: 'chat-history',
+      dir: c.requestId,
+      requestId: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ reason: 'stop_timeout' });
+  c.finish('aborted');
+  expect(host.isDraining(c.requestId)).toBe(false);
+  worker.emit('exit', 1);
+  await expect(b.done).rejects.toMatchObject({ reason: 'worker_crashed' });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('主进程长时间挂起后不误判心跳丢失，也不把暂停时间计入任务空闲', async () => {
+  const { worker, run, stops } = await runningHost();
+  const a = run();
+  vi.advanceTimersByTime(590_000);
+  const now = performance.now.bind(performance);
+  const clock = vi
+    .spyOn(performance, 'now')
+    .mockImplementation(() => now() + 3_600_000);
+  try {
+    vi.advanceTimersByTime(1000);
+    expect(worker.kill).not.toHaveBeenCalled();
+    expect(stops()).toHaveLength(0);
+    vi.advanceTimersByTime(10_000);
+    expect(stops()).toHaveLength(1);
+    a.finish('aborted');
+    await expect(a.done).resolves.toMatchObject({ stopReason: 'idle_timeout' });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('握手超时回收进程', async () => {
   const worker = new Worker();
   const host = new Host(() => worker, vi.fn(), 10);

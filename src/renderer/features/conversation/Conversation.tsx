@@ -13,7 +13,7 @@ import type { ModelSnapshot } from '../../../shared/models';
 import { MessageQueue } from './MessageQueue';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
-import { type ChatStore, emptyThread } from './store';
+import { type ChatStore, emptyThread, stopMessages } from './store';
 import { Timeline } from './Timeline';
 
 function failureMessage({ failure, turns }: ChatSnapshot) {
@@ -260,16 +260,28 @@ export function Conversation({
             )}
           </div>
         )}
-        {!run && snapshot?.state === 'aborted' && (
-          <p role="status">已停止生成。</p>
-        )}
+        {!run &&
+          snapshot?.state !== 'recovery' &&
+          (snapshot?.stopReason || snapshot?.state === 'aborted') && (
+            <p
+              role={
+                snapshot.stopReason && snapshot.stopReason !== 'manual'
+                  ? 'alert'
+                  : 'status'
+              }
+            >
+              {stopMessages[snapshot.stopReason ?? 'manual']}
+            </p>
+          )}
         {!run && snapshot?.skippedFollowUps && (
           <p role="status">{snapshot.skippedFollowUps} 条后续消息未执行。</p>
         )}
         {!run && snapshot?.state === 'recovery' && (
           <div className="model-actions">
             <p role="alert">
-              任务意外中断。
+              {snapshot.stopReason
+                ? stopMessages[snapshot.stopReason]
+                : '任务意外中断。'}
               {snapshot.pendingFollowUps &&
                 `尚有 ${snapshot.pendingFollowUps} 条后续消息，恢复后将按顺序执行，放弃则撤回。`}
               请先核查文件和命令结果，恢复可能重复执行操作。放弃不会撤销已有更改。

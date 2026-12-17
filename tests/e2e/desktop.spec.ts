@@ -623,6 +623,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       process.kill(pid, 'SIGKILL');
       const discard = page.getByRole('button', { name: '放弃任务' });
       await expect(discard).toBeVisible({ timeout: 15000 });
+      await expect(page.getByText(/Agent 异常退出，任务已中断/)).toBeVisible();
       expect(received).toHaveLength(afterFiles + 2);
       await expect(page.getByRole('main')).toHaveAttribute(
         'data-agent-ready',
@@ -633,6 +634,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await sidebar.getByRole('button', { name: /并行乙/ }).click();
       const resume = page.getByRole('button', { name: /恢复任务/ });
       await expect(resume).toBeVisible();
+      await expect(page.getByText(/Agent 异常退出，任务已中断/)).toBeVisible();
       expect(received).toHaveLength(afterFiles + 2);
       await resume.click();
       await expect(page.getByText('恢复输出', { exact: true })).toBeVisible();

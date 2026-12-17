@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { ChatSnapshot } from '../../shared/chat';
 import { type Preferences, preferences } from '../../shared/ipc';
 
 import {
@@ -69,8 +70,15 @@ export class Projects extends Repository {
 export class Sessions extends Repository {
   create(id: string, project: string, title: string) {
     this.db
-      .prepare("INSERT INTO sessions VALUES(?,?,?,?,'creating',?)")
+      .prepare(
+        "INSERT INTO sessions(id,projectId,title,location,status,updated) VALUES(?,?,?,?,'creating',?)",
+      )
       .run(id, project, title, `sessions/${id}`, Date.now());
+  }
+  setStopReason(id: string, reason: ChatSnapshot['stopReason']) {
+    this.db
+      .prepare('UPDATE sessions SET stopReason=? WHERE id=?')
+      .run(reason ?? null, id);
   }
   mark(id: string, status: 'ready' | 'failed') {
     this.db
