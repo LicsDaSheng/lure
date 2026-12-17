@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { type ToolRequest, toolChunk } from '../../../plugins/tools/contract';
@@ -28,6 +28,7 @@ import {
   type Host,
   SessionStorageError,
 } from '../runtime/host';
+import { WorkspaceService } from './workspaces';
 
 type Operation =
   | (SendInput & { runId: string })
@@ -45,6 +46,7 @@ type Job = {
 export class ChatService {
   private readonly jobs = new Map<string, Job>();
   private closed = false;
+  readonly workspaces: WorkspaceService;
   constructor(
     private root: string,
     private projects: Projects,
@@ -53,16 +55,8 @@ export class ChatService {
     private host: Host,
     private notify: (frame: z.infer<typeof chatEvent>) => void,
     private finish?: (runId: string) => void,
-  ) {}
-  private async project(projectId: string) {
-    const projectRoot = this.projects
-      .list()
-      .find((p) => p.id === projectId)?.path;
-    if (!projectRoot || (await realpath(projectRoot)) !== projectRoot)
-      throw new ModelFailure('invalid');
-    if (!(await lstat(projectRoot)).isDirectory())
-      throw new ModelFailure('invalid');
-    return { projectRoot };
+  ) {
+    this.workspaces = new WorkspaceService(root, projects, sessions);
   }
   async levels() {
     return thinkingCatalog.parse(
@@ -74,6 +68,16 @@ export class ChatService {
   }
   list() {
     return this.sessions.summaries();
+  }
+  async gitStatus(projectId: string, sessionId: string) {
+    // The renderer allocates its optimistic session ID before the first checkout exists.
+    const job = this.jobs.get(sessionId);
+    if (
+      job?.projectId === projectId &&
+      !this.sessions.get(projectId, sessionId)
+    )
+      await job.ready;
+    return this.workspaces.status(projectId, sessionId);
   }
   isRunning(projectId: string) {
     for (const job of this.jobs.values())
@@ -368,7 +372,12 @@ export class ChatService {
     const choice = snapshot.choice;
     const resume = action === 'resume';
     if (resume && !choice) throw new ModelFailure('invalid');
-    const project = resume ? await this.project(projectId) : undefined;
+    const project = resume
+      ? {
+          projectRoot: (await this.workspaces.resolve(projectId, sessionId))
+            .path,
+        }
+      : undefined;
     const provider =
       resume && choice
         ? await this.models.forChat(choice.providerId, choice.modelId)
@@ -483,7 +492,8 @@ export class ChatService {
     )
       throw new ModelFailure('invalid');
     if (view) view.choice = { modelId, thinking, providerId };
-    const project = await this.project(projectId);
+    if (params.workspace && params.sessionId !== null)
+      throw new ModelFailure('invalid');
     const catalog = await this.levels();
     signal.throwIfAborted();
     const provider = await this.models.forChat(providerId, modelId);
@@ -493,12 +503,16 @@ export class ChatService {
     )
       throw new ModelFailure('invalid');
     signal.throwIfAborted();
-    if (!previous) {
-      // 排他保留目录，不能把无索引的历史目录绑定到新项目。
-      await mkdir(dir, { mode: 0o700 });
-      signal.throwIfAborted();
-      this.sessions.create(id, projectId, sessionTitle(text));
-    }
+    const workspace = previous
+      ? await this.workspaces.resolve(projectId, id)
+      : await this.workspaces.createSession(
+          projectId,
+          id,
+          sessionTitle(text),
+          signal,
+          params.workspace,
+        );
+    const project = { projectRoot: workspace.path };
     try {
       signal.throwIfAborted();
       const value = await this.host.chat(

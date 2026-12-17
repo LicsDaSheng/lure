@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,7 +25,8 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
   const db = openApp(root);
   const projects = new Projects(db);
   const id = crypto.randomUUID();
-  projects.add(id, realpathSync(temp()), '测试');
+  const projectPath = realpathSync(temp());
+  projects.add(id, projectPath, '测试');
   const sessions = new Sessions(db);
   const models = new ModelService(new ModelRepository(db), {
     vault: {
@@ -294,12 +296,47 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
           { headers: { 'Content-Type': 'text/event-stream' } },
         ),
     );
+    // Verify the effective project context all the way through Durable, not just the index.
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(root, 'no-config'));
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: projectPath });
+    git('init', '-q', '-b', 'main');
+    const instructions = join(projectPath, 'AGENTS.md');
+    writeFileSync(instructions, 'committed-instructions');
+    git('add', 'AGENTS.md');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '-qm',
+      'base',
+    );
+    writeFileSync(instructions, 'local-instructions');
     const fresh = await api.chat.send({
       ...params,
       runId: crypto.randomUUID(),
       sessionId: null,
+      workspace: { kind: 'new' },
       text: '第二个话题',
     });
+    const [tree] = (await api.projects.workspaces(id)).worktrees;
+    if (!tree || !fresh.sessionId) throw Error('缺少 Worktree');
+    expect(await api.projects.gitStatus(id, fresh.sessionId)).toMatchObject({
+      workspace: tree,
+      branch: tree.branch,
+      changedFiles: 0,
+    });
+    expect(await api.projects.gitStatus(id, first)).toMatchObject({
+      branch: 'main',
+      changedFiles: 1,
+    });
+    const prompt = String(request.mock.calls.at(-1)?.[1]?.body);
+    expect(prompt).toContain('committed-instructions');
+    expect(prompt).not.toContain('local-instructions');
+    expect(prompt).toContain(JSON.stringify(tree.path).slice(1, -1));
     expect(fresh.sessionId).not.toBe(first);
     expect(JSON.stringify(fresh.messages)).not.toContain('第一问');
     expect(JSON.stringify(request.mock.calls.at(-1)?.[1]?.body)).not.toContain(
@@ -708,6 +745,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     worker.emit('exit');
     db.close();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.doUnmock('electron');
     process.argv = argv;
     Reflect.deleteProperty(process, 'parentPort');

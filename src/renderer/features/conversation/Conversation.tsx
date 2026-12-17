@@ -471,7 +471,16 @@ export function Conversation({
           </LoadImage.Provider>
         ) : null}
         <ProjectStatus
+          key={thread.unsaved ? 'blank' : (sessionId ?? 'blank')}
           project={welcome.project}
+          sessionId={thread.unsaved ? null : (sessionId ?? null)}
+          workspace={thread.workspace}
+          selectWorkspace={
+            isBlank || thread.unsaved
+              ? (workspace) =>
+                  chat.patch(projectId, { workspace, error: undefined })
+              : undefined
+          }
           running={!!run}
           provider={selected}
         >
@@ -502,6 +511,11 @@ export function Conversation({
             />
           )}
         </ProjectStatus>
+        {(isBlank || thread.unsaved) && thread.workspace?.kind === 'new' && (
+          <p className="chat-hint">
+            首次发送时创建独立分支，不包含未提交的修改。
+          </p>
+        )}
         {thread.imageError && <p role="alert">{thread.imageError}</p>}
         {attachments.length > 0 && selected && catalog && vision !== true && (
           <p role="alert">

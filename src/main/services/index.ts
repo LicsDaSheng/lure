@@ -91,7 +91,14 @@ export function service(
           throw new ProjectFailure('busy');
         projects.setStatus(cmd.params.projectId, cmd.params.status);
         return null;
+      case 'projects.workspaces':
+        if (!chat) throw new ProjectFailure('unavailable');
+        return chat.workspaces.options(cmd.params.projectId);
       case 'projects.gitStatus':
+        if (cmd.params.sessionId) {
+          if (!chat) throw new ProjectFailure('unavailable');
+          return chat.gitStatus(cmd.params.projectId, cmd.params.sessionId);
+        }
         if (!projects) throw new ProjectFailure('unavailable');
         return projects.gitStatus(cmd.params.projectId);
       case 'projects.open':

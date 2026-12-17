@@ -12,6 +12,7 @@ import type {
   ThinkingCatalog,
 } from '../../../shared/chat';
 import { interruption, sessionTitle } from '../../../shared/chat';
+import type { WorkspaceChoice } from '../../../shared/projects';
 import {
   ConversationModel,
   type ConversationSource,
@@ -39,7 +40,7 @@ function interruptionReason(error: unknown) {
 export type Attachment = { id: string; file?: File; image?: ChatImage };
 type Draft = Pick<
   Thread,
-  'draft' | 'attachments' | 'choice' | 'error' | 'unsaved'
+  'draft' | 'attachments' | 'choice' | 'error' | 'unsaved' | 'workspace'
 >;
 function readyImages(attachments: Attachment[]) {
   return attachments.flatMap(({ image }) => (image ? [image] : []));
@@ -47,6 +48,7 @@ function readyImages(attachments: Attachment[]) {
 type Thread = {
   sessionId?: string | null;
   hasBlank?: boolean;
+  workspace?: WorkspaceChoice;
   unsaved?: boolean;
   focusRequest?: number;
   snapshot?: ChatSnapshot;
@@ -262,6 +264,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         attachments: thread.attachments,
         error: thread.error,
         unsaved: thread.unsaved,
+        workspace: thread.workspace,
         choice: thread.choice,
       });
     const active = [...jobs.values()].find(
@@ -276,6 +279,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       model: active?.model ?? new ConversationModel(),
       queueing: false,
       unsaved: saved?.unsaved,
+      workspace: saved?.workspace,
       draft: saved?.draft ?? '',
       attachments: saved?.attachments ?? [],
       imageError: undefined,
@@ -449,6 +453,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         window.lure.chat.send({
           projectId,
           sessionId: fresh ? null : sessionId,
+          ...(fresh && before.workspace && { workspace: before.workspace }),
           runId,
           ...choice,
           ...options,
@@ -538,11 +543,17 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         olderStatus: undefined,
         ...(restore &&
           before && { draft: before.draft, attachments: before.attachments }),
-        error: reason
-          ? history?.stopReason === reason
-            ? undefined
-            : stopMessages[reason]
-          : '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。',
+        error:
+          error &&
+          typeof error === 'object' &&
+          'message' in error &&
+          error.message === 'workspace'
+            ? '无法打开工作区，请检查 Git 仓库、基准分支和目录是否可用。新建 Worktree 需要至少一次提交。'
+            : reason
+              ? history?.stopReason === reason
+                ? undefined
+                : stopMessages[reason]
+              : '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。',
       });
     } finally {
       const finished = jobs.get(runId)?.thread;
@@ -553,6 +564,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
           choice: finished.choice,
           error: finished.error,
           unsaved: finished.unsaved,
+          workspace: finished.workspace,
         });
       jobs.delete(runId);
       publish();

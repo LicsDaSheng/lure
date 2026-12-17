@@ -5,14 +5,21 @@ import type { GitStatus } from '../../shared/projects';
 
 const execute = promisify(execFile);
 
-async function git(cwd: string, ...args: string[]) {
+export async function git(cwd: string, ...args: string[]) {
   const { stdout } = await execute(
     'git',
-    ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args],
+    [
+      '--no-optional-locks',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'core.hooksPath=/dev/null',
+      ...args,
+    ],
     {
       cwd,
       windowsHide: true,
-      timeout: 5000,
+      timeout: args[0] === 'worktree' ? 120_000 : 5000,
       maxBuffer: 8 * 1024 * 1024,
       env: {
         // 不继承主进程中的密钥或指向其他工作树、索引的环境变量。

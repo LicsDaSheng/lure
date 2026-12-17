@@ -6,9 +6,11 @@ import {
   type ProjectStatus,
   project,
   projectList,
+  type Workspace,
+  workspace,
 } from '../../shared/projects';
-
 import { type ProxySettings, proxySettings } from '../../shared/proxy';
+import { transaction } from '../database';
 
 class Repository {
   constructor(protected db: DatabaseSync) {}
@@ -74,12 +76,42 @@ export class Projects extends Repository {
   }
 }
 export class Sessions extends Repository {
-  create(id: string, project: string, title: string) {
-    this.db
+  workspace(projectId: string, id: string) {
+    return workspace.parse(
+      this.db
+        .prepare(
+          'SELECT id,kind,path,branch FROM workspaces WHERE projectId=? AND id=?',
+        )
+        .get(projectId, id),
+    );
+  }
+  worktrees(projectId: string) {
+    return this.db
       .prepare(
-        "INSERT INTO sessions(id,projectId,title,location,status,updated) VALUES(?,?,?,?,'creating',?)",
+        "SELECT id,kind,path,branch FROM workspaces WHERE projectId=? AND kind='worktree' ORDER BY rowid DESC",
       )
-      .run(id, project, title, `sessions/${id}`, Date.now());
+      .all(projectId);
+  }
+  create(
+    id: string,
+    project: string,
+    title: string,
+    workspaceId = project,
+    created?: Workspace,
+  ) {
+    transaction(this.db, () => {
+      if (created)
+        this.db
+          .prepare(
+            'INSERT INTO workspaces(id,projectId,kind,path,branch) VALUES(?,?,?,?,?)',
+          )
+          .run(created.id, project, created.kind, created.path, created.branch);
+      this.db
+        .prepare(
+          "INSERT INTO sessions(id,projectId,title,location,status,updated,workspaceId) VALUES(?,?,?,?,'creating',?,?)",
+        )
+        .run(id, project, title, `sessions/${id}`, Date.now(), workspaceId);
+    });
   }
   setStopReason(id: string, reason: ChatSnapshot['stopReason']) {
     this.db
@@ -98,11 +130,15 @@ export class Sessions extends Repository {
   summaries() {
     return this.db
       .prepare(
-        `SELECT s.id,s.projectId,s.title FROM sessions s
+        `SELECT s.id,s.projectId,s.title,w.path AS worktreePath FROM sessions s
+         LEFT JOIN workspaces w ON w.id=s.workspaceId AND w.kind='worktree'
          JOIN projects p ON p.id=s.projectId WHERE p.status='active'
          ORDER BY s.updated DESC,s.rowid DESC`,
       )
-      .all();
+      .all()
+      .map(({ worktreePath, ...session }) =>
+        worktreePath ? { ...session, worktreePath } : session,
+      );
   }
   get(project: string, id?: string) {
     return id === undefined

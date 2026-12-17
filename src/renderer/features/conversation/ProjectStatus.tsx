@@ -1,7 +1,12 @@
 import { Folder, GitBranch } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import type { ModelUsage, ProviderKind } from '../../../shared/models';
-import type { GitStatus, Project } from '../../../shared/projects';
+import type {
+  GitStatus,
+  Project,
+  WorkspaceChoice,
+} from '../../../shared/projects';
+import { WorkspacePicker } from './WorkspacePicker';
 
 const labels = {
   modified: '修改',
@@ -143,28 +148,52 @@ function ModelStatus({
 
 export function ProjectStatus({
   project,
+  sessionId,
+  workspace,
+  selectWorkspace,
   running,
   provider,
   children,
 }: {
   children?: ReactNode;
   project: Project;
+  sessionId?: string | null;
+  workspace?: WorkspaceChoice;
+  selectWorkspace?: (choice?: WorkspaceChoice) => void;
   running: boolean;
   provider?: { providerId: string; kind: ProviderKind };
 }) {
-  const status = useStatus(
-    project.id,
-    window.lure.projects.gitStatus,
-    running ? 5000 : 15000,
+  const read = useCallback(
+    (id: string) =>
+      sessionId
+        ? window.lure.projects.gitStatus(id, sessionId)
+        : window.lure.projects.gitStatus(id),
+    [sessionId],
   );
+  const status = useStatus(project.id, read, running ? 5000 : 15000);
+  const repo = status?.state === 'repository' ? status : undefined;
+  const current = repo?.workspace;
+  const picker = selectWorkspace && (repo || workspace);
   return (
     <div className="project-status">
       <section className="project-status-git" aria-label="项目与 Git 状态">
-        <span className="project-status-name" title={project.path}>
+        <span
+          className="project-status-name"
+          title={current?.path ?? project.path}
+        >
           <Folder size={14} aria-hidden="true" />
           <span>{project.name}</span>
         </span>
-        <RepositoryStatus status={status} />
+        {picker && (
+          <WorkspacePicker
+            projectId={project.id}
+            branch={repo?.branch}
+            choice={workspace}
+            select={selectWorkspace}
+          />
+        )}
+        {current && <span title={current.path}>Worktree</span>}
+        {!(picker && workspace) && <RepositoryStatus status={status} />}
       </section>
       {children}
       {provider && provider.kind !== 'openai_compatible' && (

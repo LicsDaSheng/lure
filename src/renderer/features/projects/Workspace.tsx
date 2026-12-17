@@ -3,6 +3,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  GitFork,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -437,7 +438,11 @@ function ProjectRow({
             <li key={item.id}>
               <button
                 type="button"
-                title={item.title}
+                title={
+                  item.worktreePath
+                    ? `${item.title}\nWorktree · ${item.worktreePath}`
+                    : item.title
+                }
                 aria-current={
                   active && selected === item.id ? 'true' : undefined
                 }
@@ -452,6 +457,7 @@ function ProjectRow({
                     aria-label="生成中"
                   />
                 )}
+                {item.worktreePath && <GitFork size={14} aria-hidden="true" />}
                 <span>{item.title}</span>
               </button>
             </li>

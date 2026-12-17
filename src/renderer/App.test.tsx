@@ -41,6 +41,7 @@ const projectBridge: Bridge['projects'] = {
   setStatus: vi.fn(),
   open: async () => null,
   gitStatus: async () => ({ state: 'not-repository' }),
+  workspaces: async () => ({ branches: [], worktrees: [] }),
 };
 const chatBridge = (): Bridge['chat'] => ({
   list: async () => [],

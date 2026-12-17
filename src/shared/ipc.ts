@@ -61,6 +61,8 @@ import {
   projectList,
   projectSelection,
   projectStatus,
+  type WorkspaceOptions,
+  workspaceOptions,
 } from './projects';
 import { type ProxySettings, proxySettings, proxyTestResult } from './proxy';
 export const preferences = z.strictObject({
@@ -166,6 +168,11 @@ export const command = z.discriminatedUnion('op', [
   z.strictObject({
     requestId,
     op: z.literal('projects.gitStatus'),
+    params: projectTarget.extend({ sessionId: z.uuid().optional() }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('projects.workspaces'),
     params: projectTarget,
   }),
   z.strictObject({ requestId, op: z.literal('models.get') }),
@@ -227,6 +234,7 @@ export const response = z.discriminatedUnion('ok', [
       projectList,
       projectSelection,
       gitStatus,
+      workspaceOptions,
       chatSnapshot,
       chatPage,
       toolChunk,
@@ -285,7 +293,8 @@ export interface Bridge {
     list(status?: ProjectStatus): Promise<Project[]>;
     setStatus(projectId: string, status: ProjectStatus): Promise<void>;
     open(): Promise<Project | null>;
-    gitStatus(projectId: string): Promise<GitStatus>;
+    gitStatus(projectId: string, sessionId?: string): Promise<GitStatus>;
+    workspaces(projectId: string): Promise<WorkspaceOptions>;
   };
   models: {
     get(): Promise<ModelSnapshot>;

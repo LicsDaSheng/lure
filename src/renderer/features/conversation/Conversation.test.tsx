@@ -60,6 +60,62 @@ test('输入框上方显示当前项目和 Git 变更，重新聚焦时更新，
   expect(screen.queryByText('demo-repo')).toBeNull();
 });
 
+test('新会话选择 Worktree 和基准分支，首次发送后锁定，后续发送不重复创建', async () => {
+  const gitStatus = vi.fn<Bridge['projects']['gitStatus']>().mockResolvedValue({
+    state: 'repository',
+    name: 'demo',
+    branch: 'dev',
+    ahead: 0,
+    behind: 0,
+    changedFiles: 0,
+    changes: {
+      modified: 0,
+      added: 0,
+      deleted: 0,
+      renamed: 0,
+      conflicted: 0,
+      staged: 0,
+      unstaged: 0,
+      untracked: 0,
+    },
+  });
+  const { send, projectId } = setup(gitStatus);
+  const picker = await screen.findByLabelText('工作区');
+  fireEvent.change(picker, { target: { value: 'new' } });
+  await screen.findByRole('option', { name: 'main' });
+  fireEvent.change(screen.getByLabelText('基准分支'), {
+    target: { value: 'main' },
+  });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('模型'), {
+    target: { value: JSON.stringify([providerId, 'first']) },
+  });
+  const sessionId = crypto.randomUUID();
+  send.mockResolvedValue({
+    sessionId,
+    state: 'idle',
+    messages: [],
+    truncated: false,
+  });
+  const input = screen.getByLabelText('消息');
+  const submit = async () => {
+    fireEvent.change(input, { target: { value: 'test' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+  };
+  await submit();
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    sessionId: null,
+    workspace: { kind: 'new', base: 'main' },
+  });
+  expect(screen.queryByLabelText('工作区')).toBeNull();
+  expect(gitStatus).toHaveBeenCalledWith(projectId, sessionId);
+  await submit();
+  expect(send.mock.calls[1]?.[0]).toMatchObject({ sessionId });
+  expect(send.mock.calls[1]?.[0]).not.toHaveProperty('workspace');
+});
+
 test('按当前提供商展示余额或本地周重置时间，切换后忽略迟到结果，兼容网关不查询', async () => {
   const deepseek = models.providers[0];
   if (!deepseek) throw Error();

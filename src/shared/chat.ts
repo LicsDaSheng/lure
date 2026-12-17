@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { detailRef, editChanges } from '../../plugins/tools/contract';
 import { modelId, providerId, providerKind } from './models';
+import { workspaceChoice } from './projects';
 
 export const thinkingLevel = z.enum([
   'off',
@@ -105,7 +106,12 @@ export function sessionTitle(text: string) {
   );
 }
 export const sessionList = z.array(
-  z.strictObject({ id: z.uuid(), projectId: z.uuid(), title: z.string() }),
+  z.strictObject({
+    id: z.uuid(),
+    projectId: z.uuid(),
+    title: z.string(),
+    worktreePath: z.string().min(1).optional(),
+  }),
 );
 export type SessionList = z.infer<typeof sessionList>;
 // 未指定时进入最近的对话；null 明确表示新对话，不得回退到历史。
@@ -119,11 +125,13 @@ export type ExecutionOptions = Pick<SendInput, 'maxTurns' | 'continueId'>;
 export const sendInput = chatChoice
   .extend({
     sessionId: sessionTarget,
+    workspace: workspaceChoice.optional(),
     projectId: z.uuid(),
     ...inputFields,
     ...executionOptions,
   })
-  .refine(validInput);
+  .refine(validInput)
+  .refine((input) => !input.workspace || input.sessionId === null);
 export type SendInput = z.infer<typeof sendInput>;
 const mode = z.enum(['steer', 'followUp']);
 const queuedMessage = z

@@ -72,7 +72,14 @@ export function setup(
     },
   };
   Object.defineProperty(window, 'lure', {
-    value: { chat: bridge, projects: { gitStatus }, models: { usage } },
+    value: {
+      chat: bridge,
+      projects: {
+        gitStatus,
+        workspaces: async () => ({ branches: ['main'], worktrees: [] }),
+      },
+      models: { usage },
+    },
     configurable: true,
   });
   const chat = createChatStore();

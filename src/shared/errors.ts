@@ -7,5 +7,6 @@ export const code = z.enum([
   'busy',
   'unavailable',
   'storage',
+  'workspace',
   'recovery',
 ]);

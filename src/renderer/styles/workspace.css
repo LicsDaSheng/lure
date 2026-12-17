@@ -170,7 +170,10 @@
 .project-status-git, .project-status-repo, .project-status-name, .project-status-state {
   display: flex; align-items: center; gap: 5px; min-width: 0;
 }
-.project-status-git { flex: 1 1 20em; gap: 12px; }
+.project-status-git { flex: 1 1 20em; gap: 8px; flex-wrap: wrap; }
+.project-status-git .workspace-picker { max-width: 18em; position: relative; color: var(--foreground); }
+.project-status-git .workspace-picker select { height: 24px; font-size: inherit; padding-right: 18px; }
+.workspace-picker svg:last-child { position: absolute; right: 4px; pointer-events: none; }
 .project-status-repo { gap: 7px; cursor: help; }
 .project-status-name { max-width: 16em; }
 .project-status-name svg, .project-status-state { flex: none; }

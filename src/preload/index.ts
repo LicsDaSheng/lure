@@ -11,7 +11,12 @@ import {
   response,
 } from '../shared/ipc';
 import { modelSnapshot, modelUsage, refreshState } from '../shared/models';
-import { gitStatus, projectList, projectSelection } from '../shared/projects';
+import {
+  gitStatus,
+  projectList,
+  projectSelection,
+  workspaceOptions,
+} from '../shared/projects';
 import { proxySettings, proxyTestResult } from '../shared/proxy';
 import { conversationClient } from './conversation-rpc';
 
@@ -83,8 +88,14 @@ const api: Bridge = {
     },
     open: async () =>
       projectSelection.parse(await invoke('projects.open')).project,
-    gitStatus: async (projectId) =>
-      gitStatus.parse(await invoke('projects.gitStatus', { projectId })),
+    gitStatus: async (projectId, sessionId) =>
+      gitStatus.parse(
+        await invoke('projects.gitStatus', { projectId, sessionId }),
+      ),
+    workspaces: async (projectId) =>
+      workspaceOptions.parse(
+        await invoke('projects.workspaces', { projectId }),
+      ),
   },
   models: {
     get: async () => modelSnapshot.parse(await invoke('models.get')),
