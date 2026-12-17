@@ -9,6 +9,7 @@
 }
 .chat-markdown :is(h1, h2, h3, h4, h5, h6) {
   margin-top: 1rem;
+  color: var(--heading);
   font-weight: 600;
   line-height: 1.5;
 }
@@ -41,12 +42,13 @@
 .chat-markdown :not(pre) > code {
   padding: 2px 4px;
   border-radius: 4px;
-  background: var(--code);
+  color: var(--code-text);
+  background: var(--inline-code);
   font-size: 12px;
 }
 .chat-markdown blockquote {
   padding-left: 1rem;
-  border-left: 2px solid var(--border);
+  border-left: 3px solid var(--border-strong);
   color: var(--muted-foreground);
 }
 .chat-markdown table {
@@ -58,6 +60,11 @@
 .chat-markdown :is(th, td) {
   border: 1px solid var(--border);
   padding: 0.25rem 0.5rem;
+}
+.chat-markdown th {
+  color: var(--heading);
+  background: var(--table-header);
+  font-weight: 600;
 }
 .chat-markdown hr {
   margin: 1.5rem 0;
@@ -80,15 +87,18 @@
 .chat-code-heading {
   padding: 0.25rem 0.75rem;
   border-bottom: 1px solid var(--border);
+  background: var(--code-header);
   color: var(--muted-foreground);
   font:
-    11px / 1.75 ui-monospace,
+    12px / 1.75 ui-monospace,
     monospace;
 }
 .chat-code-block pre {
   max-width: 100%;
   overflow-x: auto;
   padding: 0.75rem 1rem;
+  color: var(--code-text);
+  tab-size: 4;
   font:
     12px / 1.75 ui-monospace,
     monospace;

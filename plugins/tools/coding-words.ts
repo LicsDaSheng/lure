@@ -32,6 +32,13 @@ export function duration(ms: number) {
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
+export function canHighlight(code: string, lines?: string[]) {
+  return (
+    code.length <= 65536 &&
+    (lines ?? code.split('\n')).every((line) => line.length <= 4096)
+  );
+}
+
 export function changeLabel(status: string, changes: EditChanges) {
   if (changes.source === 'applied') return '实际变更';
   if (status === 'failed') return '尝试的变更（执行失败）';

@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { diffLine } from './coding-words';
 import type { EditChanges } from './contract';
 import type { Token } from './highlight';
+import './code-block.css';
 
 type CodeProps = { code: string; source?: EditChanges['source']; path: string };
 
@@ -10,7 +11,8 @@ export const CodeLines = memo(function CodeLines({
   code,
   source,
   path,
-}: CodeProps) {
+  className,
+}: CodeProps & { className?: string }) {
   const text = source && code.endsWith('\n') ? code.slice(0, -1) : code;
   const rows = text.split('\n');
   const pages = [];
@@ -20,7 +22,7 @@ export const CodeLines = memo(function CodeLines({
       <Page key={i} path={path} source={source} code={part} deferred={i > 0} />,
     );
   }
-  return <code>{pages}</code>;
+  return <code className={className}>{pages}</code>;
 });
 
 const Page = memo(function Page({

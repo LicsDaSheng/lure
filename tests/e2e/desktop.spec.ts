@@ -2,8 +2,41 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
-import { _electron as electron, expect, test } from '@playwright/test';
+import {
+  _electron as electron,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from '@playwright/test';
 import { temp } from '../fixtures/temp';
+
+// 用根元素的令牌解析浏览器实际颜色，避免工作区局部覆盖和硬编码色值。
+function themeColor(page: Page, token: string) {
+  return page.evaluate((name) => {
+    const root = document.documentElement;
+    const color = getComputedStyle(root).getPropertyValue(name).trim();
+    if (!CSS.supports('color', color)) throw Error(`无效的主题颜色 ${name}`);
+    const probe = document.createElement('span');
+    probe.style.color = color;
+    root.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, token);
+}
+
+async function expectColor(target: Locator, property: string, token: string) {
+  await expect(target).toHaveCSS(
+    property,
+    await themeColor(target.page(), token),
+  );
+}
+
+async function enableDarkTheme(page: Page) {
+  await page.getByRole('switch').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+}
 
 test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退出', async () => {
   const dir = temp();
@@ -21,6 +54,12 @@ test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退�
     try {
       const page = await app.firstWindow();
       await expect(page.locator('html')).toHaveAttribute('data-theme', initial);
+      const current = page.getByRole('button', {
+        name: '模型设置',
+        exact: true,
+      });
+      await expectColor(current, 'background-color', '--selected');
+      await expectColor(current, 'color', '--primary');
       expect(
         await page.evaluate(() => [
           typeof Reflect.get(window, 'require'),
@@ -34,6 +73,14 @@ test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退�
         {
           timeout: 15000,
         },
+      );
+      const workspace = page.getByRole('main');
+      await expectColor(workspace, 'background-color', '--sidebar');
+      await expectColor(workspace, 'color', '--foreground');
+      await expectColor(
+        page.getByRole('region', { name: '对话区' }),
+        'background-color',
+        '--content',
       );
       const pid = await app.evaluate(
         ({ app }) =>
@@ -59,11 +106,7 @@ test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退�
         await expect(detail).toHaveValue('1');
         await detail.selectOption('4');
         await expect(detail).toHaveValue('4');
-        await page.getByRole('switch').click();
-        await expect(page.locator('html')).toHaveAttribute(
-          'data-theme',
-          'dark',
-        );
+        await enableDarkTheme(page);
       } else {
         await page.getByRole('button', { name: '设置', exact: true }).click();
         await expect(
@@ -225,6 +268,20 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       ).toBeVisible();
       const input = page.getByRole('textbox', { name: '消息' });
       await expect(input).toBeVisible();
+      if (!initial) {
+        await settings.click();
+        await enableDarkTheme(page);
+        await page.getByRole('button', { name: '返回工作区' }).click();
+      }
+      await input.focus();
+      await expect(input).toBeFocused();
+      const composer = conversation.locator('.chat-composer');
+      await expectColor(composer, 'background-color', '--input');
+      await expectColor(composer, 'border-color', '--ring');
+      const send = page.getByRole('button', { name: '发送消息' });
+      await expect(send).toBeDisabled();
+      await expectColor(send, 'background-color', '--disabled');
+      await expectColor(send, 'color', '--disabled-foreground');
       const status = conversation.getByRole('region', {
         name: '项目与 Git 状态',
       });
@@ -241,7 +298,6 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       ] as const) {
         await page.setViewportSize({ width, height });
         const log = page.getByRole('log', { name: '对话消息' });
-        const send = page.getByRole('button', { name: '发送消息' });
         await expect(send).toBeInViewport({ ratio: 1 });
         await expect(settings).toBeInViewport({ ratio: 1 });
         await expect(status).toBeInViewport({ ratio: 1 });
@@ -318,8 +374,9 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
 test('兼容网关端到端：输入、切换模型与思考强度、消息流、默认文件和命令操作和重开历史', async () => {
   const dir = temp();
   const project = temp();
-  // 两次普通问答，随后对同一文件分四轮调用工具，最后再请求回答。
-  const afterFiles = 2 + 4 + 1;
+  // 两次普通问答，随后读写文件、执行成功和失败命令，最后再请求回答。
+  const toolSteps = 5;
+  const afterFiles = 2 + toolSteps + 1;
   const received: {
     model: string;
     reasoning_effort?: string;
@@ -349,7 +406,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
     const step = messages.filter((m) => m.role === 'tool').length;
     if (
       body.tools?.length &&
-      step < 4 &&
+      step < toolSteps &&
       JSON.stringify(messages.findLast((m) => m.role === 'user')).includes(
         '请写入',
       )
@@ -406,6 +463,17 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
               name: 'bash',
               arguments: JSON.stringify({
                 command: 'test "$0" = /bin/sh && wc -c < note.txt',
+              }),
+            },
+          },
+          {
+            index: 0,
+            id: 'bash_2',
+            type: 'function',
+            function: {
+              name: 'bash',
+              arguments: JSON.stringify({
+                command: 'printf diagnostic >&2; exit 7',
               }),
             },
           },
@@ -475,6 +543,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await expect(detail).toHaveValue('1');
       await detail.selectOption('2');
       await expect(detail).toHaveValue('2');
+      await enableDarkTheme(page);
       await page.getByRole('button', { name: '返回工作区' }).click();
       await page.getByRole('button', { name: '新增项目' }).click();
       const input = page.getByRole('textbox', { name: '消息' });
@@ -541,13 +610,18 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         exact: true,
       });
       await page.mouse.move(600, 100);
-      await expect(first).toHaveCSS('background-color', 'rgb(237, 238, 238)');
+      const selected = await themeColor(page, '--selected');
+      const hover = await themeColor(page, '--hover');
+      expect(selected).not.toBe(hover);
+      await expect(first).toHaveCSS('background-color', selected);
       await expect(projectRow).toHaveCSS(
         'background-color',
         'rgba(0, 0, 0, 0)',
       );
       await expect(plus).toHaveCSS('opacity', '0');
       await projectRow.hover();
+      await expect(projectRow).toHaveCSS('background-color', hover);
+      await expect(first).toHaveCSS('background-color', selected);
       await expect(plus).toHaveCSS('opacity', '1');
       await plus.click();
       await expect(
@@ -560,9 +634,25 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       );
       await input.fill('请写入并读取 note.txt');
       await input.press('Enter');
-      const steps = page.getByRole('button', { name: /读取 1 个文件.*4 步/ });
+      const steps = page.getByRole('button', { name: /读取 1 个文件.*5 步/ });
       await steps.click();
       await expect(page.getByText('退出码 0', { exact: true })).toBeVisible();
+      const failure = page.getByText('exit 7', { exact: true });
+      const error = await themeColor(page, '--error');
+      await expect(failure).toHaveCSS('color', error);
+      await failure.click();
+      const output = page.locator('.work-terminal pre');
+      await expect(output).toContainText(/\ndiagnostic$/);
+      const codeText = await themeColor(page, '--code-text');
+      expect(codeText).not.toBe(error);
+      await expect(output).toHaveCSS('color', codeText);
+      await expectColor(output, 'background-color', '--terminal');
+      await failure.click();
+      await expectColor(
+        page.locator('.chat-user-bubble'),
+        'background-color',
+        '--chat-user-bg',
+      );
       await expect(page.getByText('已写入', { exact: true })).toBeVisible();
       await expect(page.getByText('已读取', { exact: true })).toBeVisible();
       await expect(
@@ -583,6 +673,15 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       const edit = page.getByRole('article', { name: '修改 note.txt' });
       await edit.locator('summary').click();
       await expect(edit.locator('.diff-line')).toHaveCount(12);
+      for (const kind of ['add', 'remove']) {
+        const line = edit.locator(`.diff-line[data-diff="${kind}"]`).first();
+        await expectColor(line, 'background-color', `--diff-${kind}-bg`);
+        await expectColor(
+          line.locator('.diff-head'),
+          'color',
+          `--diff-${kind}`,
+        );
+      }
       await edit.getByRole('button', { name: /加载更多/ }).click();
       await expect(edit.locator('.diff-line').last()).toContainText(
         '修改后的第 510 行',

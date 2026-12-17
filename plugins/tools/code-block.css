@@ -58,32 +58,43 @@
   color: var(--muted-foreground);
 }
 .diff-line[data-diff="add"] {
-  background: color-mix(in srgb, var(--success) 12%, var(--content));
+  background: var(--diff-add-bg);
 }
 .diff-line[data-diff="remove"] {
-  background: color-mix(in srgb, var(--error) 10%, var(--content));
+  background: var(--diff-remove-bg);
 }
 .diff-line[data-diff="add"] .diff-head {
-  color: var(--success);
+  color: var(--diff-add);
 }
 .diff-line[data-diff="remove"] .diff-head {
-  color: var(--error);
+  color: var(--diff-remove);
 }
-.tool-code :is(.hljs-keyword, .hljs-selector-tag, .hljs-name) {
+:is(.tool-code, .chat-code-block)
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-name) {
   color: var(--syntax-keyword);
 }
-.tool-code :is(.hljs-string, .hljs-regexp) {
+:is(.tool-code, .chat-code-block) :is(.hljs-string, .hljs-regexp) {
   color: var(--syntax-string);
 }
-.tool-code :is(.hljs-title, .hljs-function) {
+:is(.tool-code, .chat-code-block) :is(.hljs-title, .hljs-function) {
   color: var(--syntax-function);
 }
-.tool-code :is(.hljs-number, .hljs-literal) {
+:is(.tool-code, .chat-code-block) .hljs-number {
   color: var(--syntax-number);
 }
-.tool-code :is(.hljs-type, .hljs-built_in, .hljs-attr) {
+:is(.tool-code, .chat-code-block) :is(.hljs-type, .hljs-built_in, .hljs-attr) {
   color: var(--syntax-type);
 }
-.tool-code .hljs-comment {
+:is(.tool-code, .chat-code-block) .hljs-comment {
   color: var(--syntax-comment);
+}
+:is(.tool-code, .chat-code-block) :is(.hljs-variable, .hljs-params) {
+  color: var(--syntax-variable);
+}
+:is(.tool-code, .chat-code-block)
+  :is(.hljs-literal, .hljs-symbol, .hljs-variable.constant_) {
+  color: var(--syntax-constant);
+}
+:is(.tool-code, .chat-code-block) .hljs-operator {
+  color: var(--syntax-operator);
 }

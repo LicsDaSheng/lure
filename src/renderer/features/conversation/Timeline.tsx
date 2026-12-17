@@ -4,16 +4,17 @@ import type { TranscriptDetail } from '../../../shared/ipc';
 import { Activity } from './Activity';
 import type { ConversationModel, Layout, Row } from './conversation-model';
 import { MessageRow } from './MessageRow';
+import { finalAnswer } from './navigator-model';
 import { progressFor, thinking } from './progress';
 
-// Only the last committed text can be a final answer. Group within a user turn, never across one.
 function rows(turn: Row[], detail: TranscriptDetail) {
+  const answer = finalAnswer(turn);
   const items: (Row | Row[])[] = [];
   for (const message of turn) {
     const grouped =
       (message.role === 'tool' && detail < 4) ||
       (message.role === 'thought' && detail <= 2) ||
-      (message.role === 'assistant' && detail === 1 && message !== turn.at(-1));
+      (message.role === 'assistant' && detail === 1 && message !== answer);
     if (!grouped) items.push(message);
     else {
       const previous = items.at(-1);
@@ -39,7 +40,11 @@ const Turn = memo(function Turn({
 }: Options & { turn: Row[]; index: number; live?: Layout }) {
   const items = useMemo(() => rows(turn, detail), [turn, detail]);
   return (
-    <section className="chat-turn" aria-label={`第 ${index + 1} 轮对话`}>
+    <section
+      className="chat-turn"
+      data-turn-id={turn[0]?.id}
+      aria-label={`第 ${index + 1} 轮对话`}
+    >
       {items.map((item) =>
         Array.isArray(item) ? (
           <Activity

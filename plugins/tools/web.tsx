@@ -16,7 +16,6 @@ export {
 } from './coding-cards';
 
 import './coding-cards.css';
-import './code-block.css';
 
 export const ToolCard = memo(function ToolCard({ message, load }: CardProps) {
   const [open, setOpen] = useState(false);

@@ -17,12 +17,14 @@ import {
 } from '../../../shared/chat';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import { ConversationNavigator } from './ConversationNavigator';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
 import { type ChatStore, emptyThread, stopMessages } from './store';
 import { Timeline } from './Timeline';
+import { atBottom } from './useConversationNavigator';
 
 function failureMessage({ failure, turns }: ChatSnapshot) {
   if (!failure) return '任务未完成，未收到具体失败原因。';
@@ -102,10 +104,49 @@ export function Conversation({
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const anchor = useRef<{
-    message: ChatSnapshot['messages'][number];
-    top: number;
-  } | null>(null);
+  const jumping = useRef(false);
+  const highlight = useRef<() => void>(undefined);
+  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const jumpTo = useCallback((id: string) => {
+    const box = log.current;
+    if (!box) return;
+    const turn = Array.from(
+      box.querySelectorAll<HTMLElement>('.chat-turn'),
+    ).find((item) => item.dataset.turnId === id);
+    if (!turn) return;
+    highlight.current?.();
+    follow.current = false;
+    const top = Math.max(
+      0,
+      Math.min(turn.offsetTop, box.scrollHeight - box.clientHeight),
+    );
+    jumping.current = Math.abs(top - box.scrollTop) >= 1;
+    turn.dataset.highlighted = 'true';
+    // Let a long smooth scroll finish before timing the highlight. A no-op scroll
+    // has no scrollend, and an interrupted scroll may never reach its target.
+    const clear = () => {
+      window.clearTimeout(timeout);
+      box.removeEventListener('scrollend', arrived);
+      jumping.current = false;
+      delete turn.dataset.highlighted;
+      highlight.current = undefined;
+    };
+    const arrived = () => {
+      jumping.current = false;
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(clear, 1200);
+    };
+    let timeout = window.setTimeout(clear, jumping.current ? 3000 : 1200);
+    highlight.current = clear;
+    if (jumping.current)
+      box.addEventListener('scrollend', arrived, { once: true });
+    box.scrollTo({
+      top,
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth',
+    });
+  }, []);
   function loadOlder() {
     if (
       snapshot?.olderEntryId === undefined ||
@@ -113,12 +154,13 @@ export function Conversation({
     )
       return;
     follow.current = false;
-    const first = log.current?.querySelector<HTMLElement>(
-      '.chat-turn > article',
-    );
-    const message = snapshot.messages[0];
-    anchor.current =
-      first && message ? { message, top: first.offsetTop } : null;
+    // Prefer a complete turn: pagination may regroup the truncated first one.
+    const first =
+      log.current?.querySelector<HTMLElement>('.chat-user-message') ??
+      log.current?.querySelector<HTMLElement>('.chat-turn > article');
+    anchor.current = first?.dataset.messageId
+      ? { id: first.dataset.messageId, top: first.offsetTop }
+      : null;
     void chat.loadOlder(projectId);
   }
   useLayoutEffect(() => {
@@ -130,20 +172,25 @@ export function Conversation({
     // 工具摘要可能占用多条记录，不能再按消息下标查找 DOM。
     const entry = Array.from(
       box.querySelectorAll<HTMLElement>('.chat-turn > article'),
-    ).find((item) => item.dataset.messageId === saved.message.id);
+    ).find((item) => item.dataset.messageId === saved.id);
     if (entry) box.scrollTop += entry.offsetTop - saved.top;
   }, [snapshot]);
   useEffect(() => {
     if (thread.focusRequest && thread.sessionId === null)
       input.current?.focus();
   }, [thread.focusRequest, thread.sessionId]);
-  useEffect(() => {
-    if (thread.sessionId !== undefined) {
+  useLayoutEffect(() => {
+    if (sessionId !== undefined) {
       follow.current = true;
       const box = log.current;
       if (box) box.scrollTop = box.scrollHeight;
     }
-  }, [thread.sessionId]);
+    return () => {
+      anchor.current = null;
+      jumping.current = false;
+      highlight.current?.();
+    };
+  }, [sessionId]);
   useEffect(() => {
     void chat.load(projectId);
   }, [chat, projectId]);
@@ -211,10 +258,21 @@ export function Conversation({
           )
             follow.current = false;
         }}
+        onWheel={(event) => {
+          if (
+            !jumping.current &&
+            event.deltaY > 0 &&
+            atBottom(event.currentTarget)
+          )
+            follow.current = true;
+        }}
         onScroll={(event) => {
+          if (jumping.current) return;
           const box = event.currentTarget;
           follow.current =
-            box.scrollHeight - box.clientHeight - box.scrollTop < 60;
+            atBottom(box) ||
+            (follow.current &&
+              box.scrollHeight - box.clientHeight - box.scrollTop < 60);
           if (box.scrollTop <= 100 && !follow.current && !thread.olderStatus)
             loadOlder();
         }}
@@ -250,6 +308,12 @@ export function Conversation({
           />
         </div>
       </div>
+      <ConversationNavigator
+        key={sessionId}
+        log={log}
+        model={model}
+        onJump={jumpTo}
+      />
       <div className="chat-compose-area">
         {error && (
           <div className="model-actions">
@@ -271,7 +335,7 @@ export function Conversation({
             {snapshot.continueId && (
               <button
                 type="button"
-                className="model-button"
+                className="model-button model-retry"
                 disabled={!ready || !active}
                 onClick={() => {
                   if (!choice || !snapshot.continueId) return;

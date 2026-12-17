@@ -380,7 +380,7 @@ function ProviderCard({
           </button>
         )}
         <button
-          className="model-button"
+          className="model-button model-danger"
           type="button"
           disabled={busy}
           onClick={() => setConfirm('remove')}
@@ -396,7 +396,7 @@ function ProviderCard({
               : '移除本机凭据？模型目录将保留。'}
           </p>
           <button
-            className="model-button"
+            className="model-button model-danger"
             type="button"
             disabled={busy}
             onClick={() =>

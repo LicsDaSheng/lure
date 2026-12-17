@@ -45,7 +45,7 @@
   color: var(--warning);
 }
 .work-spin {
-  color: var(--info);
+  color: var(--primary);
 }
 @media (prefers-reduced-motion: no-preference) {
   .work-spin {
@@ -82,10 +82,10 @@
   background: var(--error);
 }
 .work-steps > li:has([data-status="success"])::before {
-  background: var(--success);
+  background: color-mix(in srgb, var(--success) 50%, var(--subtle-foreground));
 }
 .work-steps > li:has([data-status="running"])::before {
-  background: var(--info);
+  background: var(--primary);
 }
 .work-steps .work-entry {
   margin: 6px 0;
@@ -115,7 +115,6 @@
 }
 .work-entry-heading svg {
   flex: none;
-  color: inherit;
 }
 .work-entry details[open] .work-chevron {
   transform: rotate(90deg);
@@ -153,6 +152,7 @@
   text-overflow: ellipsis;
 }
 .work-target code {
+  color: var(--sidebar-text);
   font-size: 12px;
 }
 .work-status {
@@ -162,11 +162,11 @@
   align-items: center;
   min-width: 0;
   max-width: 55%;
-  font-size: 11px;
+  font-size: 12px;
   text-align: right;
 }
 .work-entry[data-status="running"] .work-status {
-  color: var(--info);
+  color: var(--primary);
 }
 .work-entry:is([data-status="unconfirmed"], [data-status="pending"])
   .work-status {
@@ -177,14 +177,14 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.work-duration {
+.work-duration,
+.work-elapsed {
   white-space: pre;
   flex: none;
-  color: var(--subtle-foreground);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
-.work-entry[data-status="failed"]
-  :is(.work-status, .tool-code-header, .work-command-error) {
+.work-entry[data-status="failed"] :is(.work-status, .work-command-error) {
   color: var(--error);
 }
 .work-entry pre {
@@ -193,7 +193,7 @@
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--code);
-  color: var(--foreground);
+  color: var(--code-text);
   font:
     12px / 1.75 ui-monospace,
     monospace;
@@ -229,6 +229,7 @@
   user-select: text;
 }
 .tool-prompt {
+  color: var(--heading);
   font-weight: 600;
 }
 .work-terminal {
@@ -237,12 +238,10 @@
   overflow-wrap: anywhere;
 }
 .work-terminal pre {
-  margin-top: 4px;
+  background: var(--terminal);
 }
 .work-entry[data-status="failed"] .work-terminal pre {
-  color: var(--error);
-  background: color-mix(in srgb, var(--error) 8%, var(--content));
-  border-color: color-mix(in srgb, var(--error) 22%, var(--content));
+  border-left-color: var(--error);
 }
 .work-command-error {
   margin-top: 6px;
@@ -257,8 +256,8 @@
   white-space: nowrap;
 }
 .work-stat [data-diff="add"] {
-  color: var(--success);
+  color: var(--diff-add);
 }
 .work-stat [data-diff="remove"] {
-  color: var(--error);
+  color: var(--diff-remove);
 }

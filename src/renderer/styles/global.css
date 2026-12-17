@@ -1,7 +1,16 @@
 @import 'tailwindcss';
 @import './theme.css';
+/* macOS 的窗口控制按钮由系统绘制，设置页避开左上角。 */
+.macos #root:has(> .settings-page) { height: 100dvh; padding-top: 46px; }
+.macos .settings-page { height: 100%; overflow-y: auto; padding-top: 8px; }
+.macos #root:has(> .settings-page)::before {
+  content: ''; position: fixed; inset: 0 0 auto; height: 46px; app-region: drag;
+}
 body {background:var(--background);color:var(--foreground);font-family:system-ui,sans-serif}
 p {color:var(--muted-foreground)}
+[role=alert] {color:var(--error)}
+.settings-page :is(h1, h2, h3, strong) {color:var(--heading)}
+.settings-page :is(input, textarea)::placeholder {color:var(--placeholder)}
 .panel {background:var(--content);border:1px solid var(--border);border-radius:16px}
 .row {display:flex;align-items:center;gap:16px;padding:24px}
 .row + .row {border-top:1px solid var(--divider)}
@@ -20,16 +29,19 @@ button:disabled {cursor:wait}
 .model-panel { padding: 20px; display: grid; gap: 16px; }
 .model-panel p { font-size: 0.875rem; }
 .model-options, .model-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.model-button { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; padding: 5px 11px; min-height: 36px; justify-content: center; font-size: 0.875rem; }
-.model-button:hover:not(:disabled), .model-button[aria-pressed='true'] { border-color: var(--primary); }
-.model-button[aria-pressed='true'] { background: var(--selected); font-weight: 600; }
-.model-button:disabled { opacity: 0.55; cursor: default; }
+.model-button { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; padding: 5px 11px; min-height: 36px; justify-content: center; font-size: 0.875rem; }
+.model-button:where(:hover:not(:disabled)) { background: var(--hover); border-color: var(--primary); }
+.model-button[aria-pressed='true'], .model-retry { background: var(--selected); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.model-button:disabled { color: var(--disabled-foreground); background: var(--disabled); border-color: var(--disabled); cursor: default; }
 .model-primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+.model-primary:hover:not(:disabled) { background: var(--primary-hover); }
+.model-danger { color: var(--error); }
+.model-danger:hover:not(:disabled) { border-color: var(--error); }
 .model-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: grid; gap: 8px; min-width: 0; }
 .model-card h3 { font-weight: 600; }
 .model-form { display: grid; gap: 7px; min-width: 0; }
 .model-form label { font-size: 0.875rem; font-weight: 600; }
-.model-form input, .model-form textarea { border: 1px solid var(--border); border-radius: 8px; background: var(--background); color: var(--foreground); padding: 8px 10px; width: 100%; }
+.model-form input, .model-form textarea { border: 1px solid var(--border-strong); border-radius: 8px; background: var(--input); color: var(--foreground); padding: 8px 10px; width: 100%; }
 .model-form :is(input, textarea, summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .model-form summary { font-size: 0.875rem; cursor: pointer; padding: 6px 0; }
 .model-list { border-top: 1px solid var(--divider); }
@@ -54,7 +66,7 @@ button:disabled {cursor:wait}
 .settings-general h3 { font-weight: 600; }
 .settings-detail { flex-wrap: wrap; }
 .settings-detail .grow { flex: 1 1 200px; }
-.settings-detail select { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 14px; background: var(--content); color: var(--foreground); }
+.settings-detail select { border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px 10px; font-size: 14px; background: var(--input); color: var(--foreground); }
 .settings-detail select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .settings-message { padding: 0 20px 16px; }
 
@@ -65,4 +77,3 @@ button:disabled {cursor:wait}
 .proxy-toggle input { accent-color: var(--primary); width: 18px; height: 18px; }
 .proxy-fields { padding: 0 20px 20px; gap: 12px; font-size: 0.875rem; }
 .proxy-fields input { display: block; margin-top: 6px; font-weight: 400; }
-.proxy-settings [role=alert] { color: var(--error); }

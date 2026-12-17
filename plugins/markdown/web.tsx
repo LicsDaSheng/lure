@@ -1,18 +1,36 @@
-import { isValidElement, memo } from 'react';
+import { type ComponentProps, isValidElement, memo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { canHighlight } from '../tools/coding-words';
+import { CodeLines } from '../tools/diff-lines';
 import './markdown.css';
 
 const plugins = [remarkGfm];
 const components: Components = {
   pre({ children }) {
-    const language = isValidElement<{ className?: string }>(children)
-      ? children.props.className?.replace(/^language-/, '')
+    const props = isValidElement<ComponentProps<'code'>>(children)
+      ? children.props
       : undefined;
+    const language = props?.className?.replace(/^language-/, '');
+    const code = props?.children;
     return (
       <div className="chat-code-block">
         <div className="chat-code-heading">{language || 'text'}</div>
-        <pre>{children}</pre>
+        <pre>
+          {language &&
+          !/^(?:text|txt|plaintext)$/i.test(language) &&
+          typeof code === 'string' &&
+          canHighlight(code) ? (
+            <CodeLines
+              key={language}
+              path={language}
+              className={props?.className}
+              code={code}
+            />
+          ) : (
+            children
+          )}
+        </pre>
       </div>
     );
   },

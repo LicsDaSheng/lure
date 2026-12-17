@@ -108,7 +108,7 @@ export function SettingsPage({
                 )}
                 <div className="grow">
                   <h3>深色模式</h3>
-                  <p>{dark ? 'Dracula Dark' : 'Lavender Light'}</p>
+                  <p>{dark ? 'Graphite Dark' : 'Lavender Light'}</p>
                 </div>
                 <Switch.Root
                   aria-label="深色模式"

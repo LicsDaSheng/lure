@@ -1,4 +1,5 @@
 import { common, createLowlight } from 'lowlight';
+import { canHighlight } from './coding-words';
 
 const engine = createLowlight(common);
 engine.registerAlias({
@@ -18,8 +19,7 @@ export function highlight(path: string, lines: string[]) {
   const rows: Token[][] = [[]];
   if (!language || !engine.registered(language) || !lines.length) return [];
   const code = lines.join('\n');
-  if (code.length > 65536 || lines.some((line) => line.length > 4096))
-    return [];
+  if (!canHighlight(code, lines)) return [];
   let offset = 0;
   function visit(node: Node, style = '') {
     if (node.type === 'element') {
