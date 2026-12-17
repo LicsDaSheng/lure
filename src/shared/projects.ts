@@ -21,6 +21,7 @@ export const gitStatus = z.discriminatedUnion('state', [
     branch: z.string().min(1),
     ahead: count,
     behind: count,
+    changedFiles: count,
     changes: z.strictObject({
       modified: count,
       added: count,

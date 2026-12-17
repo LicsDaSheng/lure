@@ -1,4 +1,4 @@
-import { Folder, GitBranch, GitFork } from 'lucide-react';
+import { Folder, GitBranch } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { GitStatus, Project } from '../../../shared/projects';
 
@@ -13,36 +13,80 @@ const labels = {
   untracked: '未跟踪',
 };
 
-function RepositoryStatus({ status }: { status?: GitStatus }) {
-  if (!status) return <span>正在读取 Git 状态…</span>;
-  if (status.state === 'not-repository') return <span>非 Git 仓库</span>;
-  if (status.state === 'unavailable') return <span>Git 状态不可用</span>;
-  const { name, branch, ahead, behind, changes } = status;
-  const dirty = Object.values(changes).some((count) => count > 0);
+function RepositoryStatus({ status }: { status?: GitStatus | null }) {
+  if (status === undefined) return null;
+  if (status?.state === 'not-repository') return <span>非 Git 仓库</span>;
+  if (!status || status.state === 'unavailable')
+    return <span>Git 状态不可用</span>;
+  const { name, branch, ahead, behind, changes, changedFiles } = status;
+  const details = [
+    `${name} · ${branch}`,
+    ahead && `领先 ${ahead}`,
+    behind && `落后 ${behind}`,
+    !changedFiles && '工作区干净',
+    ...(Object.keys(labels) as (keyof typeof labels)[]).map(
+      (key) => changes[key] && `${labels[key]} ${changes[key]}`,
+    ),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
-    <>
-      <span className="project-status-name" title={`Git 仓库：${name}`}>
-        <GitFork size={14} aria-hidden="true" />
-        <span>{name}</span>
-      </span>
-      <span className="project-status-name" title={`Git 分支：${branch}`}>
+    <div
+      className="project-status-repo"
+      aria-description={details}
+      title={details}
+    >
+      <span className="project-status-name">
         <GitBranch size={14} aria-hidden="true" />
         <span>{branch}</span>
       </span>
-      {ahead > 0 && <span>领先 {ahead}</span>}
-      {behind > 0 && <span>落后 {behind}</span>}
-      <span className="project-status-state" data-dirty={dirty}>
-        {dirty ? '有变更' : '工作区干净'}
+      {ahead > 0 && <span>↑{ahead}</span>}
+      {behind > 0 && <span>↓{behind}</span>}
+      <span
+        className="project-status-state"
+        data-dirty={changedFiles > 0}
+        data-conflict={changes.conflicted > 0}
+      >
+        {changedFiles ? `${changedFiles} 个文件` : '干净'}
+        {changes.conflicted > 0 && ` · ${changes.conflicted} 冲突`}
       </span>
-      {(Object.keys(labels) as (keyof typeof labels)[]).map((key) =>
-        changes[key] ? (
-          <span key={key} data-change={key}>
-            {labels[key]} {changes[key]}
-          </span>
-        ) : null,
-      )}
-    </>
+    </div>
   );
+}
+
+function useStatus<T>(
+  id: string,
+  read: (id: string) => Promise<T>,
+  interval: number,
+) {
+  const [status, setStatus] = useState<T | null>();
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    async function refresh() {
+      if (loading || document.hidden) return;
+      loading = true;
+      try {
+        const next = await read(id);
+        if (active) setStatus(next);
+      } catch {
+        if (active) setStatus(null);
+      } finally {
+        loading = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, interval);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [id, read, interval]);
+  return status;
 }
 
 export function ProjectStatus({
@@ -52,40 +96,20 @@ export function ProjectStatus({
   project: Project;
   running: boolean;
 }) {
-  const [status, setStatus] = useState<GitStatus>();
-  useEffect(() => {
-    let active = true;
-    let loading = false;
-    async function refresh() {
-      if (loading || document.hidden) return;
-      loading = true;
-      try {
-        const next = await window.lure.projects.gitStatus(project.id);
-        if (active) setStatus(next);
-      } catch {
-        if (active) setStatus({ state: 'unavailable' });
-      } finally {
-        loading = false;
-      }
-    }
-    void refresh();
-    const timer = window.setInterval(refresh, running ? 5000 : 15000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [project.id, running]);
+  const status = useStatus(
+    project.id,
+    window.lure.projects.gitStatus,
+    running ? 5000 : 15000,
+  );
   return (
-    <section className="project-status" aria-label="项目与 Git 状态">
-      <span className="project-status-name" title={project.path}>
-        <Folder size={14} aria-hidden="true" />
-        <span>{project.name}</span>
-      </span>
-      <RepositoryStatus status={status} />
-    </section>
+    <div className="project-status">
+      <section className="project-status-git" aria-label="项目与 Git 状态">
+        <span className="project-status-name" title={project.path}>
+          <Folder size={14} aria-hidden="true" />
+          <span>{project.name}</span>
+        </span>
+        <RepositoryStatus status={status} />
+      </section>
+    </div>
   );
 }

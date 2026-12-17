@@ -27,6 +27,7 @@ test('从已登记的子目录读取整个工作树，区分暂存、未暂存�
     expect(await read()).toMatchObject({
       state: 'repository',
       branch: 'main',
+      changedFiles: 0,
       name: basename(root),
       changes: { staged: 0, unstaged: 0, untracked: 0 },
     });
@@ -63,6 +64,7 @@ test('从已登记的子目录读取整个工作树，区分暂存、未暂存�
       branch: 'main',
       ahead: 0,
       behind: 0,
+      changedFiles: 6,
       changes: {
         modified: 1,
         added: 1,
@@ -96,6 +98,7 @@ test('分离 HEAD 使用短提交号；冲突和包含换行符的原路径不�
     branch: 'HEAD 0123456',
     ahead: 2,
     behind: 3,
+    changedFiles: 2,
     changes: {
       conflicted: 1,
       renamed: 1,

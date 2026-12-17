@@ -219,17 +219,12 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       const status = conversation.getByRole('region', {
         name: '项目与 Git 状态',
       });
-      for (const text of [
-        projectName,
-        'test-repo',
-        'feature/status',
-        '新增 1',
-        '修改 1',
-        '已暂存 1',
-        '未暂存 1',
-      ]) {
+      for (const text of [projectName, 'feature/status', '1 个文件']) {
         await expect(status.getByText(text, { exact: true })).toBeVisible();
       }
+      await expect(
+        status.getByTitle(/test-repo.*修改 1.*新增 1.*已暂存 1.*未暂存 1/),
+      ).toBeVisible();
       for (const [width, height] of [
         [1440, 900],
         [1238, 884],

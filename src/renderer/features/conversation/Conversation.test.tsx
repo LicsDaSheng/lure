@@ -109,6 +109,7 @@ test('输入框上方显示当前项目和 Git 变更，重新聚焦时更新，
     branch: 'feature/test',
     ahead: 1,
     behind: 0,
+    changedFiles: 8,
     changes: {
       modified: 2,
       added: 1,
@@ -122,22 +123,15 @@ test('输入框上方显示当前项目和 Git 变更，重新聚焦时更新，
   });
   const { projectId, switchTo } = setup(gitStatus);
   const bar = within(screen.getByRole('region', { name: '项目与 Git 状态' }));
-  await bar.findByText('demo-repo');
+  await bar.findByText('feature/test');
   expect(gitStatus).toHaveBeenCalledWith(projectId);
   expect(bar.getByTitle('/demo').textContent).toBe('示例');
-  for (const label of [
-    'feature/test',
-    '领先 1',
-    '有变更',
-    '修改 2',
-    '新增 1',
-    '删除 1',
-    '已暂存 1',
-    '未暂存 3',
-    '未跟踪 4',
-  ])
-    expect(bar.getByText(label)).toBeDefined();
-  expect(bar.queryByText(/冲突/)).toBeNull();
+  expect(bar.getByText('↑1')).toBeDefined();
+  expect(bar.getByText('8 个文件')).toBeDefined();
+  expect(bar.queryByText(/demo-repo|已暂存/)).toBeNull();
+  expect(bar.getByTitle(/demo-repo/).title).toBe(
+    'demo-repo · feature/test · 领先 1 · 修改 2 · 新增 1 · 删除 1 · 已暂存 1 · 未暂存 3 · 未跟踪 4',
+  );
 
   let finish = () => {};
   gitStatus.mockImplementationOnce(

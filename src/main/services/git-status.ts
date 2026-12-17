@@ -52,6 +52,7 @@ export function parseGitStatus(output: string, name: string): GitStatus {
   let oid = '';
   let ahead = 0;
   let behind = 0;
+  let tracked = 0;
   const changes = {
     modified: 0,
     added: 0,
@@ -78,6 +79,7 @@ export function parseGitStatus(output: string, name: string): GitStatus {
     else if (record.startsWith('u ')) changes.conflicted++;
     else if (record.startsWith('1 ') || record.startsWith('2 ')) {
       // porcelain v2 的 XY 分别表示索引和工作区；重命名另占一条原路径记录。
+      tracked++;
       if (record.startsWith('2 ')) i++;
       const xy = record.slice(2, 4);
       if (xy[0] !== '.') changes.staged++;
@@ -90,7 +92,16 @@ export function parseGitStatus(output: string, name: string): GitStatus {
   }
   if (!branch) return { state: 'unavailable' };
   if (branch === '(detached)') branch = `HEAD ${oid.slice(0, 7)}`;
-  return { state: 'repository', name, branch, ahead, behind, changes };
+  const changedFiles = tracked + changes.conflicted + changes.untracked;
+  return {
+    state: 'repository',
+    name,
+    branch,
+    ahead,
+    behind,
+    changedFiles,
+    changes,
+  };
 }
 
 export async function readGitStatus(cwd: string): Promise<GitStatus> {

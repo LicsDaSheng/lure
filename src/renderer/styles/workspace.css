@@ -235,15 +235,19 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-inline: 10px;
   color: var(--disabled-foreground); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.project-status-name, .project-status-state { display: inline-flex; align-items: center; gap: 5px; }
-.project-status-name { max-width: min(16em, 45%); }
-.project-status-name svg { flex: none; }
+.project-status-git, .project-status-repo, .project-status-name, .project-status-state {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+}
+.project-status-git { flex: 1 1 20em; gap: 12px; }
+.project-status-repo { gap: 7px; cursor: help; }
+.project-status-name { max-width: 16em; }
+.project-status-name svg, .project-status-state { flex: none; }
 .project-status-name span { overflow: hidden; text-overflow: ellipsis; }
-.project-status-name:first-child { color: var(--foreground); font-weight: 500; }
+.project-status-git > .project-status-name { max-width: min(16em, 40%); color: var(--foreground); font-weight: 500; }
 .project-status-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.project-status-state, .project-status [data-change=added] { color: var(--success); }
-.project-status-state[data-dirty=true], .project-status [data-change=modified] { color: var(--warning); }
-.project-status :is([data-change=deleted], [data-change=conflicted]) { color: var(--error); }
+.project-status-state { color: var(--success); }
+.project-status-state[data-dirty=true] { color: var(--warning); }
+.project-status-state[data-conflict=true] { color: var(--error); }
 .message-queue {
   max-height: min(28vh, 240px); overflow-y: auto; overscroll-behavior: contain;
   background: var(--sidebar); border: 1px solid var(--border); border-radius: 14px; padding: 4px 10px;
