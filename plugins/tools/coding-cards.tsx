@@ -1,0 +1,111 @@
+import {
+  Blocks,
+  FilePenLine,
+  FilePlus2,
+  FileText,
+  type LucideIcon,
+  Search,
+  Terminal,
+} from 'lucide-react';
+import type { ComponentType } from 'react';
+import type { ToolRecord } from '../../src/shared/chat';
+import { CodeBlock } from './code-block';
+import {
+  fileDescription,
+  fileFailure,
+  fileName,
+  isSearch,
+} from './coding-words';
+import { CommandDetail } from './command-detail';
+import type { LoadToolDetail } from './contract';
+import { EditDetail, FileDetail } from './file-details';
+import { useToolContent } from './use-tool-content';
+
+export type CardProps = { message: ToolRecord; load?: LoadToolDetail };
+type Title = { icon: LucideIcon; label: string; target?: string };
+export type Card = {
+  describe(tool: ToolRecord): Title;
+  running?(tool: ToolRecord): string;
+  description?(tool: ToolRecord): string | undefined;
+  failure?(tool: ToolRecord): string;
+  summary?(count: number): string;
+  input?(tool: ToolRecord): { code: string; language?: string } | undefined;
+  outputLanguage?(tool: ToolRecord): string | undefined;
+  detail?: ComponentType<CardProps>;
+  expandable?: (tool: ToolRecord) => boolean;
+  result?: ComponentType<CardProps>;
+  hasResult?: (tool: ToolRecord) => boolean;
+};
+
+export function GenericDetail({ message }: CardProps) {
+  const card = cardFor(message.name);
+  const data = useToolContent(undefined, undefined, message.preview);
+  return (
+    <CodeBlock
+      label={message.status === 'failed' ? '错误' : '工具输出'}
+      path={
+        message.status === 'failed' ? undefined : card.outputLanguage?.(message)
+      }
+      data={data}
+      limited={message.truncated}
+    />
+  );
+}
+export function InputBlock({
+  code,
+  language,
+}: {
+  code: string;
+  language?: string;
+}) {
+  const data = useToolContent(undefined, undefined, code);
+  return <CodeBlock label="输入" path={language} data={data} />;
+}
+const fallback: Card = {
+  describe: (tool) => ({ icon: Blocks, label: tool.name, target: tool.path }),
+  description: (tool) => tool.description,
+};
+
+// Register trusted, bundled cards at startup. A name from history is only a lookup key.
+const cards = new Map<string, Card>();
+export function registerToolCard(name: string, card: Card) {
+  if (!name || cards.has(name)) throw Error(`无效或重复的工具卡片：${name}`);
+  cards.set(name, card);
+  return () => {
+    if (cards.get(name) === card) cards.delete(name);
+  };
+}
+export function cardFor(name: string) {
+  return cards.get(name) ?? fallback;
+}
+
+function fileCard(icon: LucideIcon, label: string): Card {
+  return {
+    describe: (tool) => ({ icon, label, target: fileName(tool.path) }),
+    running: () => `正在${label}`,
+    description: fileDescription,
+    failure: fileFailure,
+    summary: (count) => `${label} ${count} 个文件`,
+    detail: FileDetail,
+    expandable: (tool) =>
+      !!(tool.detailRef || tool.fileError || tool.preview !== undefined),
+  };
+}
+registerToolCard('read', fileCard(FileText, '读取'));
+registerToolCard('write', fileCard(FilePlus2, '写入'));
+registerToolCard('edit', {
+  ...fileCard(FilePenLine, '修改'),
+  detail: EditDetail,
+  expandable: (tool) => !!(tool.changes || tool.editError),
+});
+registerToolCard('bash', {
+  describe: (tool) =>
+    isSearch(tool.path)
+      ? { icon: Search, label: '搜索', target: tool.path }
+      : { icon: Terminal, label: '执行', target: tool.path },
+  running: (tool) => (isSearch(tool.path) ? '正在搜索' : '正在执行'),
+  description: (tool) => tool.description,
+  failure: (tool) => tool.text,
+  summary: (count) => `执行 ${count} 条命令`,
+  detail: CommandDetail,
+});

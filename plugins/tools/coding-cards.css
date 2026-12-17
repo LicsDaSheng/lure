@@ -1,0 +1,264 @@
+.work-entry,
+.work-activity {
+  margin: 12px 0;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.work-activity {
+  container-type: inline-size;
+}
+.work-activity-toggle {
+  width: 100%;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.work-activity-toggle:hover,
+.work-activity-toggle[aria-expanded="true"] {
+  background: var(--hover);
+}
+.work-entry-heading .work-chevron {
+  order: 1;
+}
+.work-activity-toggle[aria-expanded="true"] .work-chevron {
+  transform: rotate(90deg);
+}
+.work-activity-toggle svg {
+  flex: none;
+}
+.work-activity-label {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--sidebar-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-failed {
+  color: var(--error);
+}
+.work-unknown {
+  color: var(--warning);
+}
+.work-spin {
+  color: var(--info);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-spin {
+    animation: tool-running 1.4s linear infinite;
+  }
+}
+@keyframes tool-running {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.work-steps {
+  list-style: none;
+  margin: 8px 0 6px 15px;
+  padding: 0 0 0 16px;
+  border-left: 1px solid var(--border);
+}
+.work-steps li {
+  position: relative;
+  min-width: 0;
+}
+.work-steps li::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 11px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--subtle-foreground);
+  box-shadow: 0 0 0 3px var(--content);
+}
+.work-steps li:has([data-status="failed"])::before {
+  background: var(--error);
+}
+.work-steps li:has([data-status="success"])::before {
+  background: var(--success);
+}
+.work-steps li:has([data-status="running"])::before {
+  background: var(--info);
+}
+.work-steps .work-entry {
+  margin: 6px 0;
+}
+@container (max-width: 420px) {
+  .work-elapsed {
+    display: none;
+  }
+  .work-steps {
+    padding-left: 10px;
+    margin-left: 7px;
+  }
+  .work-steps li::before {
+    left: -14px;
+  }
+  .work-activity-toggle {
+    gap: 5px;
+  }
+}
+.work-entry-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 28px;
+  padding: 4px 0;
+  border-radius: 4px;
+}
+.work-entry-heading svg {
+  flex: none;
+  color: inherit;
+}
+.work-entry details[open] .work-chevron {
+  transform: rotate(90deg);
+}
+.work-entry summary {
+  display: block;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.work-description {
+  display: block;
+  padding: 0 8px 4px 22px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font:
+    12px / 1.6 ui-monospace,
+    monospace;
+}
+.work-entry details[open] .work-description {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.work-entry summary:hover {
+  background: var(--hover);
+}
+.work-entry summary:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.work-target {
+  min-width: 0;
+  max-width: 64ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-target code {
+  font-size: 12px;
+}
+.work-status {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 55%;
+  font-size: 11px;
+  text-align: right;
+}
+.work-entry[data-status="running"] .work-status {
+  color: var(--info);
+}
+.work-entry:is([data-status="unconfirmed"], [data-status="pending"])
+  .work-status {
+  color: var(--warning);
+}
+.work-state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.work-duration {
+  white-space: pre;
+  flex: none;
+  color: var(--subtle-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.work-entry[data-status="failed"]
+  :is(.work-status, .tool-code-header, .work-command-error) {
+  color: var(--error);
+}
+.work-entry pre {
+  margin-top: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--code);
+  color: var(--foreground);
+  font:
+    12px / 1.75 ui-monospace,
+    monospace;
+  max-height: 30rem;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+
+.work-image {
+  width: 100%;
+  overflow: auto;
+  max-height: 30rem;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--code);
+}
+.work-image img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+  cursor: zoom-in;
+}
+.work-image[aria-pressed="true"] img {
+  max-width: none;
+  cursor: zoom-out;
+}
+.work-note {
+  font-size: 12px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.tool-prompt {
+  font-weight: 600;
+}
+.work-terminal {
+  margin-top: 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.work-terminal pre {
+  margin-top: 4px;
+}
+.work-entry[data-status="failed"] .work-terminal pre {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 8%, var(--content));
+  border-color: color-mix(in srgb, var(--error) 22%, var(--content));
+}
+.work-command-error {
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+
+.work-stat {
+  margin-right: 10px;
+  font:
+    12px / 1.6 ui-monospace,
+    monospace;
+  white-space: nowrap;
+}
+.work-stat [data-diff="add"] {
+  color: var(--success);
+}
+.work-stat [data-diff="remove"] {
+  color: var(--error);
+}

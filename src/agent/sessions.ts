@@ -64,7 +64,7 @@ export async function openHarness(
           : undefined,
         readOnly,
         settings: {
-          toolExecution: 'sequential',
+          toolExecution: 'parallel',
           followUpMode: 'one-at-a-time',
           // 失败后撤回尚未处理的补充和后续消息，不留给下次发送或恢复。
           afterFailedRun: 'withdraw',

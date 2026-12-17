@@ -4,5 +4,11 @@
     "types": ["vite/client"],
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
-  "include": ["src/renderer", "src/shared", "src/preload/index.d.ts"]
+  "include": [
+    "src/renderer",
+    "src/shared",
+    "src/preload/index.d.ts",
+    "plugins/tools"
+  ],
+  "exclude": ["plugins/tools/worker.ts", "plugins/tools/test/worker.test.ts"]
 }

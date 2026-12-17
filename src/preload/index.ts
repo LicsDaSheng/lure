@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { toolChunk } from '../../plugins/tools/contract';
 import {
   chatEvent,
   chatPage,
@@ -55,6 +56,10 @@ const api: Bridge = {
     older: async (projectId, sessionId, maxEntryId) =>
       chatPage.parse(
         await invoke('chat.older', { projectId, sessionId, maxEntryId }),
+      ),
+    toolDetail: async (projectId, sessionId, request) =>
+      toolChunk.parse(
+        await invoke('chat.toolDetail', { projectId, sessionId, request }),
       ),
     recover: async (input) =>
       chatSnapshot.parse(await invoke('chat.recover', input)),

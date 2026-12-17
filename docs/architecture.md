@@ -152,7 +152,7 @@ Agent 进程隔离故障和计算负载。文件访问检查与本机 Shell 的�
 
 ### 5.1 直接接入 SDK
 
-`runtime.ts` 负责离线自检；`sessions.ts` 打开 Pi Durable 的 `Harness`，配置工具、执行环境和存储；`chat.ts` 配置会话模型和项目工作目录。会话库通过 `@earendil-works/pi-durable/storage/sqlite/node` 的 `openNodeSqliteStorage` 打开。具体签名以锁定版本为准。SDK 类型留在 `agent/`，跨进程只传递 Lure 所需的可序列化数据。
+`runtime.ts` 负责离线自检；`sessions.ts` 打开 Pi Durable 的 `Harness`，配置工具、执行环境和存储；`chat.ts` 配置会话模型和项目工作目录。会话库通过 `@earendil-works/pi-durable/storage/sqlite/node` 的 `openNodeSqliteStorage` 打开。具体签名以锁定版本为准。SDK 类型留在 Agent 侧（`src/agent/` 和 `plugins/tools/worker.ts`），跨进程只传递 Lure 所需的可序列化数据。
 
 Pi Durable 负责模型轮次、任务调度、工具执行与记录、持久化及恢复机制。项目会话直接注册 SDK 的 `CodingTools`（`read`、`write`、`edit`、`bash`），使用 `NodeExecutionEnv` 运行。Lure 负责项目环境配置、会话组织、恢复决策与结果展示。
 
@@ -174,7 +174,11 @@ Pi Durable 负责模型轮次、任务调度、工具执行与记录、持久化
 
 ### 5.4 项目对话与工具执行
 
-打开项目时默认进入最近一次会话，也可以新建对话或切换到历史会话。新对话仅在首次发送时创建会话索引与独立的 Durable 库。用户选择的提供商实例、模型 ID 与思考档位跟随输入记录保存。主进程校验项目、凭据、模型启用状态和思考档位，只把本轮需要的访问凭据传给 Agent。Agent 通过 `configure` 更新模型和思考强度，按 `submit`、`watch`、`wait` 完成一次交互；界面按顺序展示正文、工具状态和结果，不展示推理过程。工具按顺序执行，命令输出与文件读取结果可展开预览，界面预览最多 4096 个字符。
+打开项目时默认进入最近一次会话，也可以新建对话或切换到历史会话。新对话仅在首次发送时创建会话索引与独立的 Durable 库。用户选择的提供商实例、模型 ID 与思考档位跟随输入记录保存。主进程校验项目、凭据、模型启用状态和思考档位，只把本轮需要的访问凭据传给 Agent。Agent 通过 `configure` 更新模型和思考强度，按 `submit`、`watch`、`wait` 完成一次交互；界面按顺序展示正文、工具状态和结果，不展示推理过程。同轮工具调用并行执行，有依赖的操作需分轮调用。命令输出与文件读取结果的首屏预览分别保留末尾、开头最多 4096 个字符，可按需续取会话中保留的内容。
+
+工具卡片位于 `plugins/tools/`，内置模块通过 `registerToolCard` 注册标题、状态、摘要、输入、详情和可选结果组件，不加载外部插件或 P4 运行框架。未知工具使用通用卡片，不转发任意参数。时间线按相邻调用聚合活动，不跨用户输入或助手正文；展开后按调用顺序展示步骤。运行中的命令从 Durable 实时槽读取受限输出，结束后改用已提交记录。
+
+`contract.ts` 为进程共享协议。`chat.toolDetail` 校验项目与会话归属，`worker.ts` 核对记录 ID、调用 ID、工具和详情类型，只从已提交的会话记录读取，不执行工具、不访问工作树。写入正文和图片仅在展开后传输。仅允许 PNG、JPEG、GIF 和 WebP 图片。文本每段最多 32768 个 UTF-16 码元，命令输出向前、其他文本向后续取。文件和差异每段最多 500 行。`edit` 从参数提取计划变更，从成功结果的 `details.diff` 提取实际变更，增删行数在截断前统计。前端按可见区域分段高亮代码，差异两侧独立着色，超长文本降级为纯文本。
 
 当前 `chat` 接口按会话隔离草稿与生成状态，使用 `projectId + sessionId + runId` 和递增序号区分流式正文和工具记录；停止请求由终态确认。重新打开窗口时从主进程获取在途快照并等待原运行。终态后释放订阅、会话句柄和在途快照。打开历史先读取最新一页，向上滚动时按记录 ID 上界只读加载更早的消息。分页不占用会话写入锁，也不改变运行状态。恢复或放弃前再次核对待处理标识，只有选择恢复时才允许 SDK 使用原模型继续中断的生成。切换模型会延续上下文，切换提供商时界面提示上下文将发给新的服务商。
 
@@ -192,7 +196,7 @@ Renderer 仅通过 `window.lure` 访问白名单能力。Preload 对外暴露明
 | --- | --- | --- |
 | `system` | `health` | 主进程和 Agent 就绪状态，不包含敏感环境信息 |
 | `projects` | `open`、`list`、`setStatus`、`gitStatus` | 受控目录选择、按状态列出项目、归档与恢复、Git 状态 |
-| `chat` | `list`、`history`、`older`、`levels`、`send`、`queue`、`recover`、`stop`、`subscribe` | 会话索引、历史、档位、消息排队与撤回、流式正文、工具记录与终态 |
+| `chat` | `list`、`history`、`older`、`toolDetail`、`levels`、`send`、`queue`、`recover`、`stop`、`subscribe` | 会话索引、历史、档位、消息排队与撤回、流式正文、工具记录与终态 |
 | `sessions` | `create`、`list`、`get` | 会话索引、历史快照与恢复提示 |
 | `agent` | `send`、`abort`、`resume`、`subscribe` | 运行标识、控制结果、事件取消订阅函数 |
 | `settings` | `get`、`update` | 可展示的偏好，不回传密钥 |

@@ -288,6 +288,11 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       messages: [reopened.messages[0]],
       truncated: false,
     });
+    const diff = { ref: { entryId: firstEntryId, callId: 'wrong' }, offset: 0 };
+    await expect(api.chat.toolDetail(other, first, diff)).rejects.toThrow(
+      'invalid',
+    );
+    await expect(api.chat.toolDetail(id, first, diff)).rejects.toThrow();
     const callsBeforeSteer = request.mock.calls.length;
     finish();
     await vi.waitFor(async () => {

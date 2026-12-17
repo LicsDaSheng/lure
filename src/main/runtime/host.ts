@@ -23,6 +23,7 @@ type ChatRequest = Extract<
       | 'chat-recover'
       | 'chat-history'
       | 'chat-older'
+      | 'chat-tool-detail'
       | 'chat-levels';
   }
 >;
@@ -219,7 +220,9 @@ export class Host {
         }
       };
       let timer = setTimeout(
-        cmd.type === 'chat-queue' ? fail : stop,
+        cmd.type === 'chat-queue' || cmd.type === 'chat-tool-detail'
+          ? fail
+          : stop,
         cmd.type === 'chat-send' || cmd.type === 'chat-recover'
           ? 600_000
           : 30_000,

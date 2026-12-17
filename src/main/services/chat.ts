@@ -1,6 +1,7 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { type ToolRequest, toolChunk } from '../../../plugins/tools/contract';
 import {
   type ChatProgress,
   type ChatSnapshot,
@@ -71,7 +72,7 @@ export class ChatService {
   ) {
     return this.start(projectId, sessionId, undefined, waitFor);
   }
-  async older(projectId: string, sessionId: string, maxEntryId: number) {
+  private async historyDir(projectId: string, sessionId: string) {
     const previous = this.sessions.get(projectId, sessionId);
     if (
       this.closed ||
@@ -82,6 +83,21 @@ export class ChatService {
     // 只读分页独立于运行中的任务，不替换在途快照或修改会话状态。
     const dir = join(this.root, 'sessions', sessionId);
     await this.checkStorage(sessionId, dir, previous.location);
+    return dir;
+  }
+  async toolDetail(projectId: string, sessionId: string, request: ToolRequest) {
+    const dir = await this.historyDir(projectId, sessionId);
+    return toolChunk.parse(
+      await this.host.chat({
+        type: 'chat-tool-detail',
+        requestId: crypto.randomUUID(),
+        dir,
+        request,
+      }),
+    );
+  }
+  async older(projectId: string, sessionId: string, maxEntryId: number) {
+    const dir = await this.historyDir(projectId, sessionId);
     return chatPage.parse(
       await this.host.chat({
         type: 'chat-older',

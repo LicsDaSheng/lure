@@ -1,6 +1,7 @@
 import { ListPlus, Play, Square } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useStore } from 'zustand';
+import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import {
   type ChatChoice,
   type ChatSnapshot,
@@ -59,7 +60,14 @@ export function Conversation({
     (state) => state.threads[projectId] ?? emptyThread,
   );
   const catalog = useStore(chat.store, (state) => state.catalog);
-  const { draft, run, snapshot, error, choice } = thread;
+  const { draft, run, snapshot, error, choice, sessionId } = thread;
+  const loadDetail = useCallback<LoadToolDetail>(
+    async (request) => {
+      if (!sessionId) throw Error('会话不存在');
+      return window.lure.chat.toolDetail(projectId, sessionId, request);
+    },
+    [projectId, sessionId],
+  );
   const isBlank =
     thread.sessionId === null &&
     snapshot?.state === 'idle' &&
@@ -93,10 +101,10 @@ export function Conversation({
     anchor.current = null;
     if (!box || !saved || !snapshot) return;
     // 只补偿原首条消息上方新增的高度，不计入加载期间底部流式输出的增长。
-    const index = snapshot.messages.indexOf(saved.message);
-    const entry = box.querySelectorAll<HTMLElement>('.chat-turn > article')[
-      index
-    ];
+    // 工具摘要可能占用多条记录，不能再按消息下标查找 DOM。
+    const entry = Array.from(
+      box.querySelectorAll<HTMLElement>('.chat-turn > article'),
+    ).find((item) => item.dataset.messageId === saved.message.id);
     if (entry) box.scrollTop += entry.offsetTop - saved.top;
   }, [snapshot]);
   useEffect(() => {
@@ -170,6 +178,13 @@ export function Conversation({
       <div
         ref={log}
         className="chat-log"
+        onClickCapture={(event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.work-entry,.work-activity')
+          )
+            follow.current = false;
+        }}
         onScroll={(event) => {
           const box = event.currentTarget;
           follow.current =
@@ -201,6 +216,8 @@ export function Conversation({
             </button>
           )}
           <Timeline
+            key={sessionId}
+            loadDetail={loadDetail}
             messages={snapshot?.messages ?? []}
             run={run}
             modelId={choice?.modelId}

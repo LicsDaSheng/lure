@@ -8,6 +8,9 @@
     "src/preload/index.ts",
     "src/main",
     "src/agent",
+    "plugins/tools/contract.ts",
+    "plugins/tools/worker.ts",
+    "plugins/tools/test/worker.test.ts",
     "src/shared",
     "tests",
     "*.config.ts"

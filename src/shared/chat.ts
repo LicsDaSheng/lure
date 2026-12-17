@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { detailRef, editChanges } from '../../plugins/tools/contract';
 import { modelId, providerId, providerKind } from './models';
 
 export const thinkingLevel = z.enum([
@@ -82,12 +83,22 @@ export type QueueInput = z.infer<typeof queueInput>;
 export const toolRecord = z.strictObject({
   id: z.string(),
   role: z.literal('tool'),
-  name: z.enum(['read', 'edit', 'write', 'bash']),
+  name: z.string().min(1).max(256),
   path: z.string().max(512),
   status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),
   text: z.string().max(200),
   preview: z.string().max(4096).optional(),
   description: z.string().max(512).optional(),
+  changes: editChanges.optional(),
+  detailRef: detailRef.optional(),
+  commandRef: detailRef.optional(),
+  offset: z.int().positive().optional(),
+  limit: z.int().positive().optional(),
+  fileError: z.string().max(4096).optional(),
+  fullOutputPath: z.string().max(4096).optional(),
+  // SDK 自身已截断的部分不能通过历史分页恢复。
+  outputLimited: z.boolean().optional(),
+  editError: z.string().max(4096).optional(),
   commandError: z.string().max(4096).optional(),
   durationMs: z.number().optional(),
   truncated: z.boolean().optional(),

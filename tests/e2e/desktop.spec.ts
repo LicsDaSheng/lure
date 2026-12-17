@@ -309,6 +309,8 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
 test('兼容网关端到端：输入、切换模型与思考强度、消息流、默认文件和命令操作和重开历史', async () => {
   const dir = temp();
   const project = temp();
+  // 两次普通问答，随后对同一文件分四轮调用工具，最后再请求回答。
+  const afterFiles = 2 + 4 + 1;
   const received: {
     model: string;
     reasoning_effort?: string;
@@ -334,10 +336,14 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
     const body = JSON.parse(Buffer.concat(chunks).toString());
     received.push(body);
     res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const messages: { role: string }[] = body.messages;
+    const step = messages.filter((m) => m.role === 'tool').length;
     if (
       body.tools?.length &&
-      body.messages.at(-1)?.role === 'user' &&
-      JSON.stringify(body.messages.at(-1)).includes('请写入')
+      step < 4 &&
+      JSON.stringify(messages.findLast((m) => m.role === 'user')).includes(
+        '请写入',
+      )
     ) {
       const delta = {
         role: 'assistant',
@@ -355,7 +361,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
             },
           },
           {
-            index: 1,
+            index: 0,
             id: 'read_1',
             type: 'function',
             function: {
@@ -364,7 +370,27 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
             },
           },
           {
-            index: 2,
+            index: 0,
+            id: 'edit_1',
+            type: 'function',
+            function: {
+              name: 'edit',
+              arguments: JSON.stringify({
+                path: 'note.txt',
+                edits: [
+                  {
+                    oldText: '项目内写入',
+                    newText: Array.from(
+                      { length: 510 },
+                      (_, i) => `修改后的第 ${i + 1} 行`,
+                    ).join('\n'),
+                  },
+                ],
+              }),
+            },
+          },
+          {
+            index: 0,
             id: 'bash_1',
             type: 'function',
             function: {
@@ -374,7 +400,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
               }),
             },
           },
-        ],
+        ].slice(step, step + 1),
       };
       const chunk = (delta: object, finish_reason: string | null) =>
         `data: ${JSON.stringify({ id: 'files', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -386,12 +412,15 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
     const event = (content: string, stop: boolean) =>
       `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: body.model, created: 1, choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: stop ? 'stop' : null }] })}\n\n`;
     res.write(
-      event(received.length === 7 ? '恢复输出' : `来自 ${body.model}`, false),
+      event(
+        received.length === afterFiles + 3 ? '恢复输出' : `来自 ${body.model}`,
+        false,
+      ),
     );
     const extra = received.length === 1 ? '\n\n长对话内容'.repeat(60) : '';
     complete = () =>
       res.end(`${event(` 的回答${extra}`, true)}data: [DONE]\n\n`);
-    if (received.length > 1 && received.length <= 4) complete();
+    if (received.length > 1 && received.length <= afterFiles) complete();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -517,22 +546,38 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       );
       await input.fill('请写入并读取 note.txt');
       await input.press('Enter');
+      const steps = page.getByRole('button', { name: /读取 1 个文件.*4 步/ });
+      await steps.click();
       await expect(page.getByText('退出码 0', { exact: true })).toBeVisible();
       await expect(page.getByText('已写入', { exact: true })).toBeVisible();
       await expect(page.getByText('已读取', { exact: true })).toBeVisible();
       await expect(
         page.getByRole('button', { name: '发送消息' }),
       ).toBeVisible();
-      expect(readFileSync(join(project, 'note.txt'), 'utf8')).toBe(
-        '项目内写入',
+      expect(readFileSync(join(project, 'note.txt'), 'utf8')).toContain(
+        '修改后的第 510 行',
       );
+      await expect(page.getByText('+510', { exact: true })).toBeVisible();
       writeFileSync(join(project, 'note.txt'), '外部修改');
       await page.reload();
-      await expect(page.getByText('note.txt', { exact: true })).toHaveCount(2);
+      await steps.click();
+      await expect(page.getByText('note.txt', { exact: true })).toHaveCount(3);
+      const write = page.getByRole('article', { name: '写入 note.txt' });
+      await write.locator('summary').click();
+      await expect(write.locator('pre')).toHaveText('项目内写入');
+      await write.locator('summary').click();
+      const edit = page.getByRole('article', { name: '修改 note.txt' });
+      await edit.locator('summary').click();
+      await expect(edit.locator('.diff-line')).toHaveCount(12);
+      await edit.getByRole('button', { name: /加载更多/ }).click();
+      await expect(edit.locator('.diff-line').last()).toContainText(
+        '修改后的第 510 行',
+      );
+      await edit.locator('summary').click();
       await page.getByText('已读取', { exact: true }).click();
       await expect(page.getByText('项目内写入', { exact: true })).toBeVisible();
       expect(readFileSync(join(project, 'note.txt'), 'utf8')).toBe('外部修改');
-      expect(received).toHaveLength(4);
+      expect(received).toHaveLength(afterFiles);
       expect(received[2]?.model).toBe('chat-b');
       expect(
         received[2]?.messages
@@ -549,8 +594,9 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       ).toBeVisible();
       await expect(page.getByText('已读取', { exact: true })).toHaveCount(0);
       await second.click();
+      await steps.click();
       await expect(page.getByText('已读取', { exact: true })).toBeVisible();
-      expect(received).toHaveLength(4);
+      expect(received).toHaveLength(afterFiles);
       // 同一个 Agent 上同时中断两个会话，核查历史不得自行重放。
       for (const text of ['并行甲', '并行乙']) {
         await plus.click();
@@ -577,7 +623,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       process.kill(pid, 'SIGKILL');
       const discard = page.getByRole('button', { name: '放弃任务' });
       await expect(discard).toBeVisible({ timeout: 15000 });
-      expect(received).toHaveLength(6);
+      expect(received).toHaveLength(afterFiles + 2);
       await expect(page.getByRole('main')).toHaveAttribute(
         'data-agent-ready',
         'true',
@@ -587,22 +633,23 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await sidebar.getByRole('button', { name: /并行乙/ }).click();
       const resume = page.getByRole('button', { name: /恢复任务/ });
       await expect(resume).toBeVisible();
-      expect(received).toHaveLength(6);
+      expect(received).toHaveLength(afterFiles + 2);
       await resume.click();
       await expect(page.getByText('恢复输出', { exact: true })).toBeVisible();
       complete();
       await expect(
         page.getByText('恢复输出 的回答', { exact: true }),
       ).toBeVisible();
-      expect(received).toHaveLength(7);
+      expect(received).toHaveLength(afterFiles + 3);
       expect(
-        received[6]?.messages
-          .filter((m) => m.role === 'user')
+        received
+          .at(-1)
+          ?.messages.filter((m) => m.role === 'user')
           .map((m) => m.content),
       ).toEqual(['并行乙']);
       await a.click();
       await expect(discard).toHaveCount(0);
-      expect(received).toHaveLength(7);
+      expect(received).toHaveLength(afterFiles + 3);
       // 排队中的消息在刷新后仍可单条撤回，且只在原任务回答后进入历史。
       await plus.click();
       await input.fill('先分析');
@@ -621,12 +668,12 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await expect(queue).toContainText('随后总结');
       await queue.getByRole('button', { name: '撤回第 2 条后续消息' }).click();
       await expect(queue).not.toContainText('这条撤回');
-      expect(received).toHaveLength(8);
+      expect(received).toHaveLength(afterFiles + 4);
       complete();
       await expect(queue).toHaveCount(0);
       await expect(page.getByRole('log').getByText('随后总结')).toHaveCount(1);
-      await expect.poll(() => received.length).toBe(9);
-      expect(received[8]?.messages.at(-1)).toMatchObject({
+      await expect.poll(() => received.length).toBe(afterFiles + 5);
+      expect(received.at(-1)?.messages.at(-1)).toMatchObject({
         role: 'user',
         content: '随后总结',
       });
@@ -635,7 +682,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         page.getByRole('button', { name: '发送消息' }),
       ).toBeVisible();
       await expect(page.getByText('这条撤回')).toHaveCount(0);
-      expect(received).toHaveLength(9);
+      expect(received).toHaveLength(afterFiles + 5);
     } finally {
       complete();
       await app.close();

@@ -12,8 +12,15 @@ import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 import { ExecutionError } from '@earendil-works/pi-durable/env';
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { afterEach, expect, test, vi } from 'vitest';
-import { readChat, readOlder, sendChat } from '../../src/agent/chat';
+import { toolChunk, toolRequest } from '../../plugins/tools/contract';
+import {
+  readChat,
+  readOlder,
+  readToolDetail,
+  sendChat,
+} from '../../src/agent/chat';
 import { openHarness } from '../../src/agent/sessions';
+import { chatSnapshot } from '../../src/shared/chat';
 import { temp } from '../fixtures/temp';
 
 const input = {
@@ -27,8 +34,12 @@ const input = {
   thinking: 'off' as const,
   text: '处理项目文件',
 };
+type ToolCall = [string, object];
+function orderedGateway(calls: ToolCall[]) {
+  return gateway((completed) => calls.slice(completed, completed + 1));
+}
 function gateway(
-  calls: [string, object][],
+  calls: ToolCall[] | ((completed: number) => ToolCall[]),
   rounds = 1,
   unavailable = new Set<number>(),
 ) {
@@ -47,15 +58,21 @@ function gateway(
           { status: 503 },
         );
       }
-      const tools =
-        body.tools?.length &&
-        body.messages.filter((m: { role: string }) => m.role === 'tool')
-          .length < rounds;
+      const completed = body.messages.filter(
+        (m: { role: string }) => m.role === 'tool',
+      ).length;
+      const batch =
+        typeof calls === 'function'
+          ? calls(completed)
+          : completed < rounds
+            ? calls
+            : [];
+      const tools = body.tools?.length && batch.length;
       const delta = tools
         ? {
             role: 'assistant',
             content: '开始处理',
-            tool_calls: calls.map(([name, args], index) => ({
+            tool_calls: batch.map(([name, args], index) => ({
               index,
               id: `call_${bodies.length}_${index}`,
               type: 'function',
@@ -102,12 +119,13 @@ test('单轮超过一页时仍能回溯原始输入，跨页工具记录保留�
   expect(requests).toHaveLength(count);
 });
 
-test('默认注册项目工具，按顺序读改写；实时和只读历史都展示结果，不回传写入正文', async () => {
+test('默认注册项目工具，并行读改写不同文件；实时和只读历史都展示结果，不回传写入正文', async () => {
   const root = realpathSync(temp()),
     dir = temp();
   writeFileSync(join(root, 'a.txt'), '原文');
+  writeFileSync(join(root, 'read.txt'), '读取内容');
   const bodies = gateway([
-    ['read', { path: 'a.txt' }],
+    ['read', { path: 'read.txt' }],
     [
       'edit',
       { path: 'a.txt', edits: [{ oldText: '原文', newText: '已修改' }] },
@@ -128,11 +146,22 @@ test('默认注册项目工具，按顺序读改写；实时和只读历史都�
     {
       role: 'tool',
       name: 'read',
-      path: 'a.txt',
+      path: 'read.txt',
       status: 'success',
-      preview: '原文',
+      preview: '读取内容',
     },
-    { role: 'tool', name: 'edit', status: 'success' },
+    {
+      role: 'tool',
+      name: 'edit',
+      status: 'success',
+      changes: {
+        source: 'applied',
+        code: '-1 原文\n+1 已修改',
+        firstChangedLine: 1,
+        additions: 1,
+        deletions: 1,
+      },
+    },
     { role: 'tool', name: 'write', status: 'success' },
     { role: 'assistant', text: '已完成' },
   ]);
@@ -160,13 +189,116 @@ test('默认注册项目工具，按顺序读改写；实时和只读历史都�
   expect(next.state).toBe('idle');
   expect(bodies.at(-1)?.tools ?? []).toHaveLength(0);
 });
+test('详情只读历史快照：写入正文和图片按需加载，读取从头续取，长命令输出从末尾回溯', async () => {
+  const root = realpathSync(temp()),
+    dir = temp();
+  const data =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ6sAAAAASUVORK5CYII=';
+  const text = `${'X'.repeat(4095)}😀后续内容`;
+  const written = '正文不进入快照\n'.repeat(530);
+  const command = `printf 'first%42000s😀%4095s' x y # ${'long'.repeat(180)}`;
+  writeFileSync(join(root, 'pixel.png'), Buffer.from(data, 'base64'));
+  writeFileSync(join(root, 'read.ts'), `ignore\n${text}\nignore`);
+  gateway([
+    ['write', { path: 'output.ts', content: written }],
+    ['read', { path: 'pixel.png' }],
+    ['read', { path: 'read.ts', offset: 2, limit: 1 }],
+    ['bash', { command }],
+    ['read', { path: 'missing.txt' }],
+  ]);
+  const result = chatSnapshot.parse(await run(root, dir));
+  const [write, image, read, bash, error] = result.messages.filter(
+    (m) => m.role === 'tool',
+  );
+  expect(JSON.stringify(result)).not.toContain('正文不进入快照');
+  expect(JSON.stringify(result)).not.toContain(data);
+  expect(read).toMatchObject({
+    offset: 2,
+    limit: 1,
+    durationMs: expect.any(Number),
+  });
+  expect(error?.fileError).toContain('ENOENT');
+  if (
+    !write?.detailRef ||
+    !read?.detailRef ||
+    !image?.detailRef ||
+    !bash?.detailRef ||
+    !bash.commandRef
+  )
+    throw Error('缺少历史引用');
+  writeFileSync(join(root, 'output.ts'), '已更换');
+  writeFileSync(join(root, 'read.ts'), '已更换');
+  writeFileSync(join(root, 'pixel.png'), '已更换');
+  const load = async (ref: typeof write.detailRef, offset = 0) =>
+    toolChunk.parse(
+      await readToolDetail(dir, toolRequest.parse({ ref, offset })),
+    );
+  const first = await load(write.detailRef);
+  expect(first.truncated).toBe(true);
+  expect(
+    first.code + (await load(write.detailRef, first.code.length)).code,
+  ).toBe(written);
+  expect((await load(image.detailRef)).image).toEqual({
+    mimeType: 'image/png',
+    data,
+  });
+  expect(
+    read.preview + (await load(read.detailRef, read.preview?.length)).code,
+  ).toBe(text);
+  expect(bash.path + (await load(bash.commandRef, bash.path.length)).code).toBe(
+    command,
+  );
+  const last = bash.preview ?? '';
+  const mid = await load(bash.detailRef, last.length);
+  const start = await load(bash.detailRef, last.length + mid.code.length);
+  expect(start.code + mid.code + last).toBe(
+    `first${'x'.padStart(42000)}😀${'y'.padStart(4095)}`,
+  );
+  await expect(load({ ...write.detailRef, kind: 'command' })).rejects.toThrow();
+  await expect(
+    load({ ...image.detailRef, callId: 'forged' }),
+  ).rejects.toThrow();
+  expect(
+    toolRequest.safeParse({
+      ref: { ...write.detailRef, path: 'other' },
+      offset: 0,
+    }).success,
+  ).toBe(false);
+});
+
+test('长命令在运行中更新输出，不等退出，状态不变也能收到下一帧', async () => {
+  const root = realpathSync(temp());
+  gateway([
+    [
+      'bash',
+      {
+        command:
+          'printf first; sleep 0.6; printf second; sleep 0.6; printf end',
+      },
+    ],
+  ]);
+  const progress = vi.fn();
+  const result = await run(root, temp(), progress);
+  for (const preview of ['first', 'firstsecond'])
+    expect(progress).toHaveBeenCalledWith(
+      expect.objectContaining({
+        records: expect.arrayContaining([
+          expect.objectContaining({ name: 'bash', status: 'running', preview }),
+        ]),
+      }),
+    );
+  expect(result.messages.find((m) => m.role === 'tool')?.preview).toBe(
+    'firstsecondend',
+  );
+});
+
 test('跨目录读写和编辑支持绝对路径与上级路径，历史保留调用路径', async () => {
   const workspace = realpathSync(temp());
   const root = join(workspace, 'project');
   const other = join(workspace, 'other.txt');
   const dir = temp();
   mkdirSync(root);
-  const bodies = gateway([
+  const bodies = orderedGateway([
     ['write', { path: '../other.txt', content: '原文' }],
     ['edit', { path: other, edits: [{ oldText: '原文', newText: '修改后' }] }],
     ['read', { path: other }],
@@ -184,6 +316,20 @@ test('跨目录读写和编辑支持绝对路径与上级路径，历史保留�
   expect(await readChat(dir)).toEqual(result);
 });
 
+test('未知工具保留调用和错误但不透传任意参数，重开后仍然可见', async () => {
+  const root = realpathSync(temp()),
+    dir = temp();
+  gateway([['future_tool', { token: 'secret-not-for-ui' }]]);
+  const result = chatSnapshot.parse(await run(root, dir));
+  expect(result.messages.find((m) => m.role === 'tool')).toMatchObject({
+    name: 'future_tool',
+    status: 'failed',
+    path: '',
+  });
+  expect(JSON.stringify(result)).not.toContain('secret-not-for-ui');
+  expect((await readChat(dir)).messages).toEqual(result.messages);
+});
+
 test('歧义替换由 SDK 拒绝，失败不阻止后续助手回答', async () => {
   const root = realpathSync(temp());
   writeFileSync(join(root, 'a'), '重复 重复');
@@ -191,10 +337,94 @@ test('歧义替换由 SDK 拒绝，失败不阻止后续助手回答', async () 
     ['edit', { path: 'a', edits: [{ oldText: '重复', newText: '新' }] }],
   ]);
   const result = await run(root);
-  expect(result.messages.find((m) => m.role === 'tool')?.status).toBe('failed');
+  expect(result.messages.find((m) => m.role === 'tool')).toMatchObject({
+    status: 'failed',
+    editError: expect.any(String),
+    changes: { source: 'proposed', code: '@@\n-重复\n+新' },
+  });
   expect(readFileSync(join(root, 'a'), 'utf8')).toBe('重复 重复');
   expect(result.state).toBe('idle');
 });
+test('编辑执行中展示计划，成功后以有行号的实际变更替换', async () => {
+  const root = realpathSync(temp());
+  writeFileSync(join(root, 'a.ts'), 'const n = 1;');
+  gateway([
+    ['edit', { path: 'a.ts', edits: [{ oldText: '1', newText: '2' }] }],
+  ]);
+  const original = NodeExecutionEnv.prototype.writeFile;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const save = vi
+    .spyOn(NodeExecutionEnv.prototype, 'writeFile')
+    .mockImplementation(async function (
+      this: NodeExecutionEnv,
+      path,
+      text,
+      context,
+    ) {
+      await gate;
+      return original.call(this, path, text, context);
+    });
+  const progress = vi.fn();
+  const pending = run(root, temp(), progress);
+  try {
+    await vi.waitFor(
+      () =>
+        expect(progress).toHaveBeenCalledWith(
+          expect.objectContaining({
+            records: expect.arrayContaining([
+              expect.objectContaining({
+                name: 'edit',
+                status: 'running',
+                changes: expect.objectContaining({
+                  source: 'proposed',
+                  code: '@@\n-1\n+2',
+                }),
+              }),
+            ]),
+          }),
+        ),
+      { timeout: 2500 },
+    );
+  } finally {
+    release();
+    save.mockRestore();
+  }
+  const result = await pending;
+  expect(result.messages.find((m) => m.role === 'tool')?.changes).toMatchObject(
+    { source: 'applied', code: '-1 const n = 1;\n+1 const n = 2;' },
+  );
+});
+
+test('大编辑的统计和续读来自原始工具结果，不重读磁盘或泄露其他调用', async () => {
+  const root = realpathSync(temp()),
+    dir = temp();
+  writeFileSync(join(root, 'a'), 'original');
+  const newText = Array.from({ length: 650 }, (_, i) => `value ${i}`).join(
+    '\n',
+  );
+  gateway([['edit', { path: 'a', edits: [{ oldText: 'original', newText }] }]]);
+  const result = await run(root, dir);
+  const changes = result.messages.find((m) => m.role === 'tool')?.changes;
+  if (!changes?.more) throw Error('缺少续读标识');
+  expect(changes.additions).toBe(650);
+  expect(changes.deletions).toBe(1);
+  expect(changes.code).not.toContain('value 649');
+  writeFileSync(join(root, 'a'), 'external');
+  expect(await readChat(dir)).toEqual(result);
+  const req = { ref: changes.more, offset: changes.code.length };
+  const next = await readToolDetail(dir, req);
+  expect(next.truncated).toBe(false);
+  expect((changes.code + next.code).split('\n')).toHaveLength(651);
+  expect(next.code.endsWith('+650 value 649')).toBe(true);
+  await expect(
+    readToolDetail(dir, { ...req, ref: { ...req.ref, callId: 'missing' } }),
+  ).rejects.toThrow();
+  expect(readFileSync(join(root, 'a'), 'utf8')).toBe('external');
+});
+
 test('两个项目并行，读取同名文件互不串目录，预览限长', async () => {
   const roots = [realpathSync(temp()), realpathSync(temp())];
   gateway([['read', { path: 'a' }]]);
@@ -212,15 +442,20 @@ test('两个项目并行，读取同名文件互不串目录，预览限长', as
   });
 });
 
-test('写入中停止时不派发后续工具，未确认的写入不标记成功，历史重开不重放', async () => {
+test('同轮写入并行启动，停止时保留上轮成功结果，未确认的写入在历史重开时不重放', async () => {
   const root = realpathSync(temp()),
     dir = temp();
-  const bodies = gateway([
-    ['write', { path: 'a', content: '已完成' }],
-    ['write', { path: 'b', content: '停止' }],
-    ['write', { path: 'c', content: '不得继续' }],
-  ]);
+  const bodies = gateway((completed) => {
+    if (!completed) return [['write', { path: 'a', content: '已完成' }]];
+    if (completed === 1)
+      return [
+        ['write', { path: 'b', content: '停止' }],
+        ['write', { path: 'c', content: '停止' }],
+      ];
+    return [];
+  });
   const controller = new AbortController();
+  const pending = new Set<string>();
   const original = NodeExecutionEnv.prototype.writeFile;
   const save = vi
     .spyOn(NodeExecutionEnv.prototype, 'writeFile')
@@ -231,8 +466,10 @@ test('写入中停止时不派发后续工具，未确认的写入不标记成�
       context,
     ) {
       const signal = context.abortSignal;
-      if (path === join(root, 'b')) {
-        controller.abort();
+      if (path !== join(root, 'a')) {
+        // 只有两个写入都进入执行后才取消，避免依赖调度先后或固定延时。
+        pending.add(path);
+        if (pending.size === 2) controller.abort();
         if (signal && !signal.aborted)
           await new Promise<void>((resolve) =>
             signal.addEventListener('abort', () => resolve(), { once: true }),
@@ -256,9 +493,11 @@ test('写入中停止时不派发后续工具，未确认的写入不标记成�
       { path: 'c', status: 'unconfirmed' },
     ]);
     expect((await readChat(dir)).messages).toEqual(result.messages);
-    expect(save).toHaveBeenCalledTimes(2);
-    expect(bodies).toHaveLength(1);
+    expect(pending).toEqual(new Set([join(root, 'b'), join(root, 'c')]));
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(bodies).toHaveLength(2);
   } finally {
+    controller.abort();
     save.mockRestore();
   }
 });
@@ -267,7 +506,7 @@ test('父目录被替换为链接后，文件写入跟随链接', async () => {
   const root = realpathSync(temp()),
     outside = realpathSync(temp());
   mkdirSync(join(root, 'dir'));
-  gateway([
+  orderedGateway([
     ['write', { path: 'dir/a', content: '原文' }],
     ['bash', { command: `mv dir moved && ln -s '${outside}' dir` }],
     ['write', { path: 'dir/a', content: '新内容' }],
@@ -365,6 +604,7 @@ test('命令超时和输出截断会通知模型，不影响后续工具', async
     { status: 'success', text: '退出码 0', truncated: true, description: 'x' },
     { status: 'failed', text: 'exit 9', description: 'done' },
   ]);
+  expect(records[1]?.fullOutputPath).toBeTruthy();
   expect(records[1]?.preview).toHaveLength(4096);
   expect(records[1]?.preview?.endsWith('x')).toBe(true);
   const messages = JSON.stringify(

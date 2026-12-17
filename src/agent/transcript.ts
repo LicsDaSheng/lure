@@ -4,6 +4,11 @@ import {
   type ToolDiagnostic,
   ToolResultEntry,
 } from '@earendil-works/pi-durable';
+import {
+  appliedChanges,
+  proposedChanges,
+  toolOutput,
+} from '../../plugins/tools/worker';
 import { type ChatSnapshot, chatChoice, type ToolRecord } from '../shared/chat';
 
 function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
@@ -12,20 +17,29 @@ function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
   );
 }
 
+function positive(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    ? value
+    : undefined;
+}
+
+export function outputTail(text: string) {
+  return text.slice(-4096).replace(/^[\uDC00-\uDFFF]/, '');
+}
+
 function commandResult(
   record: ToolRecord,
-  content: string,
+  output: string,
   diagnostics: readonly ToolDiagnostic[],
   legacy?: string,
 ) {
-  // 旧版会话把状态摘要放在命令输出的开头。
-  const output =
-    legacy && (content === legacy || content.startsWith(`${legacy}\n`))
-      ? content.slice(legacy.length + 1)
-      : content;
-  record.preview = output.slice(-4096);
-  if (output.length > 4096 || outputTruncated(diagnostics))
-    record.truncated = true;
+  record.preview = outputTail(output);
+  const spill = diagnostics.find((d) => d.code === 'full_output');
+  if (spill)
+    record.fullOutputPath = spill.message
+      .replace(/^Full output:\s*/, '')
+      .slice(0, 4096);
+  if (output.length > 4096 || record.outputLimited) record.truncated = true;
 
   if (record.status === 'success') {
     record.text = legacy ?? '退出码 0';
@@ -64,6 +78,8 @@ export function projectEntries(
 ) {
   const messages: ChatSnapshot['messages'] = [];
   const calls = new Map<string, ToolRecord>();
+  // 成功的历史调用只处理实际差异，不再生成一份参数预览。
+  const proposals = new Map<ToolRecord, () => ToolRecord['changes']>();
   let choice: ChatSnapshot['choice'];
   for (const entry of entries) {
     if (entry.kind === 'lure.input' || entry.kind === 'lure.followUp')
@@ -95,34 +111,46 @@ export function projectEntries(
           }
           if (part.type !== 'toolCall') continue;
           const { name } = part;
-          if (
-            name !== 'read' &&
-            name !== 'edit' &&
-            name !== 'write' &&
-            name !== 'bash'
-          )
-            continue;
+          if (!name || name.length > 256) continue;
           previousText = undefined;
+          // 未知插件只显示名称、状态和受限文本结果，不透传任意参数。
+          const file = name === 'read' || name === 'write' || name === 'edit';
           const target =
-            name === 'bash' ? part.arguments.command : part.arguments.path;
+            name === 'bash'
+              ? part.arguments.command
+              : file
+                ? part.arguments.path
+                : '';
+          const ref = { entryId: entry.id, callId: part.id };
           const record: ToolRecord = {
             id: `${id}:${part.id}`,
             role: 'tool',
             name,
             path:
               typeof target === 'string' && target
-                ? target.slice(0, 512)
+                ? target.slice(0, 512).replace(/[\uD800-\uDBFF]$/, '')
                 : name === 'bash'
                   ? '无效命令'
-                  : '无效路径',
+                  : file
+                    ? '无效路径'
+                    : '',
             status: 'unconfirmed',
-            text:
-              name === 'bash'
-                ? '命令结果未确认'
-                : name === 'read'
-                  ? '读取结果未确认'
-                  : '写入结果未确认',
+            text: '结果未确认',
           };
+          if (name === 'read') {
+            record.offset = positive(part.arguments.offset);
+            record.limit = positive(part.arguments.limit);
+          }
+          if (name === 'write' && typeof part.arguments.content === 'string')
+            record.detailRef = { ...ref, kind: 'write' };
+          if (
+            name === 'bash' &&
+            typeof target === 'string' &&
+            target.length > 512
+          )
+            record.commandRef = { ...ref, kind: 'command' };
+          if (name === 'edit')
+            proposals.set(record, () => proposedChanges(part.arguments, ref));
           calls.set(part.id, record);
           messages.push(record);
         }
@@ -133,7 +161,10 @@ export function projectEntries(
         // 会话被取消或打断时，工具结果未确认；区别于 Shell 返回的 Command aborted 错误。
         if (
           entry.data?.diagnostics.some(
-            (d) => d.code === 'aborted' || d.code === 'interrupted',
+            (d) =>
+              d.code === 'aborted' ||
+              d.code === 'interrupted' ||
+              d.code === 'abandoned',
           )
         )
           continue;
@@ -147,31 +178,61 @@ export function projectEntries(
           typeof details.summary === 'string'
             ? details.summary.slice(0, 160)
             : undefined;
-        // Durable 将面向模型的 <harness> 诊断作为最后一个独立内容块追加。
+        record.durationMs = message.durationMs;
+        const ref = { entryId: entry.id, callId: message.toolCallId };
+        if (outputTruncated(diagnostics)) record.outputLimited = true;
         const output = () =>
-          message.content
-            .slice(0, diagnostics.length ? -1 : undefined)
-            .map((p) => (p.type === 'text' ? p.text : ''))
-            .join('');
+          toolOutput(
+            message.content,
+            !!diagnostics.length,
+            record.name === 'bash' ? legacy : undefined,
+          );
         if (record.name === 'bash') {
-          record.durationMs = message.durationMs;
-          commandResult(record, output(), diagnostics, legacy);
+          const text = output();
+          commandResult(record, text, diagnostics, legacy);
+          if (text.length > 4096) record.detailRef = { ...ref, kind: 'bash' };
           continue;
         }
-        record.text =
-          legacy ??
-          (message.isError
-            ? '工具调用失败'
-            : {
-                read: '已读取',
-                write: '已写入',
-                edit: '已修改',
-              }[record.name]);
-        if (outputTruncated(diagnostics)) record.text += '，输出已截断';
-        if (record.name === 'read' && !message.isError) {
+        const verb =
+          record.name === 'read'
+            ? '已读取'
+            : record.name === 'write'
+              ? '已写入'
+              : record.name === 'edit'
+                ? '已修改'
+                : '已完成';
+        record.text = legacy ?? (message.isError ? '工具调用失败' : verb);
+        if (record.outputLimited) record.text += '，输出已截断';
+        if (message.isError) {
+          const reason =
+            diagnostics
+              .filter((d) => d.severity === 'error')
+              .map((d) => d.message)
+              .join('\n') || output();
+          if (record.name === 'edit') record.editError = reason.slice(0, 4096);
+          else if (record.name === 'read' || record.name === 'write')
+            record.fileError = reason.slice(0, 4096);
+          else record.preview = reason.slice(0, 4096);
+          continue;
+        }
+        if (record.name === 'edit') {
+          proposals.delete(record);
+          const changes = appliedChanges(details, ref);
+          if (changes) record.changes = changes;
+        } else if (
+          record.name === 'read' &&
+          message.content.some((part) => part.type === 'image')
+        ) {
+          record.detailRef = { ...ref, kind: 'image' };
+        } else if (record.name !== 'write') {
           const text = output();
-          record.preview = text.slice(0, 4096);
-          if (text.length > 4096) record.text = '已读取，预览已截断';
+          record.preview = text.slice(0, 4096).replace(/[\uD800-\uDBFF]$/, '');
+          if (text.length > 4096 || record.outputLimited)
+            record.truncated = true;
+          if (text.length > 4096 && record.name === 'read') {
+            record.detailRef = { ...ref, kind: 'read' };
+            record.text = '已读取，预览已截断';
+          }
         }
       }
     }
@@ -183,12 +244,28 @@ export function projectEntries(
     record.text =
       record.status === 'pending'
         ? '等待执行'
-        : {
-            read: '正在读取',
-            edit: '正在修改',
-            write: '正在写入',
-            bash: '正在执行',
-          }[record.name];
+        : record.name === 'read'
+          ? '正在读取'
+          : record.name === 'edit'
+            ? '正在修改'
+            : record.name === 'write'
+              ? '正在写入'
+              : '正在执行';
+    if (record.name === 'bash') {
+      const output = slot.output ?? '';
+      record.preview = outputTail(output);
+      record.truncated =
+        output.length > 4096 || !!slot.droppedBytes || !!slot.droppedLines;
+      record.description = record.preview
+        .split(/\r?\n/)
+        .findLast((line) => line.trim())
+        ?.trim()
+        .slice(0, 512);
+    }
+  }
+  for (const [record, proposed] of proposals) {
+    const changes = proposed();
+    if (changes) record.changes = changes;
   }
   return { messages, choice };
 }

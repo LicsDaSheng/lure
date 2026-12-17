@@ -57,6 +57,7 @@ function setup(
     list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     older: vi.fn(),
+    toolDetail: vi.fn(),
     levels: async () => ({
       levels: [
         { kind: 'deepseek', modelId: 'first', levels: ['off', 'high'] },
@@ -515,9 +516,12 @@ test('默认展示工具状态、受限预览和最终结果', async () => {
   });
   await screen.findByText('已读取');
   expect(screen.getAllByText('a.txt')).toHaveLength(1);
+  expect(screen.queryByText('<script>文本</script>')).toBeNull();
+  fireEvent.click(screen.getByText('已读取'));
   expect(
-    screen.getByText('<script>文本</script>').closest('details')?.open,
-  ).toBe(false);
+    (await screen.findByText('<script>文本</script>')).closest('details')?.open,
+  ).toBe(true);
+  expect(document.querySelector('.work-entry script')).toBeNull();
 });
 
 test('同项目切换时保留两个运行，后台输出与终态只更新对应会话', async () => {

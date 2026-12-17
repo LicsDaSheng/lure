@@ -10,6 +10,7 @@ const allowed = {
     'react-markdown',
     'remark-gfm',
     'lucide-react',
+    'lowlight',
     'zustand',
     '@radix-ui',
   ],
@@ -18,12 +19,25 @@ const allowed = {
   main: ['electron', 'zod'],
   agent: ['@earendil-works'],
 };
-for (const file of readdirSync('src', { recursive: true })) {
+// Static tool plugin facets have the same process boundaries as src/.
+function scopeOf(file) {
+  const [root, folder, name] = file.split(/[\\/]/);
+  if (root === 'src') return folder;
+  if (root === 'plugins' && folder === 'tools') {
+    if (/^contract(\.ts)?$/.test(name)) return 'shared';
+    if (/^worker(\.ts)?$/.test(name)) return 'agent';
+    return 'renderer';
+  }
+}
+const files = ['src', 'plugins'].flatMap((root) =>
+  readdirSync(root, { recursive: true }).map((file) => `${root}/${file}`),
+);
+for (const file of files) {
   if (!/\.tsx?$/.test(file) || file.includes('.test.')) continue;
-  const scope = file.split(/[\\/]/)[0];
+  const scope = scopeOf(file);
   const source = ts.createSourceFile(
     file,
-    readFileSync(`src/${file}`, 'utf8'),
+    readFileSync(file, 'utf8'),
     ts.ScriptTarget.Latest,
   );
   function visit(node) {
@@ -38,9 +52,7 @@ for (const file of readdirSync('src', { recursive: true })) {
         : undefined;
     if (spec) {
       const id = spec.text ?? '';
-      const dest = relative('src', resolve('src', dirname(file), id)).split(
-        /[\\/]/,
-      )[0];
+      const dest = scopeOf(relative('.', resolve(dirname(file), id)));
       const valid = id.startsWith('.')
         ? [scope, 'shared'].includes(dest) ||
           (scope === 'renderer' && id.endsWith('/assets/logo.svg'))

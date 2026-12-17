@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import {
+  type ToolChunk,
+  type ToolRequest,
+  toolChunk,
+  toolRequest,
+} from '../../plugins/tools/contract';
+import {
   type ChatPage,
   type ChatSnapshot,
   type chatEvent,
@@ -92,6 +98,11 @@ export const command = z.discriminatedUnion('op', [
     requestId,
     op: z.literal('chat.older'),
     params: projectTarget.extend({ sessionId: z.uuid(), maxEntryId: entryId }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.toolDetail'),
+    params: projectTarget.extend({ sessionId: z.uuid(), request: toolRequest }),
   }),
   z.strictObject({
     requestId,
@@ -194,6 +205,7 @@ export const response = z.discriminatedUnion('ok', [
       gitStatus,
       chatSnapshot,
       chatPage,
+      toolChunk,
       sessionList,
       thinkingCatalog,
       refreshState,
@@ -216,6 +228,11 @@ export interface Bridge {
       sessionId: string,
       maxEntryId: number,
     ): Promise<ChatPage>;
+    toolDetail(
+      projectId: string,
+      sessionId: string,
+      request: ToolRequest,
+    ): Promise<ToolChunk>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
     queue(input: QueueInput): Promise<void>;
     recover(input: RecoveryInput): Promise<ChatSnapshot>;
@@ -274,6 +291,12 @@ export const workerCommand = z.discriminatedUnion('type', [
     maxEntryId: entryId,
   }),
   z.strictObject({
+    type: z.literal('chat-tool-detail'),
+    requestId,
+    dir: z.string().min(1),
+    request: toolRequest,
+  }),
+  z.strictObject({
     type: z.literal('chat-send'),
     requestId,
     dir: z.string().min(1),
@@ -329,7 +352,13 @@ export const workerReply = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('chat-result'),
     requestId,
-    value: z.union([chatSnapshot, chatPage, thinkingCatalog, z.null()]),
+    value: z.union([
+      chatSnapshot,
+      chatPage,
+      toolChunk,
+      thinkingCatalog,
+      z.null(),
+    ]),
   }),
   z.strictObject({
     type: z.literal('chat-failed'),

@@ -7,6 +7,7 @@ import {
   type QueueHandler,
   readChat,
   readOlder,
+  readToolDetail,
   recoverChat,
   sendChat,
 } from './chat';
@@ -75,10 +76,12 @@ async function start() {
       cmd.type === 'chat-recover' ||
       cmd.type === 'chat-send' ||
       cmd.type === 'chat-history' ||
-      cmd.type === 'chat-older'
+      cmd.type === 'chat-older' ||
+      cmd.type === 'chat-tool-detail'
     ) {
       const { dir, requestId } = cmd;
-      const exclusive = cmd.type !== 'chat-older';
+      const exclusive =
+        cmd.type !== 'chat-older' && cmd.type !== 'chat-tool-detail';
       if ((exclusive && writers.has(dir)) || jobs.has(requestId)) {
         port.postMessage({ type: 'chat-failed', requestId });
         return;
@@ -95,6 +98,8 @@ async function start() {
         port.postMessage({ type: 'chat-progress', requestId, ...frame });
       const execute = () => {
         if (cmd.type === 'chat-older') return readOlder(dir, cmd.maxEntryId);
+        if (cmd.type === 'chat-tool-detail')
+          return readToolDetail(dir, cmd.request);
         if (cmd.type === 'chat-history') return readChat(dir);
         if (cmd.type === 'chat-recover')
           return recoverChat(

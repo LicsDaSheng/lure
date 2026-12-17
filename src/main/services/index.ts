@@ -45,6 +45,13 @@ export function service(
           cmd.params.sessionId,
           cmd.params.maxEntryId,
         );
+      case 'chat.toolDetail':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.toolDetail(
+          cmd.params.projectId,
+          cmd.params.sessionId,
+          cmd.params.request,
+        );
       case 'chat.send':
         if (!chat) throw new ModelFailure('unavailable');
         return chat.send(cmd.params);

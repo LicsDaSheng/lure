@@ -2,6 +2,7 @@
   "files": {
     "includes": [
       "src/**",
+      "plugins/**",
       "tests/**",
       "scripts/**",
       "*.ts",

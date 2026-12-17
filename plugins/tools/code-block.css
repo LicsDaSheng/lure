@@ -1,0 +1,89 @@
+.tool-code {
+  margin-top: 8px;
+}
+.tool-code-header,
+.tool-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.tool-code-header {
+  justify-content: space-between;
+  padding: 0 4px;
+}
+.tool-code-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.tool-code button,
+.tool-code-actions button {
+  cursor: pointer;
+  min-height: 26px;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.tool-code button:hover,
+.tool-code-actions button:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.tool-code-actions button:disabled {
+  cursor: wait;
+}
+.work-entry .tool-diff pre {
+  white-space: pre;
+  padding: 6px 0;
+  max-height: 30rem;
+  tab-size: 4;
+}
+.tool-diff code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+.diff-line {
+  display: block;
+  padding: 0 14px;
+  min-height: 1lh;
+}
+.diff-head {
+  color: var(--muted-foreground);
+}
+.diff-line[data-diff="hunk"] {
+  color: var(--muted-foreground);
+}
+.diff-line[data-diff="add"] {
+  background: color-mix(in srgb, var(--success) 12%, var(--content));
+}
+.diff-line[data-diff="remove"] {
+  background: color-mix(in srgb, var(--error) 10%, var(--content));
+}
+.diff-line[data-diff="add"] .diff-head {
+  color: var(--success);
+}
+.diff-line[data-diff="remove"] .diff-head {
+  color: var(--error);
+}
+.tool-code :is(.hljs-keyword, .hljs-selector-tag, .hljs-name) {
+  color: var(--syntax-keyword);
+}
+.tool-code :is(.hljs-string, .hljs-regexp) {
+  color: var(--syntax-string);
+}
+.tool-code :is(.hljs-title, .hljs-function) {
+  color: var(--syntax-function);
+}
+.tool-code :is(.hljs-number, .hljs-literal) {
+  color: var(--syntax-number);
+}
+.tool-code :is(.hljs-type, .hljs-built_in, .hljs-attr) {
+  color: var(--syntax-type);
+}
+.tool-code .hljs-comment {
+  color: var(--syntax-comment);
+}

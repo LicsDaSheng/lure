@@ -1,98 +1,29 @@
-import {
-  ChevronRight,
-  FilePenLine,
-  FilePlus2,
-  FileText,
-  Terminal,
-} from 'lucide-react';
 import { memo } from 'react';
+import type { LoadToolDetail } from '../../../../plugins/tools/contract';
+import { ToolActivity, ToolResult } from '../../../../plugins/tools/web';
 import type { ActiveRun, ChatSnapshot, ToolRecord } from '../../../shared/chat';
 import { Markdown } from './Markdown';
 
 type Message = ChatSnapshot['messages'][number];
-const tools = {
-  read: { icon: FileText, label: '读取' },
-  edit: { icon: FilePenLine, label: '修改' },
-  write: { icon: FilePlus2, label: '写入' },
-  bash: { icon: Terminal, label: '执行' },
-};
-
-function CommandDetail({ message }: { message: ToolRecord }) {
-  return (
-    <div className="work-terminal">
-      <div className="work-terminal-label">
-        Terminal{message.truncated && ' · 输出已截断，仅显示末尾'}
-      </div>
-      <pre>
-        {`$ ${message.path}`}
-        {message.preview && `\n${message.preview}`}
-      </pre>
-      {message.commandError && (
-        <div className="work-command-error">{message.commandError}</div>
-      )}
-    </div>
-  );
+type TextMessage = Exclude<Message, ToolRecord>;
+// Only adjacent calls form an activity. Never move a call across an answer or user input.
+function rows(turn: Message[]) {
+  const items: (TextMessage | ToolRecord[])[] = [];
+  for (const message of turn) {
+    if (message.role !== 'tool') items.push(message);
+    else {
+      const previous = items.at(-1);
+      if (Array.isArray(previous)) previous.push(message);
+      else items.push([message]);
+    }
+  }
+  return items;
 }
-
-function WorkEntry({ message }: { message: ToolRecord }) {
-  const { icon: Icon, label } = tools[message.name];
-  const heading = (
-    <span className="work-entry-heading">
-      {message.preview !== undefined && (
-        <ChevronRight className="work-chevron" size={14} aria-hidden="true" />
-      )}
-      <Icon size={14} aria-hidden="true" />
-      <span className="work-target" title={message.path}>
-        {label} <code>{message.path}</code>
-      </span>
-      <span className="work-status">
-        <span>
-          {message.status === 'failed' && message.name !== 'bash' && '失败：'}
-          {message.text}
-        </span>
-        {message.durationMs !== undefined && (
-          <span className="work-duration">
-            {' '}
-            · {Math.round(message.durationMs)}ms
-          </span>
-        )}
-      </span>
-    </span>
-  );
-  return (
-    <article
-      className="work-entry"
-      aria-label={`${label} ${message.path}`}
-      data-status={message.status}
-    >
-      {message.preview !== undefined ? (
-        <details>
-          <summary>
-            {heading}
-            {message.description && (
-              <span className="work-description" title={message.description}>
-                {message.description}
-              </span>
-            )}
-          </summary>
-          {message.name === 'bash' ? (
-            <CommandDetail message={message} />
-          ) : (
-            <pre>{message.preview || '（空内容）'}</pre>
-          )}
-        </details>
-      ) : (
-        heading
-      )}
-    </article>
-  );
-}
-
-const Entry = memo(function Entry({ message }: { message: Message }) {
-  if (message.role === 'tool') return <WorkEntry message={message} />;
+const Entry = memo(function Entry({ message }: { message: TextMessage }) {
   const user = message.role === 'user';
   return (
     <article
+      data-message-id={message.id}
       className={user ? 'chat-user-message' : 'chat-answer'}
       aria-label={user ? '你的消息' : '助手回复'}
     >
@@ -113,11 +44,13 @@ function progressLabel(run: ActiveRun) {
   return '正在生成…';
 }
 
-export function Timeline({
+export const Timeline = memo(function Timeline({
+  loadDetail,
   messages,
   run,
   modelId,
 }: {
+  loadDetail?: LoadToolDetail;
   messages: Message[];
   run?: ActiveRun;
   modelId?: string;
@@ -142,24 +75,47 @@ export function Timeline({
         modelId,
       });
   }
+  const executing =
+    !run?.stopping &&
+    !run?.action &&
+    run?.records?.some(
+      (item) =>
+        item.role === 'tool' &&
+        (item.status === 'pending' || item.status === 'running'),
+    );
   return (
     <div className="chat-timeline">
       {turns.map((turn, index) => (
         <section
-          key={turn[0]?.id}
+          key={turn.find((item) => item.role === 'tool')?.id ?? turn[0]?.id}
           className="chat-turn"
           aria-label={`第 ${index + 1} 轮对话`}
         >
-          {turn.map((message) => (
-            <Entry key={message.id} message={message} />
-          ))}
+          {rows(turn).map((item) =>
+            Array.isArray(item) ? (
+              <ToolActivity key={item[0]?.id} steps={item} load={loadDetail} />
+            ) : (
+              <Entry key={item.id} message={item} />
+            ),
+          )}
+          {(!run || index < turns.length - 1) &&
+            turn.map(
+              (item) =>
+                item.role === 'tool' && (
+                  <ToolResult
+                    key={`result:${item.id}`}
+                    message={item}
+                    load={loadDetail}
+                  />
+                ),
+            )}
         </section>
       ))}
-      {run && !run.partial && (
+      {run && !run.partial && !executing && (
         <p className="chat-progress" role="status">
           {progressLabel(run)}
         </p>
       )}
     </div>
   );
-}
+});

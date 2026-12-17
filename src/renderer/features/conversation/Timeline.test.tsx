@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import { Timeline } from './Timeline';
 
@@ -43,7 +43,7 @@ test('只对助手回复排版，保留表格、引用、任务列表及代码�
   ).not.toBeNull();
 });
 
-test('失败命令折叠时显示 exit 127 和错误摘要，展开后保留命令与原始输出', () => {
+test('失败命令折叠时显示 exit 127 和错误摘要，展开后保留命令与原始输出', async () => {
   const command = './deploy.sh --dry-run';
   const reason = '/bin/bash: line 1: ./deploy.sh: No such file or directory';
   render(
@@ -71,7 +71,7 @@ test('失败命令折叠时显示 exit 127 和错误摘要，展开后保留命�
   expect(entry.querySelector('details')?.open).toBe(false);
   summary?.click();
   expect(entry.querySelector('details')?.open).toBe(true);
-  expect(screen.getByText('Terminal')).toBeDefined();
+  await screen.findByText('Terminal');
   expect(entry.querySelector('pre')?.textContent).toBe(
     `$ ${command}\n${reason}\n`,
   );
@@ -80,7 +80,7 @@ test('失败命令折叠时显示 exit 127 和错误摘要，展开后保留命�
   );
 });
 
-test('超时原因显示在 Terminal 输出之外，无输出的命令仍可展开', () => {
+test('失败步骤聚合，超时原因显示在 Terminal 输出之外，无输出的命令仍可展开', async () => {
   const command = {
     id: 'timeout',
     role: 'tool',
@@ -110,15 +110,77 @@ test('超时原因显示在 Terminal 输出之外，无输出的命令仍可展�
       ]}
     />,
   );
+  expect(screen.queryByText('timed out')).toBeNull();
+  fireEvent.click(
+    screen.getByRole('button', { name: /执行 2 条命令.*2 步.*2 失败/ }),
+  );
   const timeout = screen.getByRole('article', { name: '执行 sleep 60' });
-  timeout.querySelector('summary')?.click();
+  fireEvent.click(screen.getByText('timed out'));
+  await screen.findByText('Terminal');
   const output = timeout.querySelector('pre');
   expect(output?.textContent).toBe('$ sleep 60\nstarting\n');
   expect(output?.nextElementSibling?.textContent).toBe(reason);
   const quiet = screen.getByRole('article', { name: '执行 exit 1' });
   quiet.querySelector('summary')?.click();
+  await screen.findByText('$ exit 1');
   expect(quiet.querySelector('pre')?.textContent).toBe('$ exit 1');
   expect(quiet.querySelector('pre')?.nextElementSibling).toBeNull();
+});
+
+test('相邻工具动态聚合，失败计数和累计耗时随终态更新，正文隔开步骤', async () => {
+  const read = {
+    role: 'tool',
+    id: 'a',
+    name: 'read',
+    path: 'src/a.ts',
+    offset: 5,
+    limit: 10,
+    status: 'success',
+    text: '已读取',
+    durationMs: 420,
+  } as const;
+  const bash = {
+    role: 'tool',
+    id: 'b',
+    name: 'bash',
+    path: 'rg example',
+    status: 'running',
+    text: '正在执行',
+    preview: 'partial',
+  } as const;
+  const { rerender } = render(<Timeline messages={[read, bash]} />);
+  const button = screen.getByRole('button', {
+    name: /正在搜索 rg example.*1 进行中.*2 步/,
+  });
+  fireEvent.click(button);
+  expect(screen.getByText('src/a.ts · 第 5–14 行')).toBeDefined();
+  fireEvent.click(screen.getByText('正在搜索'));
+  await screen.findByText('Terminal');
+  rerender(
+    <Timeline
+      messages={[
+        read,
+        {
+          ...bash,
+          preview: 'done',
+          status: 'failed',
+          text: 'exit 1',
+          durationMs: 80,
+        },
+        { id: 'text', role: 'assistant', text: '下一组' },
+        { ...read, id: 'c' },
+        { ...read, id: 'd' },
+      ]}
+    />,
+  );
+  expect(button.textContent).toMatch(
+    /读取 1 个文件.*执行 1 条命令.*2 步.*1 失败.*累计 500ms/,
+  );
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(
+    screen.getByText('Terminal').closest('.tool-code')?.textContent,
+  ).toContain('done');
+  expect(screen.getByRole('button', { name: /读取 2 个文件/ })).toBeDefined();
 });
 
 test('流式 Markdown 不加载外部图片、不创建导航、不执行 HTML', () => {
