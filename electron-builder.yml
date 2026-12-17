@@ -10,4 +10,10 @@ files:
 asar: true
 mac:
   identity: null
+dmg:
+  artifactName: Lure-${version}-macos-${arch}.${ext}
+  writeUpdateInfo: true
+nsis:
+  artifactName: Lure-${version}-windows-${arch}.${ext}
+  differentialPackage: true
 electronDist: node_modules/electron/dist

@@ -27,7 +27,40 @@ pnpm package
 LURE_BINARY="$PWD/release/mac-arm64/Lure.app/Contents/MacOS/Lure" pnpm exec playwright test
 ```
 
-这不是签名、公证或跨平台发布流程。未签名应用可能被其他机器的系统安全策略阻止。
+`pnpm package` 仅用于本机验证。未签名应用可能被其他机器的系统安全策略阻止。
+
+## Desktop release
+
+[Desktop release 工作流](../.github/workflows/release.yml) 使用 `.nvmrc` 和 `package.json` 中锁定的 pnpm。在原生 Windows x64、macOS Apple Silicon 和 Intel runner 上分别安装 Electron、检查类型并构建。Windows 产物为 NSIS `.exe`，macOS 为 `.dmg`，另附各自的 `.blockmap` 和汇总的 `SHA256SUMS`。Windows 未做 Authenticode 签名；macOS 仅为 ad-hoc 签名，未使用 Developer ID 或公证。
+
+- **手动试构建**：工作流进入默认分支后，在 GitHub → Actions → Desktop release → Run workflow 选择分支。`version` 留空取 `package.json`；`base_tag` 留空自动选择基线。下载运行页面中的 `installer-*` 和 `patches-and-checksums`，不会创建 Release。
+- **自动发布**：推送形如 `v0.5.0` 或 `0.5.0` 的新标签，构建版本取标签去掉 `v` 的部分，不改写仓库版本。全部平台和补丁验证通过后，使用内置 `GITHUB_TOKEN` 创建 GitHub Release；仅发布任务申请 `contents: write`，不覆盖已有 Release。
+
+```sh
+# 在包含工作流的待发布提交上执行，版本号仅为示例
+git tag v0.5.0
+git push origin v0.5.0
+```
+
+### 使用差分补丁
+
+每个平台分别选取版本号低于目标版本、带同名规则安装包的最高正式 Release。首次发布或没有匹配的旧包时跳过该平台的补丁。手动指定 `base_tag` 时必须是包含三个匹配安装包的较早正式 Release。补丁生成后，工作流会用原包还原并与新包逐字节比对。
+
+`.patch.zst` 是**安装包之间的二进制差分**，不直接修改已安装应用，`.blockmap` 也不是可单独安装的补丁。需要保留文件名中指定的旧版原始安装包，安装支持 `--patch-from` 的 Zstandard CLI，将补丁与旧包放在同一目录。例如：
+
+```sh
+# macOS Apple Silicon
+zstd -d -M1024MB --patch-from=Lure-0.5.0-macos-arm64.dmg Lure-0.5.0-to-0.5.1-macos-arm64.dmg.patch.zst -o Lure-0.5.1-macos-arm64.dmg
+shasum -a 256 Lure-0.5.1-macos-arm64.dmg
+```
+
+```powershell
+# Windows x64
+zstd -d -M1024MB --patch-from=Lure-0.5.0-windows-x64.exe Lure-0.5.0-to-0.5.1-windows-x64.exe.patch.zst -o Lure-0.5.1-windows-x64.exe
+Get-FileHash Lure-0.5.1-windows-x64.exe -Algorithm SHA256
+```
+
+比对目标 Release 的 `SHA256SUMS`，一致后再打开还原出的安装包。没有对应旧包或校验不符时，请直接下载完整安装包。此工作流不提供应用内自动更新。
 
 ## 前端提交门禁
 

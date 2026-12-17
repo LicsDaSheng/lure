@@ -68,5 +68,6 @@ pnpm dev
 开发数据在 `~/.lure-dev/`，打包应用使用 `~/.lure/`。macOS 上关闭窗口不会退出应用，使用 ⌘Q 退出。
 
 - [开发、测试与打包](docs/development.md)
+- [GitHub Actions 构建与发布 Windows / macOS 安装包、使用差分补丁](docs/development.md#desktop-release)
 - [架构与阶段范围](docs/architecture.md)
 - [视觉规约](docs/ui-design.md)

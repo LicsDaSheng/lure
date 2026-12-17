@@ -1,0 +1,148 @@
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '构建版本（如 0.5.0，留空使用 package.json）；手动构建不会发布'
+        type: string
+      base_tag:
+        description: '补丁基线 Release 标签（如 v0.4.0，留空自动选择）'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          REQUESTED: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+        run: |
+          version=${REQUESTED#v}
+          if [[ -z "$REQUESTED" ]]; then version=$(jq -r .version package.json); fi
+          if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Expected a stable version X.Y.Z or vX.Y.Z'
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    name: Build ${{ matrix.platform }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, platform: windows, arch: x64, ext: exe }
+          - { runner: macos-15, platform: macos, arch: arm64, ext: dmg }
+          - { runner: macos-15-intel, platform: macos, arch: x64, ext: dmg }
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # Override the developer mirror in .npmrc on GitHub-hosted runners.
+      npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          architecture: ${{ matrix.arch }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Package native Electron distribution
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          FILE: Lure-${{ env.VERSION }}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.ext }}
+        run: |
+          # electronDist uses the Electron binary installed on this runner.
+          test "$(node -p 'process.arch')" = "$ARCH"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            pnpm exec electron-builder --win nsis --x64 --publish never -c.extraMetadata.version="$VERSION"
+          else
+            pnpm exec electron-builder --mac dmg "--$ARCH" --publish never -c.extraMetadata.version="$VERSION" -c.mac.identity=-
+          fi
+          test -s "release/$FILE"
+          test -s "release/$FILE.blockmap"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            release/Lure-*.${{ matrix.ext }}
+            release/Lure-*.${{ matrix.ext }}.blockmap
+          compression-level: 0
+          if-no-files-found: error
+
+  patches:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
+      - name: Create and verify installer deltas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BASE_TAG: ${{ inputs.base_tag }}
+        run: |
+          zstd --version
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          node scripts/release-patches.mjs "$RUNNER_TEMP/releases.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patches-and-checksums
+          path: updates/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [prepare, patches]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish verified assets to GitHub Releases
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Lure $VERSION" --generate-notes \
+            --notes "Binary patches require the exact previous installer and zstd. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/development.md#desktop-release" \
+            ./*
