@@ -12,7 +12,8 @@ Phase 0 初次验证环境：macOS 27.0.1（Apple Silicon），Node.js 22.23.0�
 | --- | --- |
 | `pnpm dev` | 启动 Electron 与本机渲染开发服务器 |
 | `pnpm typecheck` | 检查 Node、Preload、Web 和测试类型 |
-| `pnpm lint` / `pnpm format` | Biome 检查及导入边界校验 / 自动格式化和安全修复 |
+| `pnpm check:frontend` | 对整个工作区执行前端提交门禁 |
+| `pnpm lint` / `pnpm format` | Biome、导入边界和前端门禁检查 / 自动格式化和安全修复 |
 | `pnpm test` / `pnpm test:coverage` | 单元、组件及真实 SQLite 集成测试 / V8 覆盖率 |
 | `pnpm check` | 顺序运行类型、静态检查和 Vitest |
 | `pnpm build` | 构建 Main、Agent、沙箱 Preload 和 Renderer 到 `out/` |
@@ -27,6 +28,27 @@ LURE_BINARY="$PWD/release/mac-arm64/Lure.app/Contents/MacOS/Lure" pnpm exec play
 ```
 
 这不是签名、公证或跨平台发布流程。未签名应用可能被其他机器的系统安全策略阻止。
+
+## 前端提交门禁
+
+安装依赖时，`prepare` 为当前仓库配置 [.githooks/pre-commit](../.githooks/pre-commit)。已有自定义钩子路径或非示例钩子时会保留原配置，需在已有的 pre-commit 中调用 `node scripts/frontend-gate.mjs --staged` 并传递失败退出码。已安装依赖的检出可用 `pnpm run prepare` 启用。
+
+提交时检查整个 Git 暂存快照，部分暂存的文件只检查将要提交的内容。执行 `pnpm check:frontend`、`pnpm lint` 或 `pnpm check` 时检查工作区，包含未被 Git 忽略的新文件。违规会列出文件、行号、规则和修复提示。检查不会修改文件或暂存区。
+
+- **R1**　仓库内全部 `.ts`、`.tsx`、`.css` 文件最多 1,000 行，包括测试和插件。空行、注释计入行数，末尾换行不会额外增加一行。
+- **R2**　3、4、6、8 位十六进制颜色只能写在 [theme.css](../src/renderer/styles/theme.css)。检查 CSS、JS/TS 及 JSX/TSX 字面量、HTML 内嵌样式与脚本。组件用 `var(--令牌名)` 引用。独立图像资源和文档不参与样式检查。
+- **R3**　共享选择器只能在指定样式表中定义。完整清单以 [frontend-rules.mjs](../scripts/frontend-rules.mjs) 的 `shared` 为准。新增共享组件时在此登记归属并补充[规则测试](../scripts/frontend-gate.test.mjs)。
+
+| 归属文件 | 受保护的样式示例 |
+| --- | --- |
+| `src/renderer/styles/theme.css` | `:root` 和根主题变体 |
+| `src/renderer/styles/global.css` | `body`、`#root`、全局 `button`、`.panel`、`.row`、开关和共用按钮 |
+| `src/renderer/styles/workspace.css` | 工作区、消息气泡、输入框、发送按钮、选择器和 Git 状态 |
+| `plugins/markdown/markdown.css` | Markdown 内容、代码块和标题 |
+| `plugins/tools/coding-cards.css` | 工具步骤、活动摘要、终端与状态 |
+| `plugins/tools/code-block.css` | 代码工具栏、Diff 行与共享高亮样式 |
+
+规则检查选择器实际作用的元素。例如页面可以定义 `.panel .local-title` 和 `.local-toolbar button`。在页面中重写 `.local-toolbar .model-button:hover` 会违反 R3。组合选择器、媒体查询、`:is()` 和 `:where()` 中的目标也会检查。
 
 ## 运行边界
 

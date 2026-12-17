@@ -5,6 +5,7 @@ export default defineConfig({
       'src/**/*.test.ts?(x)',
       'plugins/**/*.test.ts?(x)',
       'tests/integration/**/*.test.ts',
+      'scripts/**/*.test.mjs',
     ],
     coverage: {
       include: ['src/**/*.ts', 'src/**/*.tsx', 'plugins/**/*.ts?(x)'],
