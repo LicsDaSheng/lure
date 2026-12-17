@@ -61,6 +61,10 @@ test('Durable 发送用户输入、展示增量回复、切换模型和思考强
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const chunk = (delta: object, reason: string | null) =>
       `data: ${JSON.stringify({ id: 'fixture-chat', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
+    if (bodies.length === 1)
+      res.write(
+        chunk({ role: 'assistant', reasoning_content: '检查上下文' }, null),
+      );
     res.write(chunk({ role: 'assistant', content: '测试回复' }, null));
     finish = () =>
       res.end(`${chunk({ content: '已完成' }, 'stop')}data: [DONE]\n\n`);
@@ -79,18 +83,25 @@ test('Durable 发送用户输入、展示增量回复、切换模型和思考强
   const first = new AbortController();
   try {
     const progress: string[] = [];
+    let thoughtId: string | undefined;
     const pending = sendChat(
       directory,
       { provider, modelId: 'model-a', thinking: 'low', text: '第一条输入' },
       first.signal,
-      (frame) => progress.push(frame.partial),
+      (frame) => {
+        progress.push(frame.partial);
+        if (frame.thought) thoughtId = frame.thought.id;
+      },
     );
     await vi.waitFor(() => expect(progress).toContain('测试回复'), {
       timeout: 5000,
     });
     finish();
+    expect(thoughtId).toBeDefined();
+    const thought = { id: thoughtId, role: 'thought', text: '检查上下文' };
     expect((await pending).messages).toMatchObject([
       { role: 'user', text: '第一条输入' },
+      thought,
       { role: 'assistant', text: '测试回复已完成' },
     ]);
     await sendChat(
@@ -110,7 +121,9 @@ test('Durable 发送用户输入、展示增量回复、切换模型和思考强
         expect.objectContaining({ role: 'user', content: '第二条输入' }),
       ]),
     );
-    expect((await readChat(directory)).messages).toHaveLength(4);
+    const history = await readChat(directory);
+    expect(history.messages).toHaveLength(5);
+    expect(history.messages[1]).toEqual(thought);
   } finally {
     first.abort();
     finish();

@@ -6,6 +6,7 @@
   },
   "include": [
     "src/preload/index.ts",
+    "src/preload/conversation-rpc.ts",
     "src/main",
     "src/agent",
     "plugins/tools/contract.ts",

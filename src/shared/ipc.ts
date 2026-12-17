@@ -8,7 +8,7 @@ import {
 import {
   type ChatPage,
   type ChatSnapshot,
-  type chatEvent,
+  type ChatUpdate,
   chatPage,
   chatProgress,
   chatProvider,
@@ -56,8 +56,12 @@ import {
   projectStatus,
 } from './projects';
 import { type ProxySettings, proxySettings, proxyTestResult } from './proxy';
-export const preferences = z.strictObject({ theme: z.enum(['light', 'dark']) });
+export const preferences = z.strictObject({
+  theme: z.enum(['light', 'dark']),
+  transcriptDetail: z.literal([1, 2, 3, 4]),
+});
 export type Preferences = z.infer<typeof preferences>;
+export type TranscriptDetail = Preferences['transcriptDetail'];
 export const health = z.strictObject({
   main: z.literal(true),
   agent: z.literal(true),
@@ -80,7 +84,9 @@ export const command = z.discriminatedUnion('op', [
   z.strictObject({
     requestId,
     op: z.literal('settings.update'),
-    params: preferences,
+    params: preferences
+      .partial()
+      .refine((p) => p.theme !== undefined || p.transcriptDetail !== undefined),
   }),
   z.strictObject({ requestId, op: z.literal('system.health') }),
   z.strictObject({
@@ -239,7 +245,7 @@ export interface Bridge {
     recover(input: RecoveryInput): Promise<ChatSnapshot>;
     stop(projectId: string, runId: string, sessionId?: string): Promise<void>;
     levels(): Promise<ThinkingCatalog>;
-    subscribe(fn: (frame: z.infer<typeof chatEvent>) => void): () => void;
+    subscribe(fn: (frame: ChatUpdate) => void): () => void;
   };
   system: { health(): Promise<z.infer<typeof health>> };
   proxy: {
@@ -249,7 +255,7 @@ export interface Bridge {
   };
   settings: {
     get(): Promise<Preferences>;
-    update(params: Preferences): Promise<Preferences>;
+    update(params: Partial<Preferences>): Promise<Preferences>;
   };
   projects: {
     list(status?: ProjectStatus): Promise<Project[]>;

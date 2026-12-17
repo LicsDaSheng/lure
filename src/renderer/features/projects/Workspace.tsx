@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { SessionList } from '../../../shared/chat';
+import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import type { Project } from '../../../shared/projects';
 import { Conversation } from '../conversation/Conversation';
@@ -20,6 +21,7 @@ import type { ChatStore } from '../conversation/store';
 
 type Props = {
   chat: ChatStore;
+  detail: TranscriptDetail;
   models?: ModelSnapshot;
   openModels: () => void;
   loadingConfiguration: boolean;
@@ -32,6 +34,7 @@ type Props = {
 
 export function Workspace({
   chat,
+  detail,
   models,
   openModels,
   loadingConfiguration,
@@ -277,6 +280,7 @@ export function Workspace({
               onAdd={() => void addProject(true)}
               adding={adding}
               chat={chat}
+              detail={detail}
               models={models}
               ready={ready}
               configure={openModels}

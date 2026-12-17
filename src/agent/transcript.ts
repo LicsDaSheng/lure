@@ -1,3 +1,4 @@
+import type { AssistantMessage } from '@earendil-works/pi-ai';
 import {
   type EntryRecord,
   type LiveState,
@@ -72,6 +73,25 @@ function commandResult(
   record.description = reason?.split(/\r?\n/, 1)[0]?.trim().slice(0, 512);
 }
 
+// 同一条回复的可见思考合成一行。流式和提交后使用同一个键，不透传签名和脱敏块。
+export function thoughtOf(
+  message: Pick<AssistantMessage, 'timestamp' | 'content'>,
+) {
+  const text = message.content
+    .flatMap((part) =>
+      part.type === 'thinking' && !part.redacted && part.thinking.trim()
+        ? [part.thinking.trim()]
+        : [],
+    )
+    .join('\n\n');
+  if (text)
+    return {
+      id: `thought:${message.timestamp}`,
+      role: 'thought' as const,
+      text,
+    };
+}
+
 export function projectEntries(
   entries: readonly EntryRecord[],
   live?: LiveState,
@@ -95,6 +115,8 @@ export function projectEntries(
                 .join('');
         messages.push({ id, role: 'user', text });
       } else if (message.role === 'assistant') {
+        const thought = thoughtOf(message);
+        if (thought) messages.push(thought);
         let previousText: ChatSnapshot['messages'][number] | undefined;
         for (const [index, part] of message.content.entries()) {
           if (part.type === 'text' && part.text) {

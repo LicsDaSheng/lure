@@ -1,13 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { toolChunk } from '../../plugins/tools/contract';
-import {
-  chatEvent,
-  chatPage,
-  chatSnapshot,
-  sessionList,
-  thinkingCatalog,
-} from '../shared/chat';
-import { channel, chatEvents, modelEvents } from '../shared/constants';
+import { chatSnapshot, sessionList, thinkingCatalog } from '../shared/chat';
+import { channel, modelEvents } from '../shared/constants';
+import { conversationChannel, portLink } from '../shared/conversation-rpc';
 import { subscribe } from '../shared/events';
 import {
   type Bridge,
@@ -18,8 +12,8 @@ import {
 } from '../shared/ipc';
 import { modelSnapshot, modelUsage, refreshState } from '../shared/models';
 import { gitStatus, projectList, projectSelection } from '../shared/projects';
-
 import { proxySettings, proxyTestResult } from '../shared/proxy';
+import { conversationClient } from './conversation-rpc';
 
 async function invoke(op: string, params?: unknown) {
   const requestId = crypto.randomUUID();
@@ -33,6 +27,24 @@ async function invoke(op: string, params?: unknown) {
   if (!reply.ok) throw Error(reply.error);
   return reply.value;
 }
+const client = conversationClient((lost) => {
+  const { port1, port2 } = new MessageChannel();
+  ipcRenderer.postMessage(conversationChannel, null, [port2]);
+  return portLink(
+    port1,
+    (receive, close) => {
+      port1.onmessage = (event) => receive(event.data);
+      port1.onmessageerror = close;
+      port1.addEventListener('close', close);
+    },
+    lost,
+  );
+});
+export const closeConversationClient = client.close;
+if (typeof window !== 'undefined')
+  window.addEventListener('pagehide', () => void closeConversationClient(), {
+    once: true,
+  });
 const api: Bridge = {
   system: { health: async () => health.parse(await invoke('system.health')) },
   proxy: {
@@ -49,18 +61,7 @@ const api: Bridge = {
   },
   chat: {
     list: async () => sessionList.parse(await invoke('chat.list')),
-    history: async (projectId, sessionId, waitFor) =>
-      chatSnapshot.parse(
-        await invoke('chat.history', { projectId, sessionId, waitFor }),
-      ),
-    older: async (projectId, sessionId, maxEntryId) =>
-      chatPage.parse(
-        await invoke('chat.older', { projectId, sessionId, maxEntryId }),
-      ),
-    toolDetail: async (projectId, sessionId, request) =>
-      toolChunk.parse(
-        await invoke('chat.toolDetail', { projectId, sessionId, request }),
-      ),
+    ...client.reads,
     recover: async (input) =>
       chatSnapshot.parse(await invoke('chat.recover', input)),
     send: async (input) => chatSnapshot.parse(await invoke('chat.send', input)),
@@ -71,14 +72,6 @@ const api: Bridge = {
       await invoke('chat.stop', { projectId, runId, sessionId });
     },
     levels: async () => thinkingCatalog.parse(await invoke('chat.levels')),
-    subscribe: (fn) => {
-      const listener = (_event: unknown, raw: unknown) => {
-        const parsed = chatEvent.safeParse(raw);
-        if (parsed.success) fn(parsed.data);
-      };
-      ipcRenderer.on(chatEvents, listener);
-      return () => ipcRenderer.removeListener(chatEvents, listener);
-    },
   },
   projects: {
     list: async (status = 'active') =>

@@ -10,6 +10,10 @@ import type {
   ThinkingCatalog,
 } from '../../../shared/chat';
 import { interruption } from '../../../shared/chat';
+import {
+  ConversationModel,
+  type ConversationSource,
+} from './conversation-model';
 
 export const stopMessages: Record<
   NonNullable<ChatSnapshot['stopReason']>,
@@ -43,11 +47,15 @@ type Thread = {
   loading?: boolean;
   olderStatus?: 'loading' | 'failed';
   queueing?: boolean;
-  run?: ActiveRun;
+  model: ConversationModel;
 };
+type Patch = Partial<Thread> & { run?: ActiveRun };
 const loadError =
   '无法加载对话，请检查 Agent 连接。若会话库缺失或损坏，请从备份恢复，不要覆盖原文件。';
-export const emptyThread: Thread = { draft: '' };
+export const emptyThread: Thread = {
+  draft: '',
+  model: new ConversationModel(),
+};
 // 终态快照只含最新一页。有重叠时保留已加载的前缀；没有重叠时不能跨缺口拼接。
 function mergeLatest(previous: ChatSnapshot | undefined, latest: ChatSnapshot) {
   if (!previous || !latest.truncated) return latest;
@@ -61,7 +69,7 @@ function mergeLatest(previous: ChatSnapshot | undefined, latest: ChatSnapshot) {
     olderEntryId: previous.olderEntryId,
   };
 }
-export function createChatStore() {
+export function createChatStore(source: ConversationSource = window.lure.chat) {
   const store = createStore<{
     threads: Record<string, Thread>;
     sessions: SessionList;
@@ -100,10 +108,29 @@ export function createChatStore() {
   function current(id: string) {
     return store.getState().threads[id] ?? emptyThread;
   }
-  function patch(id: string, changes: Partial<Thread>) {
-    const thread = { ...current(id), ...changes };
+  function apply(before: Thread, changes: Patch): Thread {
+    const { run, ...fields } = changes;
+    const thread = { ...before, ...fields };
+    if (
+      !changes.model &&
+      (before === emptyThread || thread.sessionId !== before.sessionId)
+    )
+      thread.model = new ConversationModel();
+    if (
+      'run' in changes ||
+      'snapshot' in changes ||
+      thread.model !== before.model
+    )
+      thread.model.update(
+        thread.snapshot?.messages,
+        'run' in changes ? run : thread.model.run,
+      );
+    return thread;
+  }
+  function patch(id: string, changes: Patch) {
+    const thread = apply(current(id), changes);
     // 运行中的草稿也属于该会话，切换回来时从同一个 job 还原。
-    const job = thread.run && jobs.get(thread.run.id);
+    const job = thread.model.run && jobs.get(thread.model.run.id);
     if (job) job.thread = thread;
     store.setState((state) => ({
       threads: { ...state.threads, [id]: thread },
@@ -111,11 +138,11 @@ export function createChatStore() {
   }
   async function load(projectId: string) {
     const thread = current(projectId);
-    if (thread.loading || thread.run || thread.snapshot) return;
+    if (thread.loading || thread.model.run || thread.snapshot) return;
     patch(projectId, { loading: true, error: undefined });
     try {
       const [snapshot, catalog] = await Promise.all([
-        window.lure.chat.history(projectId, thread.sessionId),
+        source.history(projectId, thread.sessionId),
         store.getState().catalog ?? window.lure.chat.levels(),
       ]);
       store.setState({ catalog });
@@ -138,7 +165,7 @@ export function createChatStore() {
         jobs.set(active.id, { projectId, thread: current(projectId) });
         publish();
         void track(projectId, id, active.id, () =>
-          window.lure.chat.history(projectId, id, active.id),
+          source.history(projectId, id, active.id),
         );
       }
     } catch (error) {
@@ -165,7 +192,7 @@ export function createChatStore() {
       current(projectId).sessionId === sessionId &&
       current(projectId).snapshot === snapshot;
     try {
-      const page = await window.lure.chat.older(projectId, sessionId, cursor);
+      const page = await source.older(projectId, sessionId, cursor);
       if (!isCurrent()) return;
       patch(projectId, {
         snapshot: {
@@ -201,7 +228,7 @@ export function createChatStore() {
       return;
     }
     const blank = `blank:${projectId}`;
-    if (!thread.run && thread.sessionId !== undefined)
+    if (!thread.model.run && thread.sessionId !== undefined)
       drafts.set(thread.sessionId ?? blank, {
         draft: thread.draft,
         error: thread.error,
@@ -217,7 +244,7 @@ export function createChatStore() {
       sessionId,
       focusRequest:
         sessionId === null ? (thread.focusRequest ?? 0) + 1 : undefined,
-      run: undefined,
+      model: active?.model ?? new ConversationModel(),
       queueing: false,
       unsaved: saved?.unsaved,
       draft: saved?.draft ?? '',
@@ -233,11 +260,23 @@ export function createChatStore() {
     });
     await load(projectId);
   }
-  function update(runId: string, changes: Partial<Thread>) {
+  function update(runId: string, changes: Patch) {
     const job = jobs.get(runId);
     if (!job) return;
-    job.thread = { ...job.thread, ...changes };
-    if (current(job.projectId).run?.id === runId) patch(job.projectId, changes);
+    const visible = current(job.projectId).model === job.thread.model;
+    const before = job.thread.model.run;
+    job.thread = apply(job.thread, changes);
+    // Token, queue and tool frames are model-local. Zustand only publishes composer/UI changes.
+    if (
+      changes.run &&
+      Object.keys(changes).length === 1 &&
+      before?.stopping === changes.run.stopping
+    )
+      return;
+    if (visible)
+      store.setState((state) => ({
+        threads: { ...state.threads, [job.projectId]: job.thread },
+      }));
   }
   async function reconcileProgress(
     projectId: string,
@@ -245,8 +284,8 @@ export function createChatStore() {
     runId: string,
   ) {
     try {
-      const { active } = await window.lure.chat.history(projectId, sessionId);
-      const run = jobs.get(runId)?.thread.run;
+      const { active } = await source.history(projectId, sessionId);
+      const run = jobs.get(runId)?.thread.model.run;
       if (
         run &&
         !run.stopping &&
@@ -259,19 +298,21 @@ export function createChatStore() {
     }
   }
   function subscribe() {
-    return window.lure.chat.subscribe(
+    return source.subscribe(
       ({
         projectId,
         sessionId,
         runId,
         sequence,
         partial,
+        thought,
         records,
+        replacements,
         queued,
         stopping,
       }) => {
         const job = jobs.get(runId);
-        const run = job?.thread.run;
+        const run = job?.thread.model.run;
         if (
           job?.projectId === projectId &&
           job.thread.sessionId === sessionId &&
@@ -279,17 +320,34 @@ export function createChatStore() {
           sequence > run.sequence &&
           !run.stopping
         ) {
+          let next = records ?? run.records;
+          if (replacements) {
+            if (
+              sequence !== run.sequence + 1 ||
+              !next ||
+              replacements.some(([i, item]) => next?.[i]?.id !== item.id)
+            ) {
+              void reconcileProgress(projectId, sessionId, runId);
+              return;
+            }
+            next = next.slice();
+            for (const [i, item] of replacements) next[i] = item;
+          }
           update(runId, {
             run: {
               ...run,
               sequence,
               stopping: !!stopping,
               partial,
-              records: records ?? run.records,
+              thought: thought === undefined ? run.thought : thought,
+              records: next,
               queued: queued ?? run.queued,
             },
           });
-          if (sequence > run.sequence + 1 && (!records || !queued))
+          if (
+            sequence > run.sequence + 1 &&
+            (!records || !queued || thought === undefined)
+          )
             void reconcileProgress(projectId, sessionId, runId);
         }
       },
@@ -303,7 +361,7 @@ export function createChatStore() {
   ) {
     const before = current(projectId);
     const { draft, sessionId, snapshot } = before;
-    if (!snapshot || before.run) return;
+    if (!snapshot || before.model.run) return;
     const continuing = !!options.continueId;
     if (
       continuing &&
@@ -339,8 +397,7 @@ export function createChatStore() {
           .join(''),
       });
     }
-    const thread: Thread = {
-      ...before,
+    patch(projectId, {
       sessionId: id,
       unsaved: false,
       hasBlank: sessionId === null ? false : before.hasBlank,
@@ -355,9 +412,8 @@ export function createChatStore() {
         partial: '',
         stopping: false,
       },
-    };
-    jobs.set(runId, { projectId, thread });
-    patch(projectId, thread);
+    });
+    jobs.set(runId, { projectId, thread: current(projectId) });
     publish();
     return track(
       projectId,
@@ -411,7 +467,7 @@ export function createChatStore() {
           !(await window.lure.chat.list()).some((s) => s.id === id);
         history = unsaved
           ? before?.snapshot
-          : await window.lure.chat.history(projectId, id);
+          : await source.history(projectId, id);
       } catch {
         /* 保留重载入口 */
       }
@@ -452,7 +508,12 @@ export function createChatStore() {
     return execute(projectId, choice, undefined, options);
   }
   async function queue(projectId: string, operation: QueueOperation) {
-    const { run, sessionId, draft, queueing } = current(projectId);
+    const {
+      model: { run },
+      sessionId,
+      draft,
+      queueing,
+    } = current(projectId);
     if (
       !run ||
       !sessionId ||
@@ -487,7 +548,10 @@ export function createChatStore() {
     return execute(projectId, undefined, action);
   }
   async function stop(projectId: string) {
-    const { run, sessionId } = current(projectId);
+    const {
+      model: { run },
+      sessionId,
+    } = current(projectId);
     if (!run || !sessionId || run.stopping) return;
     update(run.id, { run: { ...run, stopping: true } });
     try {
@@ -498,6 +562,7 @@ export function createChatStore() {
   }
   return {
     store,
+    source,
     patch,
     load,
     loadOlder,

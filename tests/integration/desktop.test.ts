@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
+import { conversationChannel } from '../../src/shared/conversation-rpc';
 import { temp } from '../fixtures/temp';
 
 it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', async () => {
@@ -29,7 +30,10 @@ it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', a
       windows.push(this);
     }
   }
-  const ipcMain = { handle: vi.fn(), removeHandler: vi.fn() };
+  const ipcMain = Object.assign(new EventEmitter(), {
+    handle: vi.fn(),
+    removeHandler: vi.fn(),
+  });
   const worker = Object.assign(new EventEmitter(), {
     postMessage: vi.fn((cmd) => {
       if (cmd.type === 'close') worker.emit('exit', 0);
@@ -70,6 +74,22 @@ it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', a
       sender: win.webContents,
       senderFrame: win.webContents.mainFrame,
     };
+    const denied = { close: vi.fn() };
+    ipcMain.emit(conversationChannel, {
+      ...event,
+      senderFrame: { ...event.senderFrame },
+      ports: [denied],
+    });
+    expect(denied.close).toHaveBeenCalledOnce();
+    const port = Object.assign(new EventEmitter(), {
+      close: vi.fn(),
+      postMessage: vi.fn(),
+      start: vi.fn(),
+    });
+    ipcMain.emit(conversationChannel, { ...event, ports: [port] });
+    expect(port.start).toHaveBeenCalledOnce();
+    win.webContents.emit('did-start-navigation');
+    expect(port.close).toHaveBeenCalledOnce();
     const pending = handle(event, {
       requestId: crypto.randomUUID(),
       op: 'system.health',
@@ -83,6 +103,7 @@ it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', a
     await vi.waitFor(() => expect(app.quit).toHaveBeenCalledOnce());
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'close' });
     expect(ipcMain.removeHandler).toHaveBeenCalledOnce();
+    expect(ipcMain.listenerCount(conversationChannel)).toBe(0);
   } finally {
     vi.unstubAllEnvs();
     vi.doUnmock('electron');

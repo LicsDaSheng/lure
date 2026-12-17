@@ -52,11 +52,24 @@ for (const file of files) {
         : undefined;
     if (spec) {
       const id = spec.text ?? '';
+      const conversationRpc =
+        [
+          'src/shared/conversation-rpc.ts',
+          'src/preload/conversation-rpc.ts',
+          'src/main/services/conversation-rpc.ts',
+        ].includes(file) &&
+        [
+          '@earendil-works/chord',
+          '@earendil-works/chord/context',
+          '@earendil-works/chord/json',
+          '@earendil-works/chord/watch',
+        ].includes(id);
       const dest = scopeOf(relative('.', resolve(dirname(file), id)));
       const valid = id.startsWith('.')
         ? [scope, 'shared'].includes(dest) ||
           (scope === 'renderer' && id.endsWith('/assets/logo.svg'))
-        : allowed[scope].includes(id.split('/')[0]) ||
+        : conversationRpc ||
+          allowed[scope].includes(id.split('/')[0]) ||
           (['main', 'agent'].includes(scope) && isBuiltin(id));
       if (!valid) throw Error(`${file} 禁止依赖 ${id}`);
     }

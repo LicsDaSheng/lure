@@ -43,6 +43,7 @@ export class ChatService {
     private models: ModelService,
     private host: Host,
     private notify: (frame: z.infer<typeof chatEvent>) => void,
+    private finish?: (runId: string) => void,
   ) {}
   private async project(projectId: string) {
     const projectRoot = this.projects
@@ -263,6 +264,7 @@ export class ChatService {
       .finally(() => {
         markReady();
         this.jobs.delete(id);
+        if (params) this.finish?.(params.runId);
       });
     this.jobs.set(id, {
       projectId,
@@ -376,6 +378,7 @@ export class ChatService {
       const active = view?.active;
       if (!this.closed && !signal.aborted && active) {
         active.partial = frame.partial;
+        if (frame.thought !== undefined) active.thought = frame.thought;
         if (frame.records) active.records = frame.records;
         if (frame.queued) active.queued = frame.queued;
         this.notify({

@@ -104,8 +104,14 @@ export const toolRecord = z.strictObject({
   truncated: z.boolean().optional(),
 });
 export type ToolRecord = z.infer<typeof toolRecord>;
+const thoughtRecord = z.strictObject({
+  id: z.string(),
+  role: z.literal('thought'),
+  text: z.string().trim().min(1),
+});
 export const chatMessage = z.union([
   toolRecord,
+  thoughtRecord,
   z.strictObject({
     id: z.string(),
     role: z.enum(['user', 'assistant']),
@@ -115,6 +121,8 @@ export const chatMessage = z.union([
 ]);
 export const chatProgress = z.strictObject({
   partial: z.string(),
+  // 增量帧省略表示不变，null 清除当前思考（提交后由 records 接替）。
+  thought: thoughtRecord.extend({ streaming: z.boolean() }).nullish(),
   records: z.array(chatMessage).optional(),
   queued: z.array(queuedMessage).optional(),
 });
@@ -189,6 +197,12 @@ export const chatEvent = chatProgress.extend({
   projectId: z.uuid(),
   runId: z.uuid(),
 });
+export type ChatEvent = z.infer<typeof chatEvent>;
+// The preload replica already has the previous revision. Do not copy every tool through
+// contextBridge for one output change. A shape change or sequence gap uses a full array.
+export type ChatUpdate = ChatEvent & {
+  replacements?: [number, ChatSnapshot['messages'][number]][];
+};
 // 以下类型仅用于主进程与 Agent 之间的私有请求。
 export const chatProvider = z.strictObject({
   kind: providerKind,

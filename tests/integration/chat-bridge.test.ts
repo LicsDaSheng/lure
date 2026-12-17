@@ -10,8 +10,12 @@ import { Projects, Sessions, Settings } from '../../src/main/repositories';
 import { Host } from '../../src/main/runtime/host';
 import { service } from '../../src/main/services';
 import { ChatService } from '../../src/main/services/chat';
+import { ConversationRpc } from '../../src/main/services/conversation-rpc';
 import { ProjectService } from '../../src/main/services/projects';
-import { chatEvents } from '../../src/shared/constants';
+import {
+  conversationChannel,
+  portLink,
+} from '../../src/shared/conversation-rpc';
 import type { Bridge } from '../../src/shared/ipc';
 import { temp } from '../fixtures/temp';
 
@@ -58,13 +62,15 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
   });
   const argv = process.argv;
   const host = new Host(() => worker, vi.fn());
+  const reads = new ConversationRpc();
   const chat = new ChatService(
     root,
     projects,
     sessions,
     models,
     host,
-    (frame) => bus.emit(chatEvents, {}, frame),
+    reads.publish,
+    reads.finish,
   );
   const handle = controller(
     service(
@@ -75,10 +81,27 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       chat,
     ),
   );
+  await reads.start(handle);
+  let disconnect: (() => Promise<void>) | undefined;
   const expose = vi.fn();
   vi.doMock('electron', () => ({
     ipcRenderer: Object.assign(bus, {
-      invoke: (_: string, input: unknown) => handle(true, input),
+      invoke: (_: string, input: { op: string }) => {
+        if (
+          ['chat.history', 'chat.older', 'chat.toolDetail'].includes(input.op)
+        )
+          throw Error('绕过 Chord');
+        return handle(true, input);
+      },
+      postMessage: (channel: string, _: unknown, [port]: [MessagePort]) => {
+        expect(channel).toBe(conversationChannel);
+        reads.accept(
+          portLink(port, (receive, close) => {
+            port.onmessage = (event) => receive(event.data);
+            port.addEventListener('close', close);
+          }),
+        );
+      },
     }),
     contextBridge: { exposeInMainWorld: expose },
   }));
@@ -88,6 +111,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     configurable: true,
   });
   let finish = () => {};
+  let answer = () => {};
   const request = vi.fn<typeof fetch>().mockImplementation(
     async () =>
       new Response(
@@ -101,11 +125,16 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
               );
               stream.close();
             };
-            stream.enqueue(
-              new TextEncoder().encode(
-                `data: ${JSON.stringify({ id: 'fixture', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '正在输出' }, finish_reason: null }] })}\n\n`,
-              ),
-            );
+            const write = (delta: object) =>
+              stream.enqueue(
+                new TextEncoder().encode(
+                  `data: ${JSON.stringify({ id: 'fixture', model: 'fixture', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`,
+                ),
+              );
+            if (request.mock.calls.length === 1) {
+              write({ role: 'assistant', reasoning_content: '检查示例' });
+              answer = () => write({ content: '正在输出' });
+            } else write({ role: 'assistant', content: '正在输出' });
           },
         }),
         { headers: { 'Content-Type': 'text/event-stream' } },
@@ -116,7 +145,8 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     const ready = host.health();
     await import('../../src/agent/index');
     await ready;
-    await import('../../src/preload/index');
+    disconnect = (await import('../../src/preload/index'))
+      .closeConversationClient;
     const api: Bridge = expose.mock.calls[0]?.[1];
     await expect(api.models.usage(providerId)).rejects.toThrow('invalid');
     const deepseek = models.save({
@@ -162,7 +192,25 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     const progress = vi.fn();
     const unsubscribe = api.chat.subscribe(progress);
     const streaming = request.getMockImplementation();
-    const pending = api.chat.send(params);
+    const pending = api.chat.send({ ...params, thinking: 'high' });
+    const thought = {
+      id: expect.any(String),
+      role: 'thought',
+      text: '检查示例',
+    };
+    await vi.waitFor(() =>
+      expect(progress).toHaveBeenCalledWith(
+        expect.objectContaining({
+          partial: '',
+          thought: { ...thought, streaming: true },
+        }),
+      ),
+    );
+    expect((await api.chat.history(id, params.runId)).active?.thought).toEqual({
+      ...thought,
+      streaming: true,
+    });
+    answer();
     await vi.waitFor(() =>
       expect(progress).toHaveBeenCalledWith({
         projectId: id,
@@ -170,6 +218,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         sessionId: params.runId,
         sequence: expect.any(Number),
         partial: '正在输出',
+        thought: { ...thought, streaming: false },
       }),
     );
     await expect(
@@ -184,7 +233,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       stopReason: 'manual',
     });
     unsubscribe();
-    expect(bus.listenerCount(chatEvents)).toBe(0);
+    const received = progress.mock.calls.length;
     const reopened = await api.chat.history(id);
     expect(reopened.messages[0]?.text).toBe('第一问');
     expect(reopened.stopReason).toBe('manual');
@@ -439,6 +488,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       vi.useRealTimers();
     }
     off();
+    expect(progress).toHaveBeenCalledTimes(received);
     sessions.mark(first, 'failed');
     await api.chat.history(id, first);
     expect(sessions.get(id, first)?.status).toBe('ready');
@@ -524,6 +574,8 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     expect(request).toHaveBeenCalledTimes(calls);
   } finally {
     chat.close();
+    await disconnect?.();
+    await reads.close();
     models.close();
     worker.emit('exit');
     db.close();

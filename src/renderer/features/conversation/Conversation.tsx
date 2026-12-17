@@ -1,5 +1,11 @@
 import { ListPlus, Play, Square } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { useStore } from 'zustand';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import {
@@ -9,7 +15,9 @@ import {
   type QueuedMessage,
   type Thinking,
 } from '../../../shared/chat';
+import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
@@ -42,14 +50,31 @@ const labels: Record<Thinking, string> = {
 function choiceKey(choice: Pick<ChatChoice, 'providerId' | 'modelId'>) {
   return JSON.stringify([choice.providerId, choice.modelId]);
 }
+function LiveQueue({
+  model,
+  disabled,
+  withdraw,
+}: {
+  model: ConversationModel;
+  disabled: boolean;
+  withdraw: (id: string) => void;
+}) {
+  const items = useSyncExternalStore(model.queue.subscribe, model.queue.read);
+  return items?.length ? (
+    <MessageQueue items={items} disabled={disabled} withdraw={withdraw} />
+  ) : null;
+}
+
 export function Conversation({
   chat,
+  detail,
   models,
   ready,
   configure,
   ...welcome
 }: ProjectWelcomeProps & {
   chat: ChatStore;
+  detail: TranscriptDetail;
   models?: ModelSnapshot;
   ready: boolean;
   configure: () => void;
@@ -60,13 +85,14 @@ export function Conversation({
     (state) => state.threads[projectId] ?? emptyThread,
   );
   const catalog = useStore(chat.store, (state) => state.catalog);
-  const { draft, run, snapshot, error, choice, sessionId } = thread;
+  const { draft, model, snapshot, error, choice, sessionId } = thread;
+  const { run } = model;
   const loadDetail = useCallback<LoadToolDetail>(
     async (request) => {
       if (!sessionId) throw Error('会话不存在');
-      return window.lure.chat.toolDetail(projectId, sessionId, request);
+      return chat.source.toolDetail(projectId, sessionId, request);
     },
-    [projectId, sessionId],
+    [chat.source, projectId, sessionId],
   );
   const isBlank =
     thread.sessionId === null &&
@@ -181,7 +207,7 @@ export function Conversation({
         onClickCapture={(event) => {
           if (
             event.target instanceof Element &&
-            event.target.closest('.work-entry,.work-activity')
+            event.target.closest('.work-entry,.work-activity,.chat-thought')
           )
             follow.current = false;
         }}
@@ -218,8 +244,8 @@ export function Conversation({
           <Timeline
             key={sessionId}
             loadDetail={loadDetail}
-            messages={snapshot?.messages ?? []}
-            run={run}
+            detail={detail}
+            model={model}
             modelId={choice?.modelId}
           />
         </div>
@@ -325,10 +351,10 @@ export function Conversation({
             兼容网关的思考档位取决于模型支持；关闭时不发送强度参数。
           </p>
         )}
-        {run?.queued?.length ? (
-          <MessageQueue
+        {run ? (
+          <LiveQueue
             key={run.id}
-            items={run.queued}
+            model={model}
             disabled={!canQueue}
             withdraw={(id) =>
               void chat.queue(projectId, { mode: 'withdraw', id })

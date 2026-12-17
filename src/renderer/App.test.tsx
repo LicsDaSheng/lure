@@ -9,11 +9,22 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Bridge } from '../shared/ipc';
+import type { Bridge, Preferences } from '../shared/ipc';
 import type { ModelSnapshot } from '../shared/models';
 import { App } from './App';
 
 afterEach(cleanup);
+
+function settingsBridge(): Bridge['settings'] {
+  let saved: Preferences = { theme: 'light', transcriptDetail: 1 };
+  return {
+    get: async () => saved,
+    update: async (patch) => {
+      saved = { ...saved, ...patch };
+      return saved;
+    },
+  };
+}
 
 const proxyBridge: Bridge['proxy'] = {
   get: async () => ({
@@ -77,10 +88,7 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
     chat: chatBridge(),
     projects: projectBridge,
     models: modelBridge(),
-    settings: {
-      get: async () => ({ theme: 'light' }),
-      update: async (params) => params,
-    },
+    settings: settingsBridge(),
     system: {
       health: async () => {
         throw Error();
@@ -107,7 +115,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
     projects: projectBridge,
     models: modelBridge(),
     settings: {
-      get: async () => ({ theme: 'dark' }),
+      get: async () => ({ theme: 'dark', transcriptDetail: 2 }),
       update: async () => {
         throw Error();
       },
@@ -142,6 +150,10 @@ it('断线提示可重试，保存失败不更改主题', async () => {
   fireEvent.click(screen.getByRole('switch'));
   await screen.findByRole('alert');
   expect(document.documentElement.dataset.theme).toBe('dark');
+  const detail = screen.getByLabelText('对话详细程度') as HTMLSelectElement;
+  fireEvent.change(detail, { target: { value: '4' } });
+  await waitFor(() => expect(detail.disabled).toBe(false));
+  expect(detail.value).toBe('2');
   view.unmount();
 });
 
@@ -151,10 +163,7 @@ it('无提供商直接进入模型设置；返回工作区后可从右侧菜单�
     chat: chatBridge(),
     projects: projectBridge,
     models: modelBridge([]),
-    settings: {
-      get: async () => ({ theme: 'light' }),
-      update: async (params) => params,
-    },
+    settings: settingsBridge(),
     system: { health: async () => ({ agent: true, main: true }) },
     agent: { subscribe: () => () => {} },
   };
@@ -210,10 +219,7 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
     chat: chatBridge(),
     projects: { ...projectBridge, open },
     models: modelBridge(),
-    settings: {
-      get: async () => ({ theme: 'light' }),
-      update: async (params) => params,
-    },
+    settings: settingsBridge(),
     system: { health: async () => ({ main: true, agent: true }) },
     agent: { subscribe: () => () => {} },
   };
@@ -264,10 +270,7 @@ it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢�
       setStatus,
     },
     models: modelBridge(),
-    settings: {
-      get: async () => ({ theme: 'light' }),
-      update: async (params) => params,
-    },
+    settings: settingsBridge(),
     system: { health: async () => ({ main: true, agent: true }) },
     agent: { subscribe: () => () => {} },
   };
@@ -332,10 +335,7 @@ it('侧栏仅在生成期间显示带读屏名称的图标，不修改对话标�
     chat,
     projects: { ...projectBridge, list: async () => [project] },
     models: modelBridge(),
-    settings: {
-      get: async () => ({ theme: 'light' }),
-      update: async (params) => params,
-    },
+    settings: settingsBridge(),
     system: { health: async () => ({ main: true, agent: true }) },
     agent: { subscribe: () => () => {} },
   };
@@ -365,6 +365,11 @@ async function renderTwoProjects() {
     state: 'idle',
     messages: [
       {
+        id: 'thought',
+        role: 'thought',
+        text: projectId === 'a' ? '分析甲' : '分析乙',
+      },
+      {
         id: '1',
         role: 'assistant',
         text: projectId === 'a' ? '回答甲' : '回答乙',
@@ -377,10 +382,7 @@ async function renderTwoProjects() {
     chat,
     projects: { ...projectBridge, list: async () => projects },
     models: modelBridge(),
-    settings: {
-      get: async () => ({ theme: 'light' }),
-      update: async (params) => params,
-    },
+    settings: settingsBridge(),
     system: { health: async () => ({ main: true, agent: true }) },
     agent: { subscribe: () => () => {} },
   };
@@ -396,6 +398,24 @@ async function renderTwoProjects() {
     second: sidebar.getByRole('button', { name: '项目乙' }),
   };
 }
+
+it('通用设置默认一档，调整后已有对话立即按新档位显示，不重载历史', async () => {
+  const { history } = await renderTwoProjects();
+  expect(screen.queryByText('分析甲')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  const detail = screen.getByLabelText('对话详细程度') as HTMLSelectElement;
+  expect(detail.value).toBe('1');
+  expect(detail.options).toHaveLength(4);
+  fireEvent.change(detail, { target: { value: '4' } });
+  await waitFor(() => expect(detail.value).toBe('4'));
+  fireEvent.click(screen.getByRole('switch'));
+  await waitFor(() => expect(detail.disabled).toBe(false));
+  expect(detail.value).toBe('4');
+  fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
+  await screen.findByText('分析甲');
+  expect(screen.getByText('回答甲')).toBeDefined();
+  expect(history).toHaveBeenCalledOnce();
+});
 
 it('点击其他项目只切换列表，点击具体对话才切换右侧内容', async () => {
   const { sidebar, history, second } = await renderTwoProjects();
@@ -464,10 +484,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
     chat,
     projects: { ...projectBridge, list: async () => [project] },
     models: modelBridge(),
-    settings: {
-      get: async () => ({ theme: 'light' }),
-      update: async (params) => params,
-    },
+    settings: settingsBridge(),
     system: { health: async () => ({ main: true, agent: true }) },
     agent: { subscribe: () => () => {} },
   };

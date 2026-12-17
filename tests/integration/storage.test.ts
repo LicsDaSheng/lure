@@ -10,7 +10,8 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
   const db = openApp(dir);
   try {
     const s = new Settings(db);
-    expect(s.get()).toEqual({ theme: 'light' });
+    expect(s.get()).toEqual({ theme: 'light', transcriptDetail: 1 });
+    s.update({ transcriptDetail: 4 });
     s.update({ theme: 'dark' });
     const projects = new Projects(db);
     const sessions = new Sessions(db);
@@ -28,13 +29,16 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
   }
   const reopened = openApp(dir);
   try {
-    expect(new Settings(reopened).get()).toEqual({ theme: 'dark' });
+    expect(new Settings(reopened).get()).toEqual({
+      theme: 'dark',
+      transcriptDetail: 4,
+    });
     expect(new Sessions(reopened).get('a', 'sid')?.stopReason).toBe(
       'heartbeat_timeout',
     );
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(5);
+    ).toHaveLength(6);
   } finally {
     reopened.close();
   }
@@ -53,7 +57,7 @@ test('迁移失败回滚', () => {
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(6,0)');
+  db.exec('INSERT INTO schema_migrations VALUES(7,0)');
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });
@@ -68,7 +72,7 @@ test('从初版库原地升级模型管理，只新增三张模型表', async ()
       .prepare('INSERT INTO projects VALUES(?,?,?,?,?)')
       .run('old', dir, '原项目', 0, 1);
     new Sessions(original).create('session', 'old', '旧对话');
-    new Settings(original).update({ theme: 'dark' });
+    original.exec("UPDATE settings SET theme='dark' WHERE id=1");
   } finally {
     original.close();
   }
@@ -90,7 +94,10 @@ test('从初版库原地升级模型管理，只新增三张模型表', async ()
       'sessions',
       'settings',
     ]);
-    expect(new Settings(db).get()).toEqual({ theme: 'dark' });
+    expect(new Settings(db).get()).toEqual({
+      theme: 'dark',
+      transcriptDetail: 1,
+    });
     expect(new Projects(db).list()).toEqual([
       { id: 'old', path: dir, name: '原项目' },
     ]);

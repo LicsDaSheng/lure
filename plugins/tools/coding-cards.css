@@ -63,11 +63,11 @@
   padding: 0 0 0 16px;
   border-left: 1px solid var(--border);
 }
-.work-steps li {
+.work-steps > li {
   position: relative;
   min-width: 0;
 }
-.work-steps li::before {
+.work-steps > li::before {
   content: "";
   position: absolute;
   left: -20px;
@@ -78,13 +78,13 @@
   background: var(--subtle-foreground);
   box-shadow: 0 0 0 3px var(--content);
 }
-.work-steps li:has([data-status="failed"])::before {
+.work-steps > li:has([data-status="failed"])::before {
   background: var(--error);
 }
-.work-steps li:has([data-status="success"])::before {
+.work-steps > li:has([data-status="success"])::before {
   background: var(--success);
 }
-.work-steps li:has([data-status="running"])::before {
+.work-steps > li:has([data-status="running"])::before {
   background: var(--info);
 }
 .work-steps .work-entry {
@@ -98,7 +98,7 @@
     padding-left: 10px;
     margin-left: 7px;
   }
-  .work-steps li::before {
+  .work-steps > li::before {
     left: -14px;
   }
   .work-activity-toggle {

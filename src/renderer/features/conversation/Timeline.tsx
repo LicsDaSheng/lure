@@ -1,16 +1,19 @@
-import { memo } from 'react';
+import { memo, useMemo, useSyncExternalStore } from 'react';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
-import { ToolActivity, ToolResult } from '../../../../plugins/tools/web';
-import type { ActiveRun, ChatSnapshot, ToolRecord } from '../../../shared/chat';
-import { Markdown } from './Markdown';
+import type { TranscriptDetail } from '../../../shared/ipc';
+import { Activity } from './Activity';
+import type { ConversationModel, Layout, Row } from './conversation-model';
+import { MessageRow } from './MessageRow';
 
-type Message = ChatSnapshot['messages'][number];
-type TextMessage = Exclude<Message, ToolRecord>;
-// Only adjacent calls form an activity. Never move a call across an answer or user input.
-function rows(turn: Message[]) {
-  const items: (TextMessage | ToolRecord[])[] = [];
+// Only the last committed text can be a final answer. Group within a user turn, never across one.
+function rows(turn: Row[], detail: TranscriptDetail) {
+  const items: (Row | Row[])[] = [];
   for (const message of turn) {
-    if (message.role !== 'tool') items.push(message);
+    const grouped =
+      (message.role === 'tool' && detail < 4) ||
+      (message.role === 'thought' && detail <= 2) ||
+      (message.role === 'assistant' && detail === 1 && message !== turn.at(-1));
+    if (!grouped) items.push(message);
     else {
       const previous = items.at(-1);
       if (Array.isArray(previous)) previous.push(message);
@@ -19,103 +22,120 @@ function rows(turn: Message[]) {
   }
   return items;
 }
-const Entry = memo(function Entry({ message }: { message: TextMessage }) {
-  const user = message.role === 'user';
-  return (
-    <article
-      data-message-id={message.id}
-      className={user ? 'chat-user-message' : 'chat-answer'}
-      aria-label={user ? '你的消息' : '助手回复'}
-    >
-      <h3 className="sr-only">{user ? '你' : (message.modelId ?? '助手')}</h3>
-      {user ? (
-        <div className="chat-user-bubble">{message.text}</div>
-      ) : (
-        <Markdown text={message.text} />
-      )}
-    </article>
-  );
-});
 
-function progressLabel(run: ActiveRun) {
+function progressLabel(run: Layout) {
   if (run.stopping) return '正在停止…';
   if (run.action === 'discard') return '正在放弃任务…';
   if (run.action === 'resume') return '正在恢复…';
   return '正在生成…';
 }
 
-export const Timeline = memo(function Timeline({
-  loadDetail,
-  messages,
-  run,
-  modelId,
-}: {
+type Options = {
   loadDetail?: LoadToolDetail;
-  messages: Message[];
-  run?: ActiveRun;
+  detail: TranscriptDetail;
   modelId?: string;
-}) {
-  const turns: Message[][] = [];
-  function append(message: Message) {
-    // 截断的历史可能从工具记录或回复开始，恢复任务也不重复插入用户消息。
-    const last = turns.at(-1);
-    if (!last || message.role === 'user') turns.push([message]);
-    else last.push(message);
-  }
-  for (const message of messages) append(message);
-  if (run) {
-    if (!run.action && run.text)
-      append({ id: `user:${run.id}`, role: 'user', text: run.text });
-    for (const record of run.records ?? []) append(record);
-    if (run.partial)
-      append({
-        id: `answer:${run.id}`,
-        role: 'assistant',
-        text: run.partial,
-        modelId,
-      });
-  }
-  const executing =
-    !run?.stopping &&
-    !run?.action &&
-    run?.records?.some(
-      (item) =>
-        item.role === 'tool' &&
-        (item.status === 'pending' || item.status === 'running'),
-    );
+};
+const Turn = memo(function Turn({
+  turn,
+  index,
+  detail,
+  live,
+  loadDetail,
+  modelId,
+}: Options & { turn: Row[]; index: number; live?: Layout }) {
+  const items = useMemo(() => rows(turn, detail), [turn, detail]);
+  return (
+    <section className="chat-turn" aria-label={`第 ${index + 1} 轮对话`}>
+      {items.map((item) =>
+        Array.isArray(item) ? (
+          <Activity
+            key={item[0]?.id}
+            steps={item}
+            load={loadDetail}
+            liveLabel={
+              live?.thinking && item.at(-1)?.id === live.thinking
+                ? '正在思考…'
+                : live?.answering && detail === 1 && item.at(-1) === turn.at(-1)
+                  ? progressLabel(live)
+                  : undefined
+            }
+          />
+        ) : (
+          <MessageRow
+            key={item.id}
+            row={item}
+            load={loadDetail}
+            streaming={live?.thinking === item.id}
+            expanded={detail === 4}
+            modelId={live?.answering === item.id ? modelId : undefined}
+          />
+        ),
+      )}
+      {!live &&
+        turn.map(
+          (item) =>
+            item.role === 'tool' && (
+              <MessageRow
+                key={`result:${item.id}`}
+                row={item}
+                load={loadDetail}
+                result
+              />
+            ),
+        )}
+    </section>
+  );
+});
+
+export const Timeline = memo(function Timeline({
+  model,
+  detail = 1,
+  loadDetail,
+  modelId,
+}: Partial<Options> & { model: ConversationModel }) {
+  const layout = useSyncExternalStore(
+    model.layout.subscribe,
+    model.layout.read,
+  );
+  // At detail 1 a partial text may still turn out to be an intermediate note.
+  const turns = useMemo(() => {
+    if (detail !== 1 || !layout.answering) return layout.turns;
+    const visible = layout.turns.slice();
+    const last = visible.pop()?.slice(0, -1);
+    if (last?.length) visible.push(last);
+    return visible;
+  }, [layout, detail]);
+  const tail = turns.at(-1)?.at(-1);
+  const generating = detail === 1 && !!layout.answering;
+  const generatingInActivity =
+    generating && (tail?.role === 'thought' || tail?.role === 'tool');
   return (
     <div className="chat-timeline">
       {turns.map((turn, index) => (
-        <section
-          key={turn.find((item) => item.role === 'tool')?.id ?? turn[0]?.id}
-          className="chat-turn"
-          aria-label={`第 ${index + 1} 轮对话`}
-        >
-          {rows(turn).map((item) =>
-            Array.isArray(item) ? (
-              <ToolActivity key={item[0]?.id} steps={item} load={loadDetail} />
-            ) : (
-              <Entry key={item.id} message={item} />
-            ),
-          )}
-          {(!run || index < turns.length - 1) &&
-            turn.map(
-              (item) =>
-                item.role === 'tool' && (
-                  <ToolResult
-                    key={`result:${item.id}`}
-                    message={item}
-                    load={loadDetail}
-                  />
-                ),
-            )}
-        </section>
+        <Turn
+          key={
+            turn.find((item) => item.role === 'tool' || item.role === 'thought')
+              ?.id ?? turn[0]?.id
+          }
+          turn={turn}
+          index={index}
+          detail={detail}
+          loadDetail={loadDetail}
+          modelId={modelId}
+          live={
+            layout.running && index === turns.length - 1 ? layout : undefined
+          }
+        />
       ))}
-      {run && !run.partial && !executing && (
-        <p className="chat-progress" role="status">
-          {progressLabel(run)}
-        </p>
-      )}
+      {layout.running &&
+        (!layout.answering || generating) &&
+        !generatingInActivity &&
+        !layout.executing &&
+        !layout.thinking && (
+          <p className="chat-progress" role="status">
+            {progressLabel(layout)}
+          </p>
+        )}
     </div>
   );
 });

@@ -52,6 +52,10 @@ button:disabled {cursor:wait}
 .settings-section-heading p { margin-top: 4px; }
 .settings-general .settings-section-heading { padding: 20px; border-bottom: 1px solid var(--divider); }
 .settings-general h3 { font-weight: 600; }
+.settings-detail { flex-wrap: wrap; }
+.settings-detail .grow { flex: 1 1 200px; }
+.settings-detail select { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 14px; background: var(--content); color: var(--foreground); }
+.settings-detail select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .settings-message { padding: 0 20px 16px; }
 
 .proxy-settings { border-top: 1px solid var(--divider); }

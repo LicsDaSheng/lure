@@ -16,7 +16,9 @@ class Repository {
 export class Settings extends Repository {
   get() {
     return preferences.parse(
-      this.db.prepare('SELECT theme FROM settings WHERE id=1').get(),
+      this.db
+        .prepare('SELECT theme,transcriptDetail FROM settings WHERE id=1')
+        .get(),
     );
   }
   proxy(): ProxySettings {
@@ -39,8 +41,12 @@ export class Settings extends Repository {
       .run(+enabled, httpProxy || null, httpsProxy || null, noProxy);
     if (!result.changes) throw Error('设置写入失败');
   }
-  update(value: Preferences) {
-    this.db.prepare('UPDATE settings SET theme=? WHERE id=1').run(value.theme);
+  update(value: Partial<Preferences>) {
+    this.db
+      .prepare(
+        'UPDATE settings SET theme=coalesce(?,theme),transcriptDetail=coalesce(?,transcriptDetail) WHERE id=1',
+      )
+      .run(value.theme ?? null, value.transcriptDetail ?? null);
     return this.get();
   }
 }

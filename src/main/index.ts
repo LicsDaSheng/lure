@@ -10,7 +10,8 @@ import {
   session,
   utilityProcess,
 } from 'electron';
-import { channel, chatEvents, events, modelEvents } from '../shared/constants';
+import { channel, events, modelEvents } from '../shared/constants';
+import { conversationChannel, portLink } from '../shared/conversation-rpc';
 import { openApp } from './database';
 import { controller } from './ipc/controller';
 import { desktopModels } from './models/desktop';
@@ -19,11 +20,12 @@ import { Host } from './runtime/host';
 import { authorized, entryUrl } from './security/origin';
 import { service } from './services';
 import { ChatService } from './services/chat';
+import { ConversationRpc } from './services/conversation-rpc';
 import { ProjectService } from './services/projects';
 import { ProxyService } from './services/proxy';
 import { createWindow } from './windows';
 
-function start() {
+async function start() {
   const test = process.env.NODE_ENV === 'test' && process.env.LURE_TEST_ROOT;
   const root = test || join(homedir(), app.isPackaged ? '.lure' : '.lure-dev');
   const db = openApp(root);
@@ -107,19 +109,51 @@ function start() {
       ? null
       : (result.filePaths[0] ?? null);
   });
+  const reads = new ConversationRpc();
   const chat = new ChatService(
     root,
     new Projects(db),
     new Sessions(db),
     models,
     host,
-    (frame) => {
-      if (win && !win.isDestroyed()) win.webContents.send(chatEvents, frame);
-    },
+    reads.publish,
+    reads.finish,
   );
   const handle = controller(
     service(settings, host, models, projects, chat, proxy),
   );
+  await reads.start(handle);
+  ipcMain.on(conversationChannel, (event) => {
+    const [port] = event.ports;
+    if (
+      !port ||
+      event.ports.length !== 1 ||
+      quitting ||
+      !authorized(event, win, url)
+    ) {
+      for (const p of event.ports) p.close();
+      return;
+    }
+    const sender = event.sender;
+    // The grant belongs to this document, not to whatever it navigates to next.
+    const revoke = () => link.close();
+    const link = portLink(
+      port,
+      (receive, close) => {
+        port.on('message', (event) => receive(event.data));
+        port.once('close', close);
+      },
+      () => {
+        sender.removeListener('did-start-navigation', revoke);
+        sender.removeListener('render-process-gone', revoke);
+        sender.removeListener('destroyed', revoke);
+      },
+    );
+    sender.once('did-start-navigation', revoke);
+    sender.once('render-process-gone', revoke);
+    sender.once('destroyed', revoke);
+    reads.accept(link);
+  });
   ipcMain.handle(channel, (event, raw) =>
     handle(!quitting && authorized(event, win, url), raw),
   );
@@ -149,11 +183,12 @@ function start() {
     event.preventDefault();
     quitting = true;
     ipcMain.removeHandler(channel);
+    ipcMain.removeAllListeners(conversationChannel);
     proxy.close();
     chat.close();
     models.close();
     projects.close();
-    void host.close().finally(() => {
+    void Promise.allSettled([host.close(), reads.close()]).finally(() => {
       db.close();
       app.quit();
     });

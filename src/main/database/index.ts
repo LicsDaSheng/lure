@@ -6,6 +6,7 @@ import { modelManagement } from './migrations/002';
 import { networkProxy } from './migrations/003';
 import { projectArchive } from './migrations/004';
 import { sessionStopReason } from './migrations/005';
+import { transcriptDetail } from './migrations/006';
 export function transaction<T>(db: DatabaseSync, work: () => T) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -25,6 +26,7 @@ export function migrate(
     networkProxy,
     projectArchive,
     sessionStopReason,
+    transcriptDetail,
   ],
 ) {
   transaction(db, () => {

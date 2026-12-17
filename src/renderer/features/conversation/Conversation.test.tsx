@@ -9,7 +9,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { Bridge } from '../../../shared/ipc';
+import type { Bridge, TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import { Conversation } from './Conversation';
 import { createChatStore } from './store';
@@ -42,6 +42,7 @@ function setup(
     state: 'not-repository',
   }),
   providers = models.providers,
+  detail: TranscriptDetail = 4,
 ) {
   const projectId = crypto.randomUUID();
   const usage = vi.fn<Bridge['models']['usage']>().mockResolvedValue({
@@ -87,6 +88,7 @@ function setup(
       onAdd={vi.fn()}
       adding={false}
       chat={chat}
+      detail={detail}
       models={{ ...models, providers }}
       ready
       configure={() => {}}
@@ -334,6 +336,67 @@ test('切换项目后保留输入草稿；过期帧不串入新项目，停止�
   );
 });
 
+test('三档思考自动展开，正文开始时收起，增量不打断手动开合，提交后不重复', async () => {
+  const { projectId, send, emit } = setup(undefined, undefined, 3);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  send.mockReturnValue(new Promise(() => {}));
+  fireEvent.change(screen.getByLabelText('模型'), {
+    target: { value: JSON.stringify([providerId, 'first']) },
+  });
+  const input = screen.getByLabelText('消息');
+  fireEvent.change(input, { target: { value: '原始请求' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  const runId = send.mock.calls[0]?.[0].runId ?? '';
+  const target = { projectId, sessionId: runId, runId, partial: '' };
+  const thought = {
+    id: 'thought:123',
+    role: 'thought' as const,
+    text: '查看示例',
+  };
+  act(() =>
+    emit({ ...target, sequence: 1, thought: { ...thought, streaming: true } }),
+  );
+  const button = screen.getByRole('button', { name: /正在思考/ });
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByText(thought.text)).toBeDefined();
+  expect(screen.queryByText('正在生成…')).toBeNull();
+  fireEvent.click(button);
+  const latest = { ...thought, text: '查看示例 <b>纯文本</b>' };
+  act(() =>
+    emit({ ...target, sequence: 2, thought: { ...latest, streaming: true } }),
+  );
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(button);
+  expect(screen.getByText(latest.text)).toBeDefined();
+  act(() =>
+    emit({
+      ...target,
+      sequence: 3,
+      partial: '回答',
+      thought: { ...latest, streaming: false },
+    }),
+  );
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(button.textContent).toMatch(/思考过程.*秒/);
+  expect(screen.queryByText(latest.text)).toBeNull();
+  fireEvent.click(button);
+  act(() => emit({ ...target, sequence: 4, partial: '回答完成' }));
+  expect(screen.getByText(latest.text)).toBeDefined();
+  act(() =>
+    emit({
+      ...target,
+      sequence: 5,
+      thought: null,
+      records: [latest, { id: 'a', role: 'assistant', text: '回答完成' }],
+    }),
+  );
+  expect(screen.getAllByLabelText('模型思考')).toHaveLength(1);
+  expect(screen.getByText(latest.text)).toBeDefined();
+  expect(screen.getByLabelText('助手回复').textContent).not.toContain(
+    latest.text,
+  );
+});
+
 test('生成中可以继续输入，补充消息按当前运行发送，保留独立停止和会话草稿', async () => {
   const { chat, projectId, send, queue, emit } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
@@ -493,7 +556,59 @@ test('后续执行仅在运行中可用，按模式展示、展开、跨会话�
   expect(send).toHaveBeenCalledOnce();
 });
 
-test('默认展示工具状态、受限预览和最终结果', async () => {
+test('只更新目标工具的输出，错误的增量基线触发只读核对，不广播全局状态', async () => {
+  const { projectId, send, emit, chat } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  send.mockReturnValue(new Promise(() => {}));
+  act(() => {
+    chat.patch(projectId, { draft: '执行' });
+    void chat.send(projectId, {
+      providerId,
+      modelId: 'first',
+      thinking: 'off',
+    });
+  });
+  const runId = send.mock.calls[0]?.[0].runId ?? '';
+  const event = { projectId, sessionId: runId, runId, partial: '' };
+  const command = {
+    id: 'a',
+    name: 'bash',
+    role: 'tool',
+    status: 'running',
+    path: 'ls',
+    text: '正在执行',
+    preview: 'one',
+  } as const;
+  act(() =>
+    emit({
+      ...event,
+      sequence: 1,
+      records: [command, { ...command, id: 'b', path: 'pwd' }],
+    }),
+  );
+  const render = vi.fn();
+  const detach = chat.store.subscribe(render);
+  const model = chat.store.getState().threads[projectId]?.model;
+  const other = model?.row('b')?.content.read();
+  const history = vi.spyOn(window.lure.chat, 'history');
+  act(() =>
+    emit({
+      ...event,
+      sequence: 2,
+      replacements: [[0, { ...command, preview: 'two', description: 'two' }]],
+    }),
+  );
+  expect(screen.getByText('two')).toBeDefined();
+  expect(model?.row('b')?.content.read()).toBe(other);
+  expect(render).not.toHaveBeenCalled();
+  act(() => emit({ ...event, sequence: 3, replacements: [[1, command]] }));
+  expect(history).toHaveBeenCalledWith(projectId, runId);
+  expect(model?.row('b')?.content.read()).toBe(other);
+  expect(send).toHaveBeenCalledOnce();
+  detach();
+});
+
+test('四档逐项展示工具状态、受限预览和最终结果', async () => {
   const { projectId, send, emit } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
   expect(screen.queryByRole('button', { name: '项目读写' })).toBeNull();
@@ -586,14 +701,16 @@ test('同项目切换时保留两个运行，后台输出与终态只更新对�
       runId,
       partial: '甲输出',
     });
-    expect(chat.store.getState().threads[projectId]?.run?.partial).toBe('');
+    expect(chat.store.getState().threads[projectId]?.model.run?.partial).toBe(
+      '',
+    );
     await chat.selectSession(projectId, first ?? null);
-    expect(chat.store.getState().threads[projectId]?.run?.partial).toBe(
+    expect(chat.store.getState().threads[projectId]?.model.run?.partial).toBe(
       '甲输出',
     );
     b.resolve({ state: 'idle', messages: [], truncated: false });
     await b.promise;
-    expect(chat.store.getState().threads[projectId]?.run?.id).toBe(runId);
+    expect(chat.store.getState().threads[projectId]?.model.run?.id).toBe(runId);
     a.resolve({ state: 'idle', messages: [], truncated: false });
     await a.promise;
   });

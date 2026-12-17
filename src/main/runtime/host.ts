@@ -252,6 +252,7 @@ export class Host {
       let stopping: StopRequest | undefined;
       let ready = false;
       let partial = '';
+      let thought: ChatProgress['thought'];
       let records: ChatProgress['records'] = [];
       const clear = () => {
         clearTimeout(timer);
@@ -333,13 +334,17 @@ export class Host {
           } else if (frame.type === 'chat-progress') {
             if (
               frame.partial !== partial ||
+              (frame.thought !== undefined &&
+                !isDeepStrictEqual(thought, frame.thought)) ||
               (frame.records && !isDeepStrictEqual(records, frame.records))
             )
               watch?.progress();
             partial = frame.partial;
+            if (frame.thought !== undefined) thought = frame.thought;
             records = frame.records ?? records;
             progress?.({
               partial,
+              ...(frame.thought !== undefined && { thought: frame.thought }),
               ...(frame.records && { records: frame.records }),
               ...(frame.queued && { queued: frame.queued }),
             });

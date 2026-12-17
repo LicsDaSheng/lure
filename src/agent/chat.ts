@@ -35,7 +35,7 @@ import {
 } from '../shared/chat';
 import type { RunActivity } from './activity';
 import { openHarness } from './sessions';
-import { outputTail, projectEntries } from './transcript';
+import { outputTail, projectEntries, thoughtOf } from './transcript';
 
 const codex = openaiCodexProvider();
 const deepseek = deepseekProvider();
@@ -326,17 +326,31 @@ async function watchProgress(
 ) {
   const watch = await root.watch(ctx, { min: 100, max: 200 });
   let previousPartial = '';
+  let previousThought: ChatProgress['thought'];
   let previousRecords = '[]';
   let previousProjection = '';
   let previousQueue = '[]';
   watch.start(async (call) => {
     if (call.kind !== 'value' || signal.aborted) return;
     const live = call.value.docs['pi.live'] as LiveState | undefined;
-    const partial = live?.generation?.message?.content
-      ?.map((part) => (part.type === 'text' ? part.text : ''))
-      .join('');
     if (!live?.run) return;
     activity?.observe(live);
+    const answer = live.generation?.message;
+    const partial =
+      answer?.content
+        .map((part) => (part.type === 'text' ? part.text : ''))
+        .join('') ?? '';
+    const visible = answer && thoughtOf(answer);
+    const last = answer?.content.at(-1);
+    const thought = visible && {
+      ...visible,
+      streaming: last?.type === 'thinking' && !last.redacted,
+    };
+    // 正文流式输出时不反复传输已经完成的思考文本。
+    const thoughtChanged =
+      thought?.id !== previousThought?.id ||
+      thought?.text !== previousThought?.text ||
+      thought?.streaming !== previousThought?.streaming;
     const inbox = call.value.docs['pi.inbox'] as InboxState | undefined;
     const queued = (inbox?.items ?? []).flatMap((item) =>
       item.mode !== 'write' && typeof item.content === 'string'
@@ -371,12 +385,19 @@ async function watchProgress(
       previousRecords = key;
       previousProjection = projection;
     }
-    if (!records && !queueChanged && (partial ?? '') === previousPartial)
+    if (
+      !records &&
+      !queueChanged &&
+      !thoughtChanged &&
+      partial === previousPartial
+    )
       return;
-    previousPartial = partial ?? '';
+    previousPartial = partial;
+    previousThought = thought;
     previousQueue = queueKey;
     progress({
-      partial: previousPartial,
+      partial,
+      ...(thoughtChanged && { thought: thought ?? null }),
       ...(records && { records }),
       ...(queueChanged && { queued }),
     });

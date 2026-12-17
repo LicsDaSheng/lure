@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { temp } from '../fixtures/temp';
 
-test('沙箱、离线 Agent、主题持久化与正常退出', async () => {
+test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退出', async () => {
   const dir = temp();
   const executablePath = process.env.LURE_BINARY;
   for (const initial of ['light', 'dark']) {
@@ -55,11 +55,20 @@ test('沙箱、离线 Agent、主题持久化与正常退出', async () => {
         await expect(
           page.getByRole('heading', { name: '通用设置' }),
         ).toBeVisible();
+        const detail = page.getByRole('combobox', { name: '对话详细程度' });
+        await expect(detail).toHaveValue('1');
+        await detail.selectOption('4');
+        await expect(detail).toHaveValue('4');
         await page.getByRole('switch').click();
         await expect(page.locator('html')).toHaveAttribute(
           'data-theme',
           'dark',
         );
+      } else {
+        await page.getByRole('button', { name: '设置', exact: true }).click();
+        await expect(
+          page.getByRole('combobox', { name: '对话详细程度' }),
+        ).toHaveValue('4');
       }
       activePid = await app.evaluate(
         ({ app }) =>
@@ -461,6 +470,11 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.getByLabel('API Key').fill('fixture-chat');
       await page.getByLabel('模型 ID（每行一个）').fill('chat-a\nchat-b');
       await page.getByRole('button', { name: '保存配置' }).click();
+      await page.getByRole('button', { name: '通用设置' }).click();
+      const detail = page.getByRole('combobox', { name: '对话详细程度' });
+      await expect(detail).toHaveValue('1');
+      await detail.selectOption('2');
+      await expect(detail).toHaveValue('2');
       await page.getByRole('button', { name: '返回工作区' }).click();
       await page.getByRole('button', { name: '新增项目' }).click();
       const input = page.getByRole('textbox', { name: '消息' });

@@ -8,7 +8,8 @@ import {
   type SettingsSection,
 } from './features/settings/SettingsPage';
 export function App() {
-  const [theme, setTheme] = useState<Preferences['theme']>();
+  const [preferences, setPreferences] = useState<Preferences>();
+  const theme = preferences?.theme;
   const [saving, save] = useState(false);
   const [failed, fail] = useState(false);
   const [status, setStatus] = useState('正在验证');
@@ -39,10 +40,10 @@ export function App() {
   useEffect(() => {
     window.lure.settings
       .get()
-      .then((p) => setTheme(p.theme))
+      .then(setPreferences)
       .catch(() => {
         fail(true);
-        setTheme('light');
+        setPreferences({ theme: 'light', transcriptDetail: 1 });
       });
   }, []);
   useEffect(() => {
@@ -68,13 +69,10 @@ export function App() {
       off();
     };
   }, [attempt]);
-  async function change(dark: boolean) {
+  async function change(patch: Partial<Preferences>) {
     save(true);
     try {
-      const pref = await window.lure.settings.update({
-        theme: dark ? 'dark' : 'light',
-      });
-      setTheme(pref.theme);
+      setPreferences(await window.lure.settings.update(patch));
       fail(false);
     } catch {
       fail(true);
@@ -89,7 +87,7 @@ export function App() {
         select={navigate}
         leave={() => navigate('home')}
         models={models}
-        theme={theme}
+        preferences={preferences}
         saving={saving}
         failed={failed}
         change={change}
@@ -100,6 +98,7 @@ export function App() {
     <Workspace
       loadingConfiguration={!page && !models.loadError}
       selected={selectedProject}
+      detail={preferences?.transcriptDetail ?? 1}
       chat={chat}
       models={models.data}
       openModels={() => navigate('models')}
