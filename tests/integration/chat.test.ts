@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { zstdDecompressSync } from 'node:zlib';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { expect, test, vi } from 'vitest';
 import { readChat, readOlder, sendChat } from '../../src/agent/chat';
@@ -221,12 +222,17 @@ test('DeepSeek 仅允许 SDK 档位，网关失败时不重复发请求或把服
   }
 });
 
-test('Codex 使用已授权凭据和选择的模型调用 Responses 接口', async () => {
+test('Codex 使用已授权凭据和选择的模型向 Responses 接口提交图文', async () => {
   const { capabilities } = await import('../../src/agent/chat');
   const model = capabilities().levels.find(
-    (item) => item.kind === 'openai_codex' && item.levels.includes('high'),
+    (item) =>
+      item.kind === 'openai_codex' &&
+      item.vision &&
+      item.levels.includes('high'),
   );
   if (!model) throw Error('缺少 Codex 目录');
+  const data =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   const access = `fixture.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'account-fixture' } })).toString('base64url')}.fixture`;
   const request = vi
     .fn<typeof fetch>()
@@ -254,6 +260,7 @@ test('Codex 使用已授权凭据和选择的模型调用 Responses 接口', asy
         },
         modelId: model.modelId,
         text: '测试',
+        images: [{ mimeType: 'image/png', data }],
         thinking: 'high',
       },
       new AbortController().signal,
@@ -265,6 +272,17 @@ test('Codex 使用已授权凭据和选择的模型调用 Responses 接口', asy
     expect(String(url)).toMatch(
       /^https:\/\/chatgpt\.com\/backend-api\/codex\/responses/,
     );
+    const body =
+      init?.body instanceof Uint8Array
+        ? zstdDecompressSync(init.body).toString()
+        : String(init?.body);
+    expect(JSON.parse(body).input.at(-1)).toMatchObject({
+      role: 'user',
+      content: [
+        { type: 'input_text', text: '测试' },
+        { type: 'input_image', image_url: `data:image/png;base64,${data}` },
+      ],
+    });
     const headers = new Headers(init?.headers);
     expect(headers.get('authorization')).toBe(`Bearer ${access}`);
     expect(headers.get('chatgpt-account-id')).toBe('account-fixture');

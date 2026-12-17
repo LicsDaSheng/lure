@@ -11,12 +11,15 @@ import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import {
   type ChatChoice,
   type ChatSnapshot,
+  type ImageRef,
   levelsFor,
   type QueuedMessage,
+  supportsImages,
   type Thinking,
 } from '../../../shared/chat';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ConversationNavigator } from './ConversationNavigator';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
@@ -87,8 +90,16 @@ export function Conversation({
     (state) => state.threads[projectId] ?? emptyThread,
   );
   const catalog = useStore(chat.store, (state) => state.catalog);
-  const { draft, model, snapshot, error, choice, sessionId } = thread;
+  const { draft, attachments, model, snapshot, error, choice, sessionId } =
+    thread;
   const { run } = model;
+  const loadImage = useCallback(
+    async (ref: ImageRef) => {
+      if (!sessionId) throw Error('会话不存在');
+      return chat.readImage(projectId, sessionId, ref);
+    },
+    [chat, projectId, sessionId],
+  );
   const loadDetail = useCallback<LoadToolDetail>(
     async (request) => {
       if (!sessionId) throw Error('会话不存在');
@@ -200,6 +211,7 @@ export function Conversation({
     const observer = new ResizeObserver(() => {
       if (follow.current) box.scrollTop = box.scrollHeight;
     });
+    observer.observe(box);
     if (box.firstElementChild) observer.observe(box.firstElementChild);
     return () => observer.disconnect();
   }, []);
@@ -235,9 +247,15 @@ export function Conversation({
     !run.stopping &&
     run.action !== 'discard' &&
     !thread.queueing;
+  const vision =
+    selected && catalog
+      ? supportsImages(catalog, selected.kind, selected.modelId)
+      : undefined;
   const canSend =
     ready &&
-    !!draft.trim() &&
+    (!attachments.length || vision === true) &&
+    attachments.every((item) => item.image) &&
+    (!!draft.trim() || attachments.length > 0) &&
     (run ? canQueue : snapshot && snapshot.state !== 'recovery' && active);
   function send(mode: QueuedMessage['mode'] = 'steer') {
     if (!canSend || (!run && mode === 'followUp')) return;
@@ -299,13 +317,15 @@ export function Conversation({
                   : '加载更早的消息'}
             </button>
           )}
-          <Timeline
-            key={sessionId}
-            loadDetail={loadDetail}
-            detail={detail}
-            model={model}
-            modelId={choice?.modelId}
-          />
+          <LoadImage.Provider value={loadImage}>
+            <Timeline
+              key={sessionId}
+              loadDetail={loadDetail}
+              detail={detail}
+              model={model}
+              modelId={choice?.modelId}
+            />
+          </LoadImage.Provider>
         </div>
       </div>
       <ConversationNavigator
@@ -416,20 +436,30 @@ export function Conversation({
           </p>
         )}
         {run ? (
-          <LiveQueue
-            key={run.id}
-            model={model}
-            disabled={!canQueue}
-            withdraw={(id) =>
-              void chat.queue(projectId, { mode: 'withdraw', id })
-            }
-          />
+          <LoadImage.Provider value={loadImage}>
+            <LiveQueue
+              key={run.id}
+              model={model}
+              disabled={!canQueue}
+              withdraw={(id) =>
+                void chat.queue(projectId, { mode: 'withdraw', id })
+              }
+            />
+          </LoadImage.Provider>
         ) : null}
         <ProjectStatus
           project={welcome.project}
           running={!!run}
           provider={selected}
         />
+        {thread.imageError && <p role="alert">{thread.imageError}</p>}
+        {attachments.length > 0 && selected && catalog && vision !== true && (
+          <p role="alert">
+            {vision === undefined
+              ? '当前 Agent 未返回图片能力信息，请完全退出并重新启动 Lure。'
+              : '当前模型不支持图片输入，请切换至支持视觉的模型。'}
+          </p>
+        )}
         <form
           className="chat-composer"
           onSubmit={(event) => {
@@ -437,8 +467,10 @@ export function Conversation({
             send();
           }}
         >
+          <DraftImages items={attachments} chat={chat} projectId={projectId} />
           <textarea
             ref={input}
+            onPaste={(event) => pasteImages(event, chat, projectId)}
             aria-label="消息"
             placeholder={
               run && !run.stopping && run.action !== 'discard'
@@ -451,7 +483,10 @@ export function Conversation({
             maxLength={64000}
             value={draft}
             onChange={(event) =>
-              chat.patch(projectId, { draft: event.target.value })
+              chat.patch(projectId, {
+                draft: event.target.value,
+                imageError: undefined,
+              })
             }
             onKeyDown={(event) => {
               if (

@@ -2,14 +2,16 @@ import { createStore } from 'zustand/vanilla';
 import type {
   ActiveRun,
   ChatChoice,
+  ChatImage,
   ChatSnapshot,
   ExecutionOptions,
+  ImageRef,
   QueueOperation,
   RecoveryInput,
   SessionList,
   ThinkingCatalog,
 } from '../../../shared/chat';
-import { interruption } from '../../../shared/chat';
+import { interruption, sessionTitle } from '../../../shared/chat';
 import {
   ConversationModel,
   type ConversationSource,
@@ -34,7 +36,14 @@ function interruptionReason(error: unknown) {
   ).data;
 }
 
-type Draft = Pick<Thread, 'draft' | 'choice' | 'error' | 'unsaved'>;
+export type Attachment = { id: string; file?: File; image?: ChatImage };
+type Draft = Pick<
+  Thread,
+  'draft' | 'attachments' | 'choice' | 'error' | 'unsaved'
+>;
+function readyImages(attachments: Attachment[]) {
+  return attachments.flatMap(({ image }) => (image ? [image] : []));
+}
 type Thread = {
   sessionId?: string | null;
   hasBlank?: boolean;
@@ -43,6 +52,8 @@ type Thread = {
   snapshot?: ChatSnapshot;
   choice?: ChatChoice;
   draft: string;
+  attachments: Attachment[];
+  imageError?: string;
   error?: string;
   loading?: boolean;
   olderStatus?: 'loading' | 'failed';
@@ -54,6 +65,7 @@ const loadError =
   '无法加载对话，请检查 Agent 连接。若会话库缺失或损坏，请从备份恢复，不要覆盖原文件。';
 export const emptyThread: Thread = {
   draft: '',
+  attachments: [],
   model: new ConversationModel(),
 };
 // 终态快照只含最新一页。有重叠时保留已加载的前缀；没有重叠时不能跨缺口拼接。
@@ -79,7 +91,23 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   }>(() => ({ threads: {}, sessions: [], running: [] }));
   const drafts = new Map<string, Draft>();
   // 只保留在途会话的完整视图；终态释放后台消息和增量记录。
-  const jobs = new Map<string, { projectId: string; thread: Thread }>();
+  const jobs = new Map<
+    string,
+    { projectId: string; thread: Thread; images?: ChatImage[] }
+  >();
+  async function readImage(
+    projectId: string,
+    sessionId: string,
+    ref: ImageRef,
+  ) {
+    // Use the local submission immediately. A reattached window reads the same image from the main process.
+    const job = ref.kind === 'active' ? jobs.get(ref.id) : undefined;
+    const localImage =
+      job?.projectId === projectId &&
+      job.thread.sessionId === sessionId &&
+      job.images?.[ref.index];
+    return localImage || source.image(projectId, sessionId, ref);
+  }
   const local = new Map<string, SessionList[number]>();
   let revision = 0;
   function publish(sessions = store.getState().sessions) {
@@ -231,6 +259,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     if (!thread.model.run && thread.sessionId !== undefined)
       drafts.set(thread.sessionId ?? blank, {
         draft: thread.draft,
+        attachments: thread.attachments,
         error: thread.error,
         unsaved: thread.unsaved,
         choice: thread.choice,
@@ -248,6 +277,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       queueing: false,
       unsaved: saved?.unsaved,
       draft: saved?.draft ?? '',
+      attachments: saved?.attachments ?? [],
+      imageError: undefined,
       choice: saved?.choice ?? (sessionId === null ? thread.choice : undefined),
       error: saved?.error,
       snapshot:
@@ -360,7 +391,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     options: ExecutionOptions = {},
   ) {
     const before = current(projectId);
-    const { draft, sessionId, snapshot } = before;
+    const { draft, attachments, sessionId, snapshot } = before;
     if (!snapshot || before.model.run) return;
     const continuing = !!options.continueId;
     if (
@@ -370,12 +401,15 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         options.continueId !== snapshot.continueId)
     )
       return;
+    const images = !action && !continuing ? readyImages(attachments) : [];
     const recoveryId = snapshot.recoveryId;
     if (
       action
         ? !sessionId || !recoveryId || snapshot.state !== 'recovery'
         : !choice ||
-          (!continuing && !draft.trim()) ||
+          (!continuing &&
+            ((!draft.trim() && !images.length) ||
+              images.length !== attachments.length)) ||
           snapshot.state === 'recovery'
     )
       return;
@@ -392,9 +426,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       local.set(id, {
         id,
         projectId,
-        title: Array.from(draft.trim().replace(/\s+/g, ' '))
-          .slice(0, 60)
-          .join(''),
+        title: sessionTitle(draft),
       });
     }
     patch(projectId, {
@@ -403,17 +435,20 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       hasBlank: sessionId === null ? false : before.hasBlank,
       choice: choice ?? snapshot.choice,
       draft: action || continuing ? draft : '',
+      attachments: action || continuing ? attachments : [],
+      imageError: undefined,
       error: undefined,
       run: {
         id: runId,
         sequence: 0,
         action,
         text: action || continuing ? '' : draft,
+        ...(images.length && { imageCount: images.length }),
         partial: '',
         stopping: false,
       },
     });
-    jobs.set(runId, { projectId, thread: current(projectId) });
+    jobs.set(runId, { projectId, thread: current(projectId), images });
     publish();
     return track(
       projectId,
@@ -435,6 +470,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
               ...(choice as ChatChoice),
               ...options,
               text: continuing ? '继续执行' : draft,
+              ...(images.length && { images }),
             }),
       before,
     );
@@ -471,15 +507,19 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       } catch {
         /* 保留重载入口 */
       }
+      const currentDraft = jobs.get(runId)?.thread;
+      const restore =
+        !currentDraft?.draft &&
+        !currentDraft?.attachments.length &&
+        history?.state !== 'recovery';
       update(runId, {
         run: undefined,
         queueing: false,
         unsaved,
         snapshot: history,
         olderStatus: undefined,
-        draft:
-          jobs.get(runId)?.thread.draft ||
-          (history?.state === 'recovery' ? '' : (before?.draft ?? '')),
+        ...(restore &&
+          before && { draft: before.draft, attachments: before.attachments }),
         error: reason
           ? history?.stopReason === reason
             ? undefined
@@ -491,6 +531,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       if (finished && current(projectId).sessionId !== id)
         drafts.set(id, {
           draft: finished.draft,
+          attachments: finished.attachments,
           choice: finished.choice,
           error: finished.error,
           unsaved: finished.unsaved,
@@ -512,6 +553,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       model: { run },
       sessionId,
       draft,
+      attachments,
       queueing,
     } = current(projectId);
     if (
@@ -522,17 +564,39 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       queueing
     )
       return;
+    let request = operation;
     if (operation.mode === 'withdraw') {
       if (!run.queued?.some((item) => item.id === operation.id)) return;
-    } else if (!draft.trim() || draft !== operation.text) return;
+    } else {
+      const images = readyImages(attachments);
+      if (
+        (!draft.trim() && !images.length) ||
+        draft !== operation.text ||
+        images.length !== attachments.length
+      )
+        return;
+      if (images.length) request = { ...operation, images };
+    }
     const runId = run.id;
     update(runId, { queueing: true, error: undefined });
     try {
-      await window.lure.chat.queue({ projectId, sessionId, runId, operation });
+      await window.lure.chat.queue({
+        projectId,
+        sessionId,
+        runId,
+        operation: request,
+      });
+      const latest = jobs.get(runId)?.thread;
       update(runId, {
         queueing: false,
         ...(operation.mode !== 'withdraw' &&
-          jobs.get(runId)?.thread.draft === draft && { draft: '' }),
+          latest && {
+            ...(latest.draft === draft && { draft: '' }),
+            attachments: latest.attachments.filter(
+              (item) => !attachments.includes(item),
+            ),
+            imageError: undefined,
+          }),
       });
     } catch {
       update(runId, {
@@ -563,6 +627,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   return {
     store,
     source,
+    readImage,
     patch,
     load,
     loadOlder,

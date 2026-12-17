@@ -11,6 +11,7 @@ import { toolChunk } from '../../plugins/tools/contract';
 import {
   type ChatUpdate,
   chatEvent,
+  chatImage,
   chatMessage,
   chatPage,
   chatSnapshot,
@@ -20,7 +21,7 @@ import { type Bridge, response } from '../shared/ipc';
 
 type Reads = Pick<
   Bridge['chat'],
-  'history' | 'older' | 'toolDetail' | 'subscribe'
+  'history' | 'older' | 'toolDetail' | 'image' | 'subscribe'
 >;
 type Runs = Record<string, unknown>;
 type Listener = Parameters<Reads['subscribe']>[0];
@@ -155,6 +156,14 @@ export function conversationClient(open: (lost: () => void) => Link) {
       const ref = await reference();
       return chatPage.parse(
         unwrap(await ref.older({ projectId, sessionId, maxEntryId }, ctx)),
+      );
+    },
+    async image(projectId, sessionId, ref) {
+      const remote = await reference();
+      return chatImage.parse(
+        unwrap(
+          await remote.image({ projectId, sessionId, ref: copyJson(ref) }, ctx),
+        ),
       );
     },
     async toolDetail(projectId, sessionId, request) {

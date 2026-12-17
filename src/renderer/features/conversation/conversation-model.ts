@@ -3,7 +3,7 @@ import type { Bridge } from '../../../shared/ipc';
 
 export type ConversationSource = Pick<
   Bridge['chat'],
-  'history' | 'older' | 'toolDetail' | 'subscribe'
+  'history' | 'older' | 'toolDetail' | 'image' | 'subscribe'
 >;
 type Message = ChatSnapshot['messages'][number];
 type Notify = () => void;
@@ -127,6 +127,7 @@ export class ConversationModel {
       this.history !== messages ||
       previous?.id !== run?.id ||
       previous?.text !== run?.text ||
+      previous?.imageCount !== run?.imageCount ||
       previous?.action !== run?.action ||
       previous?.stopping !== run?.stopping ||
       !!previous?.partial !== !!run?.partial ||
@@ -175,8 +176,13 @@ export class ConversationModel {
         append(turns, row);
       };
       if (run) {
-        if (!run.action && run.text)
-          add({ id: `user:${run.id}`, role: 'user', text: run.text });
+        if (!run.action && (run.text || run.imageCount))
+          add({
+            id: `user:${run.id}`,
+            role: 'user',
+            text: run.text,
+            ...(run.imageCount && { imageCount: run.imageCount }),
+          });
         for (const message of run.records ?? empty) add(message);
         if (run.thought && !next.has(run.thought.id)) add(run.thought);
         if (answer) add(answer);

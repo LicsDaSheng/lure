@@ -34,6 +34,7 @@ export const ConversationReads = remote('lure.conversations', {
     ),
     older: method(obj({ ...session, maxEntryId: int() }), unknown()),
     toolDetail: method(obj({ ...session, request: unknown() }), unknown()),
+    image: method(obj({ ...session, ref: unknown() }), unknown()),
   },
 });
 

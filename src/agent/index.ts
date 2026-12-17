@@ -7,6 +7,7 @@ import {
   capabilities,
   type QueueHandler,
   readChat,
+  readImage,
   readOlder,
   readToolDetail,
   recoverChat,
@@ -79,11 +80,14 @@ async function start() {
       cmd.type === 'chat-send' ||
       cmd.type === 'chat-history' ||
       cmd.type === 'chat-older' ||
+      cmd.type === 'chat-image' ||
       cmd.type === 'chat-tool-detail'
     ) {
       const { dir, requestId } = cmd;
       const exclusive =
-        cmd.type !== 'chat-older' && cmd.type !== 'chat-tool-detail';
+        cmd.type !== 'chat-older' &&
+        cmd.type !== 'chat-tool-detail' &&
+        cmd.type !== 'chat-image';
       if ((exclusive && writers.has(dir)) || jobs.has(requestId)) {
         port.postMessage({ type: 'chat-failed', requestId });
         return;
@@ -109,6 +113,7 @@ async function start() {
       });
       const execute = () => {
         if (cmd.type === 'chat-older') return readOlder(dir, cmd.maxEntryId);
+        if (cmd.type === 'chat-image') return readImage(dir, cmd.ref);
         if (cmd.type === 'chat-tool-detail')
           return readToolDetail(dir, cmd.request);
         if (cmd.type === 'chat-history') return readChat(dir);

@@ -50,10 +50,16 @@ export function setup(
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     older: vi.fn(),
     toolDetail: vi.fn(),
+    image: vi.fn(),
     levels: async () => ({
       levels: [
-        { kind: 'deepseek', modelId: 'first', levels: ['off', 'high'] },
-        { kind: 'deepseek', modelId: 'second', levels: ['off'] },
+        {
+          kind: 'deepseek',
+          modelId: 'first',
+          levels: ['off', 'high'],
+          vision: true,
+        },
+        { kind: 'deepseek', modelId: 'second', levels: ['off'], vision: false },
       ],
     }),
     send,

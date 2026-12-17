@@ -27,6 +27,7 @@ import {
   type ChatProgress,
   type ChatProvider,
   type ChatSnapshot,
+  type ImageRef,
   levelsFor,
   type ProjectContext,
   type QueueOperation,
@@ -34,6 +35,7 @@ import {
   type Turn,
 } from '../shared/chat';
 import type { RunActivity } from './activity';
+import { userImage, userSummary, withImages } from './images';
 import { openHarness } from './sessions';
 import { outputTail, projectEntries, thoughtOf } from './transcript';
 
@@ -44,11 +46,13 @@ export function capabilities(): ThinkingCatalog {
     levels: [
       ...codex.getModels().map((m) => ({
         kind: 'openai_codex' as const,
+        vision: m.input.includes('image'),
         modelId: m.id,
         levels: getSupportedThinkingLevels(m),
       })),
       ...deepseek.getModels().map((m) => ({
         kind: 'deepseek' as const,
+        vision: m.input.includes('image'),
         modelId: m.id,
         levels: getSupportedThinkingLevels(m),
       })),
@@ -67,10 +71,10 @@ function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
     },
   };
   if (provider.kind === 'openai_codex') {
-    if (!codex.getModels().some((m) => m.id === modelId))
-      throw Error('未知模型');
+    const definition = codex.getModels().find((m) => m.id === modelId);
+    if (!definition) throw Error('未知模型');
     models.setProvider({ ...codex, auth });
-    return { models, model: { provider: codex.id, modelId } };
+    return { models, model: { provider: codex.id, modelId }, definition };
   }
   const official = provider.kind === 'deepseek';
   const id = official ? deepseek.id : provider.id;
@@ -115,7 +119,7 @@ function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
       },
     }),
   );
-  return { models, model: { provider: id, modelId } };
+  return { models, model: { provider: id, modelId }, definition: known };
 }
 
 async function lastFailure(harness: Session) {
@@ -214,6 +218,30 @@ async function withHistory<T>(
     await harness.close(ctx);
   }
 }
+export function readImage(dir: string, ref: ImageRef) {
+  return withHistory(dir, async (harness, root) => {
+    if (ref.kind === 'active') throw Error('无效图片引用');
+    if (ref.kind === 'queued') {
+      const inbox = await harness.snapshot(InboxDoc, root.id, ctx);
+      const item = inbox?.items.find((item) => String(item.id) === ref.id);
+      return userImage(
+        item?.mode === 'write' ? undefined : item?.content,
+        ref.index,
+      );
+    }
+    const id = Number(ref.id) as EntryId;
+    const page = await root.entries(
+      { minEntryId: id, maxEntryId: id },
+      1,
+      undefined,
+      ctx,
+    );
+    const user = page.items[0]?.model?.find(
+      (message) => message.role === 'user',
+    );
+    return userImage(user?.content, ref.index);
+  });
+}
 export function readToolDetail(dir: string, request: ToolRequest) {
   return withHistory(dir, async (_, root) => {
     const id = request.ref.entryId as EntryId;
@@ -262,6 +290,7 @@ function queueFor(
   root: Conversation,
   signal: AbortSignal,
   choice: ChatChoice,
+  definition: ReturnType<typeof chatModels>['definition'],
   recovered: SubmissionId[] = [],
 ) {
   // 仅为终态统计保留提交 ID。展示与调度始终以 Durable inbox 为准。
@@ -283,12 +312,15 @@ function queueFor(
       followUps.delete(item.id);
       return;
     }
-    const { mode, text } = operation;
+    const { mode, text, images } = operation;
+    const content = images
+      ? await withImages(text, images, definition, signal)
+      : text;
     // 仅确认入队；由 Pi 原子判断是否仍在运行，绝不在空闲时另起任务。
     const submission = await root.submit(
       {
         type: 'input',
-        content: text,
+        content,
         whenBusy: mode,
         whenIdle: 'reject',
         // 跨页重开仍能找到模型配置，不改变原始 lure.input 流式记录起点。
@@ -353,8 +385,14 @@ async function watchProgress(
       thought?.streaming !== previousThought?.streaming;
     const inbox = call.value.docs['pi.inbox'] as InboxState | undefined;
     const queued = (inbox?.items ?? []).flatMap((item) =>
-      item.mode !== 'write' && typeof item.content === 'string'
-        ? [{ id: String(item.id), mode: item.mode, text: item.content }]
+      item.mode !== 'write'
+        ? [
+            {
+              id: String(item.id),
+              mode: item.mode,
+              ...userSummary(item.content),
+            },
+          ]
         : [],
     );
     const queueKey = JSON.stringify(queued);
@@ -427,7 +465,7 @@ export async function recoverChat(
   const source =
     action === 'resume' && provider && choice
       ? chatModels({ ...choice, provider })
-      : { models: createModels() };
+      : { models: createModels(), definition: undefined };
   const harness = await openHarness(
     dir,
     source,
@@ -458,6 +496,7 @@ export async function recoverChat(
       root,
       signal,
       choice,
+      source.definition,
       await followUpIds(harness),
     );
     const watch = progress
@@ -552,7 +591,10 @@ export async function sendChat(
       modelId: input.modelId,
       thinking: input.thinking,
     };
-    const queue = queueFor(harness, root, signal, choice);
+    const content = input.images
+      ? await withImages(input.text, input.images, source.definition, signal)
+      : input.text;
+    const queue = queueFor(harness, root, signal, choice, source.definition);
     const watch = await watchProgress(root, signal, progress, shown, activity);
     const abort = () => {
       void root.abort(ctx).catch(() => {});
@@ -564,7 +606,7 @@ export async function sendChat(
           ? { type: 'continue' }
           : {
               type: 'input',
-              content: input.text,
+              content,
               whenBusy: 'reject',
               entry: { kind: 'lure.input', data: choice },
             },

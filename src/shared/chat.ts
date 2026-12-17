@@ -18,6 +18,7 @@ export const thinkingCatalog = z.strictObject({
       kind: providerKind,
       modelId,
       levels: z.array(thinkingLevel).min(1),
+      vision: z.boolean().optional(),
     }),
   ),
 });
@@ -39,10 +40,67 @@ export const chatChoice = z.strictObject({
   thinking: thinkingLevel,
 });
 export type ChatChoice = z.infer<typeof chatChoice>;
-export const chatText = z
-  .string()
-  .max(64000)
-  .refine((value) => !!value.trim());
+export function supportsImages(
+  catalog: ThinkingCatalog,
+  kind: z.infer<typeof providerKind>,
+  id: string,
+) {
+  const model = catalog.levels.find(
+    (row) => row.kind === kind && row.modelId === id,
+  );
+  // 未注册的模型按纯文本处理；已注册但缺少字段表示旧版 Agent，不能认定模型不支持。
+  return model ? model.vision : false;
+}
+
+export const maxImages = 4;
+export const maxImageBytes = 20 * 1024 * 1024;
+export const imageType = z.enum([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+export const chatImage = z.strictObject({
+  mimeType: imageType,
+  data: z
+    .string()
+    .min(4)
+    .max(Math.ceil(maxImageBytes / 3) * 4)
+    .base64()
+    .refine(
+      (data) =>
+        (data.length / 4) * 3 -
+          (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) <=
+        maxImageBytes,
+    ),
+});
+export type ChatImage = z.infer<typeof chatImage>;
+const imageCount = z.int().positive().max(maxImages).optional();
+const index = z.int().nonnegative().lt(maxImages);
+const numericId = z.string().regex(/^\d{1,16}$/);
+export const imageRef = z.union([
+  z.strictObject({ kind: z.literal('active'), id: z.uuid(), index }),
+  z.strictObject({ kind: z.enum(['entry', 'queued']), id: numericId, index }),
+]);
+export type ImageRef = z.infer<typeof imageRef>;
+const text = z.string().max(64000);
+const inputFields = {
+  text,
+  images: z.array(chatImage).min(1).max(maxImages).optional(),
+};
+function validInput(input: {
+  text: string;
+  images?: ChatImage[];
+  continueId?: string;
+}) {
+  return input.images ? !input.continueId : !!input.text.trim();
+}
+export function sessionTitle(text: string) {
+  return (
+    Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 60).join('') ||
+    '图片消息'
+  );
+}
 export const sessionList = z.array(
   z.strictObject({ id: z.uuid(), projectId: z.uuid(), title: z.string() }),
 );
@@ -55,22 +113,23 @@ const executionOptions = {
   continueId,
 };
 export type ExecutionOptions = Pick<SendInput, 'maxTurns' | 'continueId'>;
-export const sendInput = chatChoice.extend({
-  sessionId: sessionTarget,
-  projectId: z.uuid(),
-  text: chatText,
-  ...executionOptions,
-});
+export const sendInput = chatChoice
+  .extend({
+    sessionId: sessionTarget,
+    projectId: z.uuid(),
+    ...inputFields,
+    ...executionOptions,
+  })
+  .refine(validInput);
 export type SendInput = z.infer<typeof sendInput>;
-const queuedMessage = z.strictObject({
-  id: z.string().regex(/^\d{1,16}$/),
-  mode: z.enum(['steer', 'followUp']),
-  text: chatText,
-});
+const mode = z.enum(['steer', 'followUp']);
+const queuedMessage = z
+  .strictObject({ id: numericId, mode, text, imageCount })
+  .refine((item) => !!item.text.trim() || !!item.imageCount);
 export type QueuedMessage = z.infer<typeof queuedMessage>;
 export const queueOperation = z.union([
-  queuedMessage.omit({ id: true }),
-  z.strictObject({ mode: z.literal('withdraw'), id: queuedMessage.shape.id }),
+  z.strictObject({ mode, ...inputFields }).refine(validInput),
+  z.strictObject({ mode: z.literal('withdraw'), id: numericId }),
 ]);
 export type QueueOperation = z.infer<typeof queueOperation>;
 export const queueInput = z.strictObject({
@@ -116,6 +175,7 @@ export const chatMessage = z.union([
     id: z.string(),
     role: z.enum(['user', 'assistant']),
     text: z.string(),
+    imageCount,
     modelId: z.string().optional(),
   }),
 ]);
@@ -134,6 +194,7 @@ export type ProjectContext = z.infer<typeof projectContext>;
 const recoveryAction = z.enum(['resume', 'discard']);
 export const activeRun = chatProgress.extend({
   id: z.uuid(),
+  imageCount,
   text: z.string(),
   stopping: z.boolean(),
   action: recoveryAction.optional(),
@@ -211,11 +272,13 @@ export const chatProvider = z.strictObject({
   key: z.string().min(1),
 });
 export type ChatProvider = z.infer<typeof chatProvider>;
-export const turn = z.strictObject({
-  provider: chatProvider,
-  modelId,
-  thinking: thinkingLevel,
-  text: chatText,
-  ...executionOptions,
-});
+export const turn = z
+  .strictObject({
+    provider: chatProvider,
+    modelId,
+    thinking: thinkingLevel,
+    ...inputFields,
+    ...executionOptions,
+  })
+  .refine(validInput);
 export type Turn = z.infer<typeof turn>;

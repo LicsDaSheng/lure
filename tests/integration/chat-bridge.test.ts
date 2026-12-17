@@ -35,7 +35,10 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       kind: 'deepseek',
       balances: [{ currency: 'USD', total: '2.52' }],
     }),
-    discover: async () => [],
+    discover: async (_, key) =>
+      key === 'fixture-deepseek'
+        ? [{ id: 'deepseek-flash', name: 'Flash' }]
+        : [],
     login: vi.fn(),
     codexList: vi.fn(),
     openBrowser: vi.fn(),
@@ -88,7 +91,12 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     ipcRenderer: Object.assign(bus, {
       invoke: (_: string, input: { op: string }) => {
         if (
-          ['chat.history', 'chat.older', 'chat.toolDetail'].includes(input.op)
+          [
+            'chat.history',
+            'chat.older',
+            'chat.toolDetail',
+            'chat.image',
+          ].includes(input.op)
         )
           throw Error('绕过 Chord');
         return handle(true, input);
@@ -572,6 +580,104 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     ).toBe('aborted');
     await expect(api.chat.recover(resume)).rejects.toThrow('invalid');
     expect(request).toHaveBeenCalledTimes(calls);
+
+    // Exercise the real image processor, Durable inbox, SQLite, read port and provider serializer.
+    const png = {
+      mimeType: 'image/png' as const,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    };
+    const photo = {
+      ...params,
+      sessionId: null,
+      runId: crypto.randomUUID(),
+      text: '',
+      images: [png],
+    };
+    await expect(api.chat.send(photo)).rejects.toThrow('invalid');
+    expect(sessions.get(id, photo.runId)).toBeUndefined();
+    const vision = {
+      ...photo,
+      providerId: deepseek,
+      modelId: 'deepseek-flash',
+    };
+    const sent = api.chat.send(vision);
+    const imageTarget = {
+      projectId: id,
+      sessionId: photo.runId,
+      runId: photo.runId,
+    };
+    await api.chat.queue({
+      ...imageTarget,
+      operation: { mode: 'steer', text: '比对', images: [png, png] },
+    });
+    await api.chat.queue({
+      ...imageTarget,
+      operation: { mode: 'followUp', text: '', images: [png] },
+    });
+    await vi.waitFor(async () => {
+      const active = (await api.chat.history(id, photo.runId)).active;
+      expect(active).toMatchObject({
+        imageCount: 1,
+        queued: [
+          { mode: 'steer', text: '比对', imageCount: 2 },
+          { mode: 'followUp', text: '', imageCount: 1 },
+        ],
+      });
+      expect(JSON.stringify(active)).not.toContain(png.data);
+    });
+    const queued = (await api.chat.history(id, photo.runId)).active
+      ?.queued?.[0];
+    expect(
+      await api.chat.image(id, photo.runId, {
+        kind: 'active',
+        id: photo.runId,
+        index: 0,
+      }),
+    ).toEqual(png);
+    expect(
+      await api.chat.image(id, photo.runId, {
+        kind: 'queued',
+        id: queued?.id ?? '',
+        index: 1,
+      }),
+    ).toEqual(png);
+    const imagePart = {
+      type: 'image_url',
+      image_url: { url: `data:image/png;base64,${png.data}` },
+    };
+    const user = (content: unknown[]) => ({ role: 'user', content });
+    const body = () => JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body));
+    expect(body().messages.at(-1)).toEqual(user([imagePart]));
+    finish();
+    // Durable places both queued inputs at this final boundary.
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(calls + 2));
+    expect(body().messages.slice(-2)).toEqual([
+      user([{ type: 'text', text: '比对' }, imagePart, imagePart]),
+      user([imagePart]),
+    ]);
+    finish();
+    const completed = await sent;
+    expect(completed.state).toBe('idle');
+    expect(JSON.stringify(completed)).not.toContain(png.data);
+    const history = await api.chat.history(id, photo.runId);
+    expect(history.messages.filter((m) => m.role === 'user')).toMatchObject([
+      { text: '', imageCount: 1 },
+      { text: '比对', imageCount: 2 },
+      { text: '', imageCount: 1 },
+    ]);
+    const ref = {
+      kind: 'entry' as const,
+      id: history.messages[0]?.id ?? '',
+      index: 0,
+    };
+    expect(await api.chat.image(id, photo.runId, ref)).toEqual(png);
+    await expect(api.chat.image(other, photo.runId, ref)).rejects.toThrow(
+      'invalid',
+    );
+    await expect(
+      api.chat.image(id, photo.runId, { ...ref, index: 1 }),
+    ).rejects.toThrow();
+    expect(sessions.get(id, photo.runId)?.title).toBe('图片消息');
   } finally {
     chat.close();
     await disconnect?.();

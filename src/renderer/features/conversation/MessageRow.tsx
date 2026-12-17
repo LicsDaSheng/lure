@@ -2,6 +2,7 @@ import { memo, useSyncExternalStore } from 'react';
 import { Markdown } from '../../../../plugins/markdown/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { ToolCard, ToolResult } from '../../../../plugins/tools/web';
+import { MessageImages } from './ChatImages';
 import type { Row } from './conversation-model';
 import { thoughtIcon } from './progress';
 import { ThoughtRow } from './ThoughtRow';
@@ -56,7 +57,14 @@ export const MessageRow = memo(function MessageRow({
         {user ? '你' : (message.modelId ?? modelId ?? '助手')}
       </h3>
       {user ? (
-        <div className="chat-user-bubble">{message.text}</div>
+        <>
+          {message.imageCount && (
+            <MessageImages id={message.id} count={message.imageCount} />
+          )}
+          {message.text.trim() && (
+            <div className="chat-user-bubble">{message.text}</div>
+          )}
+        </>
       ) : (
         <Markdown text={message.text} />
       )}

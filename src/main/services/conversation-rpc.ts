@@ -42,7 +42,7 @@ export class ConversationRpc {
 
   async start(handle: ReturnType<typeof controller>) {
     const read = async (
-      op: 'chat.history' | 'chat.older' | 'chat.toolDetail',
+      op: 'chat.history' | 'chat.older' | 'chat.toolDetail' | 'chat.image',
       params: unknown,
     ) =>
       json(await handle(true, { requestId: crypto.randomUUID(), op, params }));
@@ -73,6 +73,7 @@ export class ConversationRpc {
           history: (params) => read('chat.history', params),
           older: (params) => read('chat.older', params),
           toolDetail: (params) => read('chat.toolDetail', params),
+          image: (params) => read('chat.image', params),
         };
       });
     });

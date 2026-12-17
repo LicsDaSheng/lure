@@ -6,13 +6,17 @@ import {
   type ChatProgress,
   type ChatSnapshot,
   type chatEvent,
+  chatImage,
   chatPage,
   chatSnapshot,
+  type ImageRef,
   levelsFor,
   type QueueInput,
   type RecoveryInput,
   type SendInput,
+  sessionTitle,
   stopReason,
+  supportsImages,
   thinkingCatalog,
 } from '../../shared/chat';
 import { ModelFailure } from '../models/discovery';
@@ -28,6 +32,7 @@ type Operation = (SendInput & { runId: string }) | RecoveryInput;
 type Job = {
   projectId: string;
   view?: ChatSnapshot;
+  images?: SendInput['images'];
   runId?: string;
   ready: Promise<string | undefined>;
   cancel: AbortController;
@@ -94,6 +99,23 @@ export class ChatService {
     const dir = join(this.root, 'sessions', sessionId);
     await this.checkStorage(sessionId, dir, previous.location);
     return dir;
+  }
+  async image(projectId: string, sessionId: string, ref: ImageRef) {
+    if (ref.kind === 'active') {
+      const job = this.jobs.get(sessionId);
+      if (this.closed || job?.projectId !== projectId || job.runId !== ref.id)
+        throw new ModelFailure('invalid');
+      return chatImage.parse(job.images?.[ref.index]);
+    }
+    const dir = await this.historyDir(projectId, sessionId);
+    return chatImage.parse(
+      await this.host.chat({
+        type: 'chat-image',
+        requestId: crypto.randomUUID(),
+        dir,
+        ref,
+      }),
+    );
   }
   async toolDetail(projectId: string, sessionId: string, request: ToolRequest) {
     const dir = await this.historyDir(projectId, sessionId);
@@ -208,6 +230,8 @@ export class ChatService {
           active: {
             id: params.runId,
             text: 'text' in params && !params.continueId ? params.text : '',
+            ...('images' in params &&
+              params.images && { imageCount: params.images.length }),
             action: 'action' in params ? params.action : undefined,
             partial: '',
             sequence: 0,
@@ -270,6 +294,7 @@ export class ChatService {
       projectId,
       view,
       runId: params?.runId,
+      images: params && 'images' in params ? params.images : undefined,
       done,
       cancel,
       ready,
@@ -403,8 +428,15 @@ export class ChatService {
       );
     }
     if (snapshot?.state === 'recovery') throw new ModelFailure('recovery');
-    const { modelId, thinking, text, providerId, maxTurns, continueId } =
-      params;
+    const {
+      modelId,
+      thinking,
+      text,
+      images,
+      providerId,
+      maxTurns,
+      continueId,
+    } = params;
     if (
       continueId &&
       (!params.sessionId || snapshot?.continueId !== continueId)
@@ -415,18 +447,17 @@ export class ChatService {
     const catalog = await this.levels();
     signal.throwIfAborted();
     const provider = await this.models.forChat(providerId, modelId);
-    if (!levelsFor(catalog, provider.kind, modelId).includes(thinking))
+    if (
+      !levelsFor(catalog, provider.kind, modelId).includes(thinking) ||
+      (images && !supportsImages(catalog, provider.kind, modelId))
+    )
       throw new ModelFailure('invalid');
     signal.throwIfAborted();
     if (!previous) {
       // 排他保留目录，不能把无索引的历史目录绑定到新项目。
       await mkdir(dir, { mode: 0o700 });
       signal.throwIfAborted();
-      this.sessions.create(
-        id,
-        projectId,
-        Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 60).join(''),
-      );
+      this.sessions.create(id, projectId, sessionTitle(text));
     }
     try {
       signal.throwIfAborted();
@@ -437,7 +468,15 @@ export class ChatService {
           requestId,
           dir,
           existing: !!previous,
-          input: { provider, modelId, thinking, text, maxTurns, continueId },
+          input: {
+            provider,
+            modelId,
+            thinking,
+            text,
+            images,
+            maxTurns,
+            continueId,
+          },
         },
         signal,
         progress,

@@ -11,6 +11,7 @@ import {
   toolOutput,
 } from '../../plugins/tools/worker';
 import { type ChatSnapshot, chatChoice, type ToolRecord } from '../shared/chat';
+import { userSummary } from './images';
 
 function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
   return diagnostics.some(
@@ -107,13 +108,7 @@ export function projectEntries(
     for (const message of entry.model ?? []) {
       const id = String(entry.id);
       if (message.role === 'user') {
-        const text =
-          typeof message.content === 'string'
-            ? message.content
-            : message.content
-                .map((p) => (p.type === 'text' ? p.text : ''))
-                .join('');
-        messages.push({ id, role: 'user', text });
+        messages.push({ id, role: 'user', ...userSummary(message.content) });
       } else if (message.role === 'assistant') {
         const thought = thoughtOf(message);
         if (thought) messages.push(thought);

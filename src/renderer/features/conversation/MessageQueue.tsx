@@ -1,6 +1,7 @@
 import { CornerDownRight, ListOrdered, X } from 'lucide-react';
 import { useState } from 'react';
 import type { QueuedMessage } from '../../../shared/chat';
+import { MessageImages } from './ChatImages';
 
 type QueueProps = {
   items: QueuedMessage[];
@@ -40,30 +41,38 @@ function QueueGroup({
         )}
       </div>
       <ol>
-        {(expanded ? items : items.slice(0, 3)).map(({ id, text }, index) => (
-          <li key={id}>
-            <span aria-hidden="true">{index + 1}.</span>
-            <button
-              type="button"
-              className="queue-text"
-              aria-expanded={preview === id}
-              title={preview === id ? '收起消息' : '查看完整消息'}
-              onClick={() => setPreview(preview === id ? undefined : id)}
-            >
-              <span>{text}</span>
-            </button>
-            <button
-              type="button"
-              className="queue-withdraw"
-              disabled={disabled}
-              aria-label={`撤回第 ${index + 1} 条${followUp ? '后续' : '补充'}消息`}
-              title="撤回消息"
-              onClick={() => withdraw(id)}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
-          </li>
-        ))}
+        {(expanded ? items : items.slice(0, 3)).map(
+          ({ id, text, imageCount }, index) => (
+            <li key={id}>
+              <span aria-hidden="true">{index + 1}.</span>
+              <button
+                type="button"
+                className="queue-text"
+                aria-expanded={preview === id}
+                title={preview === id ? '收起消息' : '查看完整消息'}
+                onClick={() => setPreview(preview === id ? undefined : id)}
+              >
+                <span>
+                  {imageCount ? `[${imageCount} 张图片] ` : ''}
+                  {text}
+                </span>
+              </button>
+              {preview === id && imageCount && (
+                <MessageImages id={id} count={imageCount} queued />
+              )}
+              <button
+                type="button"
+                className="queue-withdraw"
+                disabled={disabled}
+                aria-label={`撤回第 ${index + 1} 条${followUp ? '后续' : '补充'}消息`}
+                title="撤回消息"
+                onClick={() => withdraw(id)}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </li>
+          ),
+        )}
       </ol>
     </section>
   );

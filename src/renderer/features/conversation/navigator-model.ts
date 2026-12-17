@@ -16,7 +16,7 @@ export function navigationTurns(layout: Layout) {
       {
         id: first.id,
         number: index + 1,
-        question: first.content.read().text,
+        question: first.content.read().text || '图片消息',
         answer: answer?.content.read().text,
         generating: layout.running && turn === layout.turns.at(-1) && !answer,
       },

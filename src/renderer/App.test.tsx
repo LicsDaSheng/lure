@@ -47,6 +47,7 @@ const chatBridge = (): Bridge['chat'] => ({
   history: async () => ({ messages: [], state: 'idle', truncated: false }),
   older: vi.fn(),
   toolDetail: vi.fn(),
+  image: vi.fn(),
   recover: vi.fn(),
   send: vi.fn(),
   queue: vi.fn(),

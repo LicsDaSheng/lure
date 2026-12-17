@@ -29,6 +29,7 @@ type ChatRequest = Extract<
       | 'chat-history'
       | 'chat-older'
       | 'chat-tool-detail'
+      | 'chat-image'
       | 'chat-levels';
   }
 >;
@@ -307,7 +308,9 @@ export class Host {
         : undefined;
       if (!running)
         timer = setTimeout(
-          cmd.type === 'chat-queue' || cmd.type === 'chat-tool-detail'
+          cmd.type === 'chat-queue' ||
+            cmd.type === 'chat-tool-detail' ||
+            cmd.type === 'chat-image'
             ? () => fail()
             : manual,
           30_000,

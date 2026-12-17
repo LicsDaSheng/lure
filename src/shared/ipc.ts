@@ -6,14 +6,18 @@ import {
   toolRequest,
 } from '../../plugins/tools/contract';
 import {
+  type ChatImage,
   type ChatPage,
   type ChatSnapshot,
   type ChatUpdate,
+  chatImage,
   chatPage,
   chatProgress,
   chatProvider,
   chatSnapshot,
   entryId,
+  type ImageRef,
+  imageRef,
   projectContext,
   type QueueInput,
   queueInput,
@@ -113,8 +117,13 @@ export const command = z.discriminatedUnion('op', [
   }),
   z.strictObject({
     requestId,
+    op: z.literal('chat.image'),
+    params: projectTarget.extend({ sessionId: z.uuid(), ref: imageRef }),
+  }),
+  z.strictObject({
+    requestId,
     op: z.literal('chat.send'),
-    params: sendInput.extend({ runId: z.uuid() }),
+    params: sendInput.safeExtend({ runId: z.uuid() }),
   }),
   z.strictObject({
     requestId,
@@ -213,6 +222,7 @@ export const response = z.discriminatedUnion('ok', [
       chatSnapshot,
       chatPage,
       toolChunk,
+      chatImage,
       sessionList,
       thinkingCatalog,
       refreshState,
@@ -235,6 +245,11 @@ export interface Bridge {
       sessionId: string,
       maxEntryId: number,
     ): Promise<ChatPage>;
+    image(
+      projectId: string,
+      sessionId: string,
+      ref: ImageRef,
+    ): Promise<ChatImage>;
     toolDetail(
       projectId: string,
       sessionId: string,
@@ -302,6 +317,12 @@ export const workerCommand = z.discriminatedUnion('type', [
     requestId,
     dir: z.string().min(1),
     request: toolRequest,
+  }),
+  z.strictObject({
+    type: z.literal('chat-image'),
+    requestId,
+    dir: z.string().min(1),
+    ref: imageRef,
   }),
   z.strictObject({
     type: z.literal('chat-send'),
@@ -374,6 +395,7 @@ export const workerReply = z.discriminatedUnion('type', [
       chatSnapshot,
       chatPage,
       toolChunk,
+      chatImage,
       thinkingCatalog,
       z.null(),
     ]),

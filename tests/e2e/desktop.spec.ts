@@ -552,6 +552,35 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await models.selectOption({ label: '测试服务 · chat-a' });
       await thinking.selectOption('low');
       await input.fill('第一问');
+      // Chromium clipboard payload without replacing the developer's system clipboard.
+      await input.evaluate((field) => {
+        const data = new DataTransfer();
+        const bytes = Uint8Array.from(
+          atob(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          ),
+          (c) => c.charCodeAt(0),
+        );
+        data.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+        field.dispatchEvent(
+          new ClipboardEvent('paste', {
+            clipboardData: data,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      await expect(page.getByText(/当前模型不支持图片/)).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: '发送消息' }),
+      ).toBeDisabled();
+      await page.getByRole('button', { name: '预览图片 1' }).click();
+      await expect(page.getByRole('dialog', { name: '图片 1' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog', { name: '图片 1' })).toBeHidden();
+      await page.getByRole('button', { name: '移除图片 1' }).click();
+      await expect(input).toHaveValue('第一问');
+      await input.press('End');
       await input.press('Shift+Enter');
       await input.pressSequentially('more');
       await input.press('Enter');
