@@ -11,6 +11,7 @@ import { CodingTools } from '@earendil-works/pi-durable/tools';
 import type { ProjectContext } from '../shared/chat';
 import { ProjectEnv, type RunActivity } from './activity';
 import { offline } from './models';
+import { projectContextSections } from './project-context';
 
 async function storage(dir: string, existing: boolean) {
   const file = join(dir, 'session.sqlite');
@@ -50,6 +51,12 @@ export async function openHarness(
     const registry = createRegistry();
     const access = !readOnly && project;
     if (access) registry.install(CodingTools);
+    if (!readOnly) {
+      registry.install({
+        name: 'lure.project-context',
+        sections: projectContextSections(project?.projectRoot),
+      });
+    }
     return await Harness.open(
       db,
       {

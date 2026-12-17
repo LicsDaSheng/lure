@@ -6,7 +6,10 @@ export async function probe(dir: string) {
   const source = offline();
   const harness = await openHarness(dir, source, false);
   try {
-    const root = await harness.root(ctx, { agent: { model: selection } });
+    // 离线自检不读取用户指令，也不将它们写入临时自检会话。
+    const root = await harness.root(ctx, {
+      agent: { model: selection, extensions: [] },
+    });
     const submission = await root.submit(
       { type: 'input', content: '离线验证' },
       ctx,

@@ -81,7 +81,11 @@ async function start() {
                   ].join(':'),
                 }
               : {}),
-            HOME: homedir(),
+            // 端到端测试的 Agent 不读取真实用户的 ~/.lure/SYSTEM.md。
+            HOME: test || homedir(),
+            ...(test && process.platform === 'win32'
+              ? { USERPROFILE: test }
+              : {}),
             SHELL: process.env.SHELL || userInfo().shell || '/bin/sh',
             LURE_PROXY_SETTINGS: JSON.stringify(settings.proxy()),
           },

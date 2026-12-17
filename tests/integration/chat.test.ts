@@ -1,4 +1,6 @@
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { expect, test, vi } from 'vitest';
 import { readChat, readOlder, sendChat } from '../../src/agent/chat';
@@ -361,9 +363,13 @@ test.each(['resume', 'discard'] as const)(
       );
     vi.stubGlobal('fetch', request);
     try {
+      const projectRoot = temp();
       const harness = await openHarness(dir, { models: createModels() }, false);
       const root = await harness.root(ctx, {
-        agent: { model: { provider: provider.id, modelId: 'fixture' } },
+        agent: {
+          model: { provider: provider.id, modelId: 'fixture' },
+          instructions: '旧版内置工具说明',
+        },
       });
       // 同时提交，模拟第一轮未结束且已有后续消息的中断点。
       await Promise.all([
@@ -404,16 +410,21 @@ test.each(['resume', 'discard'] as const)(
         recoverChat(dir, 'stale', action, signal, undefined, provider),
       ).rejects.toThrow();
       expect(request).not.toHaveBeenCalled();
+      writeFileSync(join(projectRoot, 'AGENTS.md'), '中断后新增的项目规则');
       const result = await recoverChat(
         dir,
         pending.recoveryId ?? '',
         action,
         signal,
-        undefined,
+        { projectRoot },
         action === 'resume' ? provider : undefined,
       );
       expect(result.state).toBe(action === 'resume' ? 'idle' : 'aborted');
       expect(request).toHaveBeenCalledTimes(action === 'resume' ? 2 : 0);
+      for (const [, init] of request.mock.calls) {
+        expect(init?.body).toContain('中断后新增的项目规则');
+        expect(init?.body).not.toContain('旧版内置工具说明');
+      }
       expect((await readChat(dir)).state).toBe('idle');
       expect(
         result.messages.filter((m) => m.role === 'user').map((m) => m.text),
