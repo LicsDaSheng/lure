@@ -183,14 +183,17 @@
   .chat-thought button svg:last-child { transition: transform 120ms ease; }
 }
 @keyframes thought-reveal { from { opacity: 0; } }
-.chat-progress { display: flex; align-items: center; gap: 8px; margin: 1rem 0; color: var(--info); font-size: 12px; }
-.chat-generating-icon { flex: none; color: var(--info); transform-origin: 25% 75%; }
+.chat-progress { display: flex; align-items: center; gap: 8px; margin: 1rem 0; color: var(--primary); font-size: 12px; }
+.chat-generating-icon { flex: none; color: var(--primary); }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-generating-icon { animation: wand-sparkle 1.8s ease-in-out infinite; }
+  .chat-generating-icon { animation: generating-breathe 1.6s ease-in-out infinite; }
 }
-@keyframes wand-sparkle {
-  0%, 100% { transform: rotate(-8deg); opacity: .7; }
-  45% { transform: rotate(9deg); opacity: 1; }
+@keyframes generating-breathe {
+  0%, 100% { transform: scale(.88); opacity: .5; filter: none; }
+  50% {
+    transform: scale(1.18); opacity: 1;
+    filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 45%, transparent));
+  }
 }
 .chat-compose-area { min-width: 0; padding: 8px 0 16px; font-size: 12px; overflow-wrap: anywhere; }
 .chat-compose-area > * + * { margin-top: 8px; }

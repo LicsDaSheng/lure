@@ -1,11 +1,11 @@
-import { LoaderCircle, Sparkles, WandSparkles } from 'lucide-react';
+import { Brain, LoaderCircle, Sparkles } from 'lucide-react';
 import type { ReactElement } from 'react';
 import type { Layout } from './conversation-model';
 
 export type Progress = { label: string; icon: ReactElement };
 
 export const thoughtIcon = (
-  <Sparkles size={15} className="chat-thought-icon" aria-hidden="true" />
+  <Brain size={15} className="chat-thought-icon" aria-hidden="true" />
 );
 export const busyIcon = (
   <LoaderCircle size={15} className="work-spin" aria-hidden="true" />
@@ -14,11 +14,7 @@ export const thinking = { label: '正在思考…', icon: thoughtIcon };
 const generating = {
   label: '正在生成…',
   icon: (
-    <WandSparkles
-      size={15}
-      className="chat-generating-icon"
-      aria-hidden="true"
-    />
+    <Sparkles size={17} className="chat-generating-icon" aria-hidden="true" />
   ),
 };
 const stopping = { label: '正在停止…', icon: busyIcon };
