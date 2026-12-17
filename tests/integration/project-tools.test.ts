@@ -105,12 +105,15 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
     const dir = temp();
     const system = join(home, '.lure', 'SYSTEM.md');
     const agents = join(projectRoot, 'AGENTS.md');
+    const append = join(projectRoot, '.pi', 'APPEND_SYSTEM.md');
+    mkdirSync(join(projectRoot, '.pi'));
     mkdirSync(join(home, '.lure'));
     writeFileSync(agents, '项目初始规则');
     writeFileSync(join(projectRoot, 'a'), '测试内容');
     const bodies = gateway((completed) => {
       if (completed === 0) {
         writeFileSync(system, '全局规则');
+        writeFileSync(append, '项目补充规则');
         writeFileSync(agents, '项目更新规则');
         return [['read', { path: 'a' }]];
       }
@@ -126,18 +129,21 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
         .join('\n');
     expect(prompt(0)).toContain('项目初始规则');
     expect(prompt(0)).not.toContain('全局规则');
-    expect(prompt(1)).toMatch(/项目根目录是工具.*全局规则.*项目更新规则/s);
+    expect(prompt(1)).toMatch(
+      /项目根目录是工具.*全局规则.*项目补充规则.*项目更新规则/s,
+    );
+    expect(readFileSync(system, 'utf8')).toBe('全局规则');
     expect(prompt(1)).not.toContain('项目初始规则');
 
     const signal = new AbortController().signal;
     rmSync(system);
     await sendChat(dir, input, signal, vi.fn(), true, { projectRoot });
     expect(prompt(2)).not.toContain('全局规则');
-    expect(prompt(2)).toContain('项目更新规则');
+    expect(prompt(2)).toMatch(/项目补充规则.*项目更新规则/s);
     writeFileSync(system, '新的全局规则');
     await sendChat(dir, input, signal, vi.fn(), true);
     expect(prompt(3)).toContain('新的全局规则');
-    expect(prompt(3)).not.toMatch(/项目根目录是工具|项目更新规则/);
+    expect(prompt(3)).not.toMatch(/项目根目录是工具|项目补充规则|项目更新规则/);
   } finally {
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });

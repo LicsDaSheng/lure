@@ -14,12 +14,13 @@ const projectFiles = [
   'CLAUDE.MD',
 ];
 
+type InstructionFile = { path: string; text: string };
+
 async function firstReadable(
   folder: string,
   names: string[],
-  tag: 'global_instructions' | 'project_instructions',
   signal?: AbortSignal,
-) {
+): Promise<InstructionFile | undefined> {
   for (const name of names) {
     const path = join(folder, name);
     let text: string;
@@ -33,37 +34,59 @@ async function firstReadable(
     }
     // 第一个可读文件即生效，空的 override 也能屏蔽后面的候选文件。
     text = text.replace(/^\uFEFF/, '');
-    if (!text) return undefined;
-    const source = path
-      .replaceAll('&', '&amp;')
-      .replaceAll('"', '&quot;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;');
-    return `<${tag} path="${source}">\n${text}\n</${tag}>`;
+    return text ? { path, text } : undefined;
   }
 }
 
-export function loadGlobalInstructions(signal?: AbortSignal) {
-  return firstReadable(
-    join(homedir(), '.lure'),
-    ['SYSTEM.md'],
-    'global_instructions',
-    signal,
-  );
+function tagged(
+  { path, text }: InstructionFile,
+  tag: 'global_instructions' | 'project_instructions',
+) {
+  const source = path
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+  return `<${tag} path="${source}">\n${text}\n</${tag}>`;
 }
 
-export function loadProjectInstructions(root: string, signal?: AbortSignal) {
-  return firstReadable(root, projectFiles, 'project_instructions', signal);
+export async function loadGlobalInstructions(
+  signal?: AbortSignal,
+  projectRoot?: string,
+) {
+  const [global, append] = await Promise.all([
+    firstReadable(join(homedir(), '.lure'), ['SYSTEM.md'], signal),
+    projectRoot
+      ? firstReadable(join(projectRoot, '.pi'), ['APPEND_SYSTEM.md'], signal)
+      : undefined,
+  ]);
+  // 仅在本次请求中追加，不写回全局文件；已整份复制到 SYSTEM.md 时避免重复。
+  const parts = [];
+  if (global) parts.push(tagged(global, 'global_instructions'));
+  if (append && append.text !== global?.text)
+    parts.push(tagged(append, 'global_instructions'));
+  return parts.join('\n\n') || undefined;
+}
+
+export async function loadProjectInstructions(
+  root: string,
+  signal?: AbortSignal,
+) {
+  const file = await firstReadable(root, projectFiles, signal);
+  return file && tagged(file, 'project_instructions');
 }
 
 export function projectContextSections(projectRoot?: string): PromptSection[] {
   return [
     // Durable 会把新增的 section 追加到末尾。用内置指令保留首段的位置，
-    // 让后来创建的 SYSTEM.md 仍然排在项目规则之前，两份文件可独立更新。
+    // 让后来创建的 SYSTEM.md 和 APPEND_SYSTEM.md 仍然排在 AGENTS.md 之前。
     section(
       'lure_context',
       async (_, ctx) => {
-        const global = await loadGlobalInstructions(ctx.abortSignal);
+        const global = await loadGlobalInstructions(
+          ctx.abortSignal,
+          projectRoot,
+        );
         if (!projectRoot) return global;
         const tools = `<instructions>\n${toolInstructions}\n</instructions>`;
         return global ? `${tools}\n\n${global}` : tools;

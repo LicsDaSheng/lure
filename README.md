@@ -31,7 +31,8 @@ Agent 空闲时按 Enter 发送，Shift+Enter 换行。运行中可以继续输�
 
 1. 项目对话的内置工具使用说明。
 2. 全局 `~/.lure/SYSTEM.md`。开发版和正式版共用，非项目对话也会加载。
-3. 当前项目根目录中第一个可读取的文件：`AGENTS.override.md` → `AGENTS.md` → `AGENTS.MD` → `CLAUDE.md` → `CLAUDE.MD`。不搜索父目录或子目录。
+3. 当前项目的 `.pi/APPEND_SYSTEM.md`。仅在本次请求中追加到全局指令之后，不改写 `~/.lure/SYSTEM.md`。全局文件不存在时仍生效，两份内容完全相同时只加载一次。
+4. 当前项目根目录中第一个可读取的文件：`AGENTS.override.md` → `AGENTS.md` → `AGENTS.MD` → `CLAUDE.md` → `CLAUDE.MD`。不搜索父目录或子目录。
 
 文件均可选，使用 UTF-8 编码。空文件不注入指令，例如创建空的 `AGENTS.override.md` 可停用该项目的其他候选文件。新增、修改或删除文件后，下一次模型请求即生效，无需重开对话。文件路径和内容会作为系统指令发送给模型服务商，并保存在本地会话记录中，请勿放入密钥等敏感信息。
 

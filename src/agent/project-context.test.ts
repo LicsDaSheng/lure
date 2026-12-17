@@ -41,6 +41,27 @@ test('只加载固定的全局文件和项目根目录，不搜索父目录、�
   );
 });
 
+test('项目补充指令独立加载，内容相同不重复，修改或删除后不沿用旧内容', async () => {
+  mkdirSync(join(project, '.pi'));
+  const append = join(project, '.pi', 'APPEND_SYSTEM.md');
+  const load = () => loadGlobalInstructions(undefined, project);
+  writeFileSync(append, '\uFEFF补充规则');
+  expect(await load()).toBe(
+    `<global_instructions path="${append}">\n补充规则\n</global_instructions>`,
+  );
+  expect(await loadGlobalInstructions()).toBeUndefined();
+  mkdirSync(join(home, '.lure'));
+  writeFileSync(join(home, '.lure', 'SYSTEM.md'), '补充规则');
+  const global = await loadGlobalInstructions();
+  expect(await load()).toBe(global);
+  writeFileSync(append, '更新规则');
+  expect(await load()).toMatch(/补充规则.*更新规则/s);
+  writeFileSync(append, '');
+  expect(await load()).toBe(global);
+  rmSync(append);
+  expect(await load()).toBe(global);
+});
+
 test('同目录只取优先级最高的可读文件，空 override 也能屏蔽其他文件', async () => {
   writeFileSync(join(project, 'CLAUDE.md'), '兼容规则');
   writeFileSync(join(project, 'AGENTS.md'), '项目规则');
