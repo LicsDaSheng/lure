@@ -34,7 +34,7 @@
 .workspace-projects {
   position: relative; grid-template-rows: auto minmax(0, 1fr) auto;
   color: var(--sidebar-text); user-select: none; container-type: inline-size;
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--primary) 5%, var(--sidebar)), var(--sidebar) 74%);
+  background: var(--sidebar-gradient);
 }
 .workspace-projects-header { padding: 0 12px 14px; }
 .workspace-projects-header::before { content: ''; display: block; height: 46px; margin-inline: -12px 34px; app-region: drag; }
@@ -58,9 +58,9 @@
 }
 .workspace-projects .workspace-start {
   margin: 10px 0; min-height: 40px; border: 1px solid var(--border); border-radius: 12px;
-  background: color-mix(in srgb, var(--content) 82%, transparent); color: var(--heading); font-weight: 550; justify-content: center;
+  background: var(--sidebar-action); color: var(--heading); font-weight: 550; justify-content: center;
 }
-.workspace-projects .workspace-start:hover:not(:disabled) { background: var(--content); border-color: var(--border-strong); }
+.workspace-projects .workspace-start:hover:not(:disabled) { background: var(--sidebar-action-hover); border-color: var(--border-strong); }
 .workspace-projects :is(.workspace-project-item, .workspace-knowledge, .workspace-settings) { min-height: 36px; }
 .workspace-project-label { color: var(--foreground); font-weight: 500; }
 .workspace-project-label, .session-label, .workspace-conversation-header h1 {
@@ -265,7 +265,7 @@
 .queue-withdraw { flex: none; width: 24px; justify-content: center; color: var(--sidebar-text); }
 .queue-withdraw:disabled { opacity: .5; }
 .chat-composer {
-  background: var(--input); border: 1px solid var(--border-strong); border-radius: 22px;
+  background: var(--input); border: 1px solid var(--composer-border); border-radius: 22px;
   box-shadow: var(--shadow);
 }
 .chat-composer:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring), var(--shadow); }
