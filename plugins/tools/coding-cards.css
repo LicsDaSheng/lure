@@ -204,6 +204,29 @@
   tab-size: 4;
 }
 
+.work-entry[data-full] {
+  margin: 0;
+}
+.work-entry[data-full] .work-entry-heading {
+  flex-wrap: wrap;
+}
+.work-entry[data-full] .work-target {
+  max-width: calc(100% - 24px);
+}
+.work-entry[data-full] .work-status {
+  max-width: 100%;
+}
+/* The open terminal already shows the command and its output in full. */
+.work-entry[data-full]
+  summary:has(+ .work-terminal)
+  :is(.work-target code, .work-description) {
+  display: none;
+}
+.work-entry[data-full] :is(.work-state, .work-target, .work-description) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .work-image {
   width: 100%;
   overflow: auto;
@@ -268,6 +291,14 @@
 }
 .work-terminal pre {
   background: var(--terminal);
+}
+.work-entry[data-full] pre {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-entry[data-full] pre > code {
+  max-width: 100%;
 }
 .work-entry[data-status="failed"] .work-terminal pre {
   border-left-color: var(--error);

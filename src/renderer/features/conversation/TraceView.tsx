@@ -1,4 +1,4 @@
-import { ArrowRight, Clock3, Ellipsis, Rows2, Search } from 'lucide-react';
+import { ArrowRight, Clock3, Ellipsis, Rows2, Search, X } from 'lucide-react';
 import { memo, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { duration } from '../../../../plugins/tools/coding-words';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
@@ -39,17 +39,17 @@ const TraceRow = memo(function TraceRow({
   columns,
   selected,
   prefix,
-  loadDetail,
+  expanded,
+  setOpen,
   select,
   ...entry
 }: TraceEntry &
   Selection & {
     columns: typeof defaults;
-    loadDetail: LoadToolDetail;
+    expanded: boolean;
+    setOpen: (open: boolean) => void;
   }) {
-  const [open, toggle] = useState(false);
-  const { kind, turn, call, subcall, durationMs, text, tool, result, modelId } =
-    entry;
+  const { kind, turn, call, subcall, durationMs, text, tool, result } = entry;
   return (
     <div
       className="trace-entry"
@@ -60,11 +60,13 @@ const TraceRow = memo(function TraceRow({
       <button
         type="button"
         className="trace-row"
-        aria-expanded={open}
+        title={text.slice(0, 120)}
+        aria-expanded={expanded}
+        aria-controls={expanded ? `${prefix}-detail` : undefined}
         id={`${prefix}-${entry.id}`}
         onClick={() => {
           select(entry.id);
-          toggle(!open);
+          setOpen(!expanded);
         }}
       >
         {columns.time && (
@@ -97,27 +99,63 @@ const TraceRow = memo(function TraceRow({
           </span>
         )}
       </button>
-      {open && (
-        <div className="trace-detail">
-          {modelId && (
-            <p>
-              {modelId}
-              {durationMs !== undefined && ` · ${duration(durationMs)}`}
-            </p>
-          )}
-          {entry.imageCount && (
-            <MessageImages id={entry.id} count={entry.imageCount} />
-          )}
-          {tool ? (
-            <ToolCard message={tool} load={loadDetail} defaultOpen />
-          ) : (
-            <pre>{text}</pre>
-          )}
-        </div>
-      )}
     </div>
   );
 });
+
+function TraceDetail({
+  id,
+  entry,
+  loadDetail,
+  close,
+}: {
+  id: string;
+  entry: TraceEntry;
+  loadDetail: LoadToolDetail;
+  close: () => void;
+}) {
+  const { kind, turn, call, subcall, modelId, durationMs, tool, imageCount } =
+    entry;
+  return (
+    <section
+      className="trace-detail"
+      id={id}
+      data-kind={kind}
+      aria-label="轨迹详情"
+    >
+      <header className="trace-detail-header">
+        <span className="trace-label">
+          <span>{traceLabels[kind]}</span>
+        </span>
+        {tool && <code>{tool.name}</code>}
+        {turn && <span>第 {turn} 轮</span>}
+        {call && <span>调用 {call}</span>}
+        {subcall && <span>子调用 {subcall}</span>}
+        {!tool && durationMs !== undefined && (
+          <span>{duration(durationMs)}</span>
+        )}
+        <button
+          type="button"
+          className="trace-detail-close"
+          aria-label="关闭轨迹详情"
+          title="关闭轨迹详情 (Esc)"
+          onClick={close}
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="trace-detail-content">
+        {modelId && <p>{modelId}</p>}
+        {imageCount && <MessageImages id={entry.id} count={imageCount} />}
+        {tool ? (
+          <ToolCard message={tool} load={loadDetail} full />
+        ) : (
+          <pre>{entry.text}</pre>
+        )}
+      </div>
+    </section>
+  );
+}
 
 const Segment = memo(function Segment({
   prefix,
@@ -156,6 +194,7 @@ export function TraceView({ model, loadDetail, older }: TraceProps) {
   const [visible, setVisible] = useState(defaults);
   const [search, setSearch] = useState('');
   const [selected, select] = useState<string>();
+  const [open, setOpen] = useState(false);
   const layout = useSyncExternalStore(
     model.layout.subscribe,
     model.layout.read,
@@ -176,6 +215,17 @@ export function TraceView({ model, loadDetail, older }: TraceProps) {
       (context || (entry.kind !== 'context' && entry.kind !== 'system')) &&
       matchesTrace(entry, query),
   );
+  // 概览只负责定位；打开详情后，定位和流式更新都跟随同一条记录。
+  const detail = open
+    ? filtered.find((entry) => entry.id === selected)
+    : undefined;
+  if (open && !detail) setOpen(false);
+  function closeDetail() {
+    setOpen(false);
+    document
+      .getElementById(`${id}-${selected}`)
+      ?.focus({ preventScroll: true });
+  }
   const progress = progressFor(layout);
   return (
     <div className="trace-view">
@@ -260,43 +310,68 @@ export function TraceView({ model, loadDetail, older }: TraceProps) {
           </div>
         </fieldset>
       )}
-      <section className="trace-list" aria-label="轨迹记录">
-        {older && (
-          <button
-            className="trace-older"
-            type="button"
-            disabled={older.loading}
-            onClick={older.load}
-          >
-            {older.label}
-          </button>
-        )}
-        {filtered.map((entry) => (
-          <TraceRow
-            key={entry.id}
-            {...entry}
-            columns={visible}
-            selected={selected === entry.id}
-            prefix={id}
+      <fieldset
+        className="trace-body"
+        aria-label="轨迹浏览"
+        onKeyDown={(event) => {
+          if (
+            detail &&
+            event.key === 'Escape' &&
+            !event.defaultPrevented &&
+            event.target instanceof Element &&
+            !event.target.closest('dialog')
+          )
+            closeDetail();
+        }}
+      >
+        <section className="trace-list" aria-label="轨迹记录">
+          {older && (
+            <button
+              className="trace-older"
+              type="button"
+              disabled={older.loading}
+              onClick={older.load}
+            >
+              {older.label}
+            </button>
+          )}
+          {filtered.map((entry) => (
+            <TraceRow
+              key={entry.id}
+              {...entry}
+              columns={visible}
+              selected={selected === entry.id}
+              expanded={detail?.id === entry.id}
+              prefix={id}
+              select={select}
+              setOpen={setOpen}
+            />
+          ))}
+          {!filtered.length && (
+            <p className="trace-empty">
+              {query ? '没有匹配的记录' : '暂无轨迹记录'}
+            </p>
+          )}
+          {layout.running && (
+            <p className="trace-live" role="status">
+              {layout.executing
+                ? '正在执行工具…'
+                : layout.thinking
+                  ? '正在思考…'
+                  : progress.label}
+            </p>
+          )}
+        </section>
+        {detail && (
+          <TraceDetail
+            key={detail.id}
+            id={`${id}-detail`}
+            entry={detail}
             loadDetail={loadDetail}
-            select={select}
+            close={closeDetail}
           />
-        ))}
-        {!filtered.length && (
-          <p className="trace-empty">
-            {query ? '没有匹配的记录' : '暂无轨迹记录'}
-          </p>
         )}
-        {layout.running && (
-          <p className="trace-live" role="status">
-            {layout.executing
-              ? '正在执行工具…'
-              : layout.thinking
-                ? '正在思考…'
-                : progress.label}
-          </p>
-        )}
-      </section>
+      </fieldset>
     </div>
   );
 }

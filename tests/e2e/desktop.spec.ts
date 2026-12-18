@@ -684,6 +684,23 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         page.getByText('来自 chat-b 的回答', { exact: true }),
       ).toBeVisible();
       await expect(models).toHaveText('测试服务 · chat-b · 高');
+      await page.getByRole('tab', { name: '轨迹' }).click();
+      const records = page.getByRole('region', { name: '轨迹记录' });
+      const reply = records.getByRole('button', { name: /来自 chat-a 的回答/ });
+      const panel = page.getByRole('region', { name: '轨迹详情' });
+      await reply.click();
+      await expect(panel).toContainText('长对话内容');
+      const [left, right] = await Promise.all([
+        records.boundingBox(),
+        panel.boundingBox(),
+      ]);
+      if (!left || !right) throw Error('轨迹记录或详情不可见');
+      expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+      expect(right.y).toBe(left.y);
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect(reply).toBeFocused();
+      await page.getByRole('tab', { name: '对话' }).click();
       await page.getByRole('button', { name: /上下文用量/ }).click();
       const context = page.getByRole('region', { name: '上下文窗口' });
       await expect(context).toBeInViewport({ ratio: 1 });

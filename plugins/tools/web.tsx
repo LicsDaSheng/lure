@@ -7,6 +7,7 @@ import {
   InputBlock,
 } from './coding-cards';
 import { duration } from './coding-words';
+import { FullToolContent } from './use-tool-content';
 
 export {
   type Card,
@@ -20,8 +21,9 @@ import './coding-cards.css';
 export const ToolCard = memo(function ToolCard({
   message,
   load,
-  defaultOpen = false,
-}: CardProps & { defaultOpen?: boolean }) {
+  full = false,
+  defaultOpen = full,
+}: CardProps & { defaultOpen?: boolean; full?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const card = cardFor(message.name);
   const Detail =
@@ -89,6 +91,7 @@ export const ToolCard = memo(function ToolCard({
   return (
     <article
       className="work-entry"
+      data-full={full || undefined}
       data-message-id={message.id}
       aria-label={`${label} ${message.path}`.trim()}
       data-status={status}
@@ -99,9 +102,13 @@ export const ToolCard = memo(function ToolCard({
           onToggle={(event) => setOpen(event.currentTarget.open)}
         >
           <summary>{line}</summary>
-          {open && input && <InputBlock {...input} />}
-          {open && Detail && (
-            <Detail key={changes?.source} message={message} load={load} />
+          {open && (
+            <FullToolContent value={full}>
+              {input && <InputBlock {...input} />}
+              {Detail && (
+                <Detail key={changes?.source} message={message} load={load} />
+              )}
+            </FullToolContent>
           )}
         </details>
       ) : (

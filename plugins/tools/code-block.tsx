@@ -80,7 +80,7 @@ export function CodeBlock({
     () => (code.endsWith('\n') ? code.slice(0, -1) : code).split('\n'),
     [code],
   );
-  const cut = lines.length > shown;
+  const cut = !data.full && lines.length > shown;
   const drawn =
     cut && !expanded
       ? (prompt ? lines.slice(-shown) : lines.slice(0, shown)).join('\n')
