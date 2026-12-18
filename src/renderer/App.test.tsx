@@ -13,7 +13,10 @@ import type { Bridge, Preferences } from '../shared/ipc';
 import type { ModelSnapshot } from '../shared/models';
 import { App } from './App';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem('lure.sidebar.v1');
+});
 
 function settingsBridge(): Bridge['settings'] {
   let saved: Preferences = {
@@ -244,7 +247,7 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
   });
   const add = within(projects).getByRole('button', { name: '新增项目' });
   await within(projects).findByText('还没有项目');
-  const newChat = within(projects).getByRole('button', { name: '新聊天' });
+  const newChat = within(projects).getByRole('button', { name: '新对话' });
   expect(newChat.hasAttribute('disabled')).toBe(true);
   fireEvent.click(add);
   await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false));
@@ -316,7 +319,7 @@ it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢�
   await screen.findByRole('button', { name: session.title });
 });
 
-it('侧栏仅在生成期间显示带读屏名称的图标，不修改对话标题', async () => {
+it('侧栏区分生成和未读状态，查看完成的对话后不再提示', async () => {
   const project = { id: crypto.randomUUID(), name: '项目甲', path: '/demo' };
   const id = crypto.randomUUID();
   const chat = chatBridge();
@@ -363,17 +366,23 @@ it('侧栏仅在生成期间显示带读屏名称的图标，不修改对话标�
   const icon = await sidebar.findByRole('img', { name: '生成中' });
   expect(icon.closest('button')?.textContent).toBe('测试对话');
   finish();
+  await sidebar.findByRole('img', { name: '已完成，未查看' });
+  act(() => screen.getByLabelText('消息').focus());
+  fireEvent.focus(window);
   await waitFor(() => expect(sidebar.queryByRole('img')).toBeNull());
   expect(sidebar.getByRole('button', { name: '测试对话' })).toBeDefined();
 });
 
-async function renderTwoProjects() {
+async function renderTwoProjects(
+  extra: Awaited<ReturnType<Bridge['chat']['list']>> = [],
+) {
   const projects = [
     { id: 'a', name: '项目甲', path: '/a' },
     { id: 'b', name: '项目乙', path: '/b' },
   ];
   const chat = chatBridge();
   chat.list = async () => [
+    ...extra,
     { id: 'first', title: '对话甲', projectId: 'a' },
     { id: 'second', title: '对话乙', projectId: 'b' },
   ];
@@ -437,7 +446,6 @@ it('通用设置默认一档，调整后已有对话立即按新档位显示，�
 
 it('点击其他项目只切换列表，点击具体对话才切换右侧内容', async () => {
   const { sidebar, history, second } = await renderTwoProjects();
-  fireEvent.click(second);
   expect(second.getAttribute('aria-expanded')).toBe('false');
   expect(sidebar.queryByRole('list', { name: '项目乙 的对话' })).toBeNull();
   expect(screen.getByText('回答甲')).toBeDefined();
@@ -458,7 +466,6 @@ it('点击其他项目只切换列表，点击具体对话才切换右侧内容'
 it('点击或聚焦对话区只展开当前项目并高亮当前对话，不重载或抢走焦点', async () => {
   const { sidebar, history, first, second } = await renderTwoProjects();
   fireEvent.click(first);
-  fireEvent.click(second);
   expect(first.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(screen.getByText('回答甲'));
   expect(
@@ -478,11 +485,89 @@ it('点击或聚焦对话区只展开当前项目并高亮当前对话，不重�
   expect(history).toHaveBeenCalledOnce();
 });
 
+it('侧栏精简列表保留选中和运行中的对话，搜索含折叠项且不切换会话', async () => {
+  const now = Date.now();
+  const { sidebar, history, first } = await renderTwoProjects([
+    ...Array.from({ length: 8 }, (_, i) => ({
+      id: `s${i}`,
+      projectId: 'a',
+      title: `修复 ${i}`,
+      updated: now - i * 60000,
+    })),
+    { id: 'job', projectId: 'a', title: '运行测试', activity: 'running' },
+    { id: 'other', projectId: 'b', title: 'Deploy', activity: 'recovery' },
+  ]);
+  const click = (name: string) =>
+    fireEvent.click(sidebar.getByRole('button', { name }));
+  expect(sidebar.getByText('对话甲')).toBeDefined();
+  expect(sidebar.getByText('运行测试')).toBeDefined();
+  expect(sidebar.getByText('5分')).toBeDefined();
+  expect(sidebar.queryByText('修复 7')).toBeNull();
+  click('展开其余 2 个对话');
+  expect(sidebar.getByText('修复 7')).toBeDefined();
+  click('收起对话');
+  fireEvent.click(first);
+  expect(sidebar.getByTitle('1 个任务运行中')).toBeDefined();
+  click('搜索');
+  const search = sidebar.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'deploy' } });
+  expect(sidebar.getByRole('img', { name: '等待恢复' })).toBeDefined();
+  expect(sidebar.queryByText('项目甲')).toBeNull();
+  fireEvent.change(search, { target: { value: '修复 7' } });
+  expect(sidebar.getByText('修复 7')).toBeDefined();
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(
+    sidebar
+      .getByRole('button', { name: '项目甲' })
+      .getAttribute('aria-expanded'),
+  ).toBe('false');
+  expect(
+    sidebar
+      .getByRole('button', { name: '项目乙' })
+      .getAttribute('aria-expanded'),
+  ).toBe('false');
+  click('排序与筛选');
+  fireEvent.click(sidebar.getByLabelText('仅运行中'));
+  expect(sidebar.getByText('运行测试')).toBeDefined();
+  expect(sidebar.queryByText('修复 0')).toBeNull();
+  expect(sidebar.queryByText('项目乙')).toBeNull();
+  expect(history).toHaveBeenCalledOnce();
+});
+
+it('侧栏展开、项目排序和宽度在进入设置再返回时保留', async () => {
+  const { sidebar, second } = await renderTwoProjects([
+    {
+      id: 'recent',
+      projectId: 'b',
+      title: '最近对话',
+      updated: Date.now(),
+      activity: 'failed',
+    },
+  ]);
+  fireEvent.click(second);
+  expect(sidebar.getByRole('img', { name: '执行失败' })).toBeDefined();
+  fireEvent.click(sidebar.getByRole('button', { name: '排序与筛选' }));
+  fireEvent.change(sidebar.getByRole('combobox', { name: '项目排序' }), {
+    target: { value: 'recent' },
+  });
+  fireEvent.keyDown(sidebar.getByRole('button', { name: '调整侧栏宽度' }), {
+    key: 'ArrowRight',
+  });
+  fireEvent.click(sidebar.getByRole('button', { name: '设置' }));
+  fireEvent.click(await screen.findByRole('button', { name: '返回工作区' }));
+  const row = await screen.findByRole('button', { name: '项目乙' });
+  expect(row.getAttribute('aria-expanded')).toBe('true');
+  expect(
+    screen.getByRole('main').style.getPropertyValue('--sidebar-width'),
+  ).toBe('290px');
+  expect(screen.getAllByRole('button', { name: /^项目[甲乙]$/ })[0]).toBe(row);
+});
+
 it('新建对话时自动展开当前项目', async () => {
   const { sidebar, first } = await renderTwoProjects();
   fireEvent.click(first);
-  fireEvent.click(sidebar.getByRole('button', { name: '新聊天' }));
-  await sidebar.findByRole('button', { name: '新对话', current: true });
+  fireEvent.click(sidebar.getByRole('button', { name: '新对话' }));
+  await sidebar.findByRole('button', { name: '空白对话', current: true });
   expect(first.getAttribute('aria-expanded')).toBe('true');
 });
 
@@ -516,7 +601,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
   );
   const input = () => screen.getByLabelText('消息') as HTMLTextAreaElement;
   fireEvent.change(input(), { target: { value: '历史草稿' } });
-  fireEvent.click(sidebar.getByRole('button', { name: '新聊天' }));
+  fireEvent.click(sidebar.getByRole('button', { name: '新对话' }));
   await screen.findByRole('button', { name: '切换项目：项目甲' });
   expect(screen.queryByText('历史回答')).toBeNull();
   expect(input().value).toBe('');
@@ -527,7 +612,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
   expect(screen.queryByRole('button', { name: /切换项目：/ })).toBeNull();
   expect(screen.getByRole('heading', { name: '第一条消息' })).toBeDefined();
   expect(input().value).toBe('历史草稿');
-  fireEvent.click(sidebar.getByRole('button', { name: '新对话' }));
+  fireEvent.click(sidebar.getByRole('button', { name: '空白对话' }));
   expect(input().value).toBe('空白对话草稿');
   expect(chat.send).not.toHaveBeenCalled();
 });

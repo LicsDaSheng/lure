@@ -300,6 +300,18 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       await expect(
         status.getByTitle(/test-repo.*修改 1.*新增 1.*已暂存 1.*未暂存 1/),
       ).toBeVisible();
+      await page.getByRole('button', { name: '收起侧栏' }).click();
+      await expect(projects).toBeHidden();
+      await expect(input).toBeVisible();
+      await page.getByRole('button', { name: '展开侧栏' }).click();
+      const resize = projects.getByRole('button', { name: '调整侧栏宽度' });
+      await resize.hover();
+      await page.mouse.down();
+      await page.mouse.move(335, 270, { steps: 5 });
+      await page.mouse.up();
+      await expect(projects).toHaveCSS('width', '335px');
+      await resize.dblclick();
+      await expect(projects).toHaveCSS('width', '280px');
       for (const [width, height] of [
         [1440, 900],
         [1238, 884],
@@ -315,9 +327,9 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
         expect(bar && editor && bar.y + bar.height < editor.y).toBe(true);
         const timeline = await log.boundingBox();
         if (width >= 1238) {
-          expect((await projects.boundingBox())?.width).toBe(276);
+          expect((await projects.boundingBox())?.width).toBe(280);
           expect(timeline?.width).toBe(736);
-          expect(timeline?.x).toBe(276 + (width - 276 - 736) / 2);
+          expect(timeline?.x).toBe(280 + (width - 280 - 736) / 2);
           expect(editor?.width).toBe(734);
         } else {
           expect(editor?.width).toBeGreaterThan(240);

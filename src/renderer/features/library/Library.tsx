@@ -1,9 +1,11 @@
-import { NotebookPen, X } from 'lucide-react';
 import {
   type ReactNode,
+  type Ref,
   useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -66,7 +68,11 @@ function failure(error: unknown) {
     return '版本冲突，未覆盖最新内容。可保留草稿并另存。';
   return '操作未确认，请刷新核对后再试。';
 }
+export type LibraryNavigation = { openKnowledge: () => void };
 export function LibraryWorkspace({
+  ref,
+  visible,
+  show,
   projectId,
   sessionId,
   title,
@@ -74,6 +80,9 @@ export function LibraryWorkspace({
   chat,
   models,
 }: {
+  ref?: Ref<LibraryNavigation>;
+  visible: boolean;
+  show: (visible: boolean) => void;
   models?: ModelSnapshot;
   projectId: string;
   sessionId?: string | null;
@@ -81,28 +90,70 @@ export function LibraryWorkspace({
   children: ReactNode;
   chat: ChatStore;
 }) {
-  const [visible, show] = useState(false);
-  const [draft, setDraft] = useState(() => drafts.get(projectId));
-  const [kind, choose] = useState<Material['kind']>(draft?.kind ?? 'note');
+  const [kind, choose] = useState<Material['kind']>('note');
+  const [draft, setDraft] = useState(() => drafts.get(`${projectId}:note`));
   const global = kind === 'knowledge';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [view, setView] = useState<Material>();
   const [removed, trash] = useState(false);
   const [notice, notify] = useState('');
+  const [query, search] = useState({ text: '' });
+  const [page, setPage] = useState(0);
+  const [result, setResult] = useState<LibraryPage>();
+  const navigate = useCallback(
+    (next: Material['kind'], item?: Material) => {
+      choose(next);
+      setDraft(drafts.get(`${projectId}:${next}`));
+      trash(false);
+      setView(item);
+      setPage(0);
+      setResult(undefined);
+      search({ text: '' });
+      setError('');
+      notify('');
+    },
+    [projectId],
+  );
   const previous = useRef<HTMLElement | null>(null);
-  const panel = useRef<HTMLElement>(null);
+  const chatTab = useRef<HTMLButtonElement>(null);
+  const notesTab = useRef<HTMLButtonElement>(null);
   const open = useCallback(() => {
-    if (!visible && document.activeElement instanceof HTMLElement)
-      previous.current = document.activeElement;
+    if (visible) return;
+    const active = document.activeElement;
+    previous.current =
+      active instanceof HTMLElement && active.closest('#chat-panel')
+        ? active
+        : chatTab.current;
+    notesTab.current?.focus();
     show(true);
+  }, [visible, show]);
+  const openNotes = useCallback(() => {
+    if (global && !busy) navigate('note');
+    open();
+  }, [open, navigate, global, busy]);
+  const close = useCallback(() => show(false), [show]);
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (visible && global) back.current?.focus();
+  }, [visible, global]);
+  useLayoutEffect(() => {
+    if (visible || !previous.current) return;
+    // 等对话重新可见后再还原焦点，不抢走侧栏或标签上的焦点。
+    const active = document.activeElement;
+    if (
+      active === document.body ||
+      active === notesTab.current ||
+      active?.closest('#notes-panel')
+    ) {
+      const target = previous.current.isConnected
+        ? previous.current
+        : chatTab.current;
+      target?.focus();
+    }
+    previous.current = null;
   }, [visible]);
-  const close = useCallback(() => {
-    show(false);
-    previous.current?.focus();
-  }, []);
   useEffect(() => {
-    if (visible) panel.current?.focus();
     function key(event: KeyboardEvent) {
       if (event.key === 'Escape' && visible) close();
       if (
@@ -111,27 +162,27 @@ export function LibraryWorkspace({
         event.key.toLowerCase() === 'n'
       ) {
         event.preventDefault();
-        if (!event.repeat) (visible ? close : open)();
+        if (!event.repeat) (visible ? close : openNotes)();
       }
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [visible, close, open]);
+  }, [visible, close, openNotes]);
   function change(value?: Draft) {
-    if (value) drafts.set(projectId, value);
-    else drafts.delete(projectId);
+    if (value) drafts.set(`${projectId}:${value.kind}`, value);
+    else drafts.delete(`${projectId}:${kind}`);
     setDraft(value);
     setError('');
   }
   function create(body = '', source?: Source, next: Material['kind'] = kind) {
     open();
-    if (busy || draft) {
-      setError('请先处理当前草稿，再新建笔记。');
+    if (busy) return;
+    if (drafts.has(`${projectId}:${next}`)) {
+      if (next !== kind) navigate(next);
+      setError('请先处理当前草稿，再新建资料。');
       return;
     }
-    choose(next);
-    trash(false);
-    setView(undefined);
+    navigate(next);
     change({
       kind: next,
       body,
@@ -153,7 +204,7 @@ export function LibraryWorkspace({
         return;
       }
       if (!item) throw Error();
-      if (draft === drafts.get(projectId)) change();
+      if (draft === drafts.get(`${projectId}:${kind}`)) change();
       trash(false);
       setPage(0);
       setView(item.removed ? undefined : item);
@@ -164,9 +215,6 @@ export function LibraryWorkspace({
       setBusy(false);
     }
   }
-  const [query, search] = useState({ text: '' });
-  const [page, setPage] = useState(0);
-  const [result, setResult] = useState<LibraryPage>();
   const revision = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!visible || draft || view) return;
@@ -198,16 +246,12 @@ export function LibraryWorkspace({
       clearTimeout(timer);
     };
   }, [projectId, visible, draft, view, query, page, removed, kind]);
-  function navigate(next: Material['kind'], item?: Material) {
-    choose(next);
-    trash(false);
-    setView(item);
-    setPage(0);
-    setResult(undefined);
-    search({ text: '' });
-    setError('');
-    notify('');
-  }
+  useImperativeHandle(ref, () => ({
+    openKnowledge() {
+      if (!busy && !global) navigate('knowledge');
+      open();
+    },
+  }));
   const save = sessionId
     ? (body: string, messageId: string, global = false) =>
         create(body, { sessionId, messageId }, global ? 'knowledge' : 'note')
@@ -222,7 +266,8 @@ export function LibraryWorkspace({
         save,
         review: (ref) => {
           open();
-          if (draft || busy) {
+          if (drafts.has(`${projectId}:${ref.kind}`) || busy) {
+            if (!busy && kind !== ref.kind) navigate(ref.kind);
             setError('请先处理草稿。');
             return;
           }
@@ -249,58 +294,99 @@ export function LibraryWorkspace({
       }}
     >
       <header className="workspace-conversation-header">
-        <h1 title={title}>{title}</h1>
-        <button
-          className="library-link"
-          type="button"
-          title="项目笔记 (Ctrl/⌘ Shift N)"
-          aria-expanded={visible}
-          onClick={visible ? close : open}
+        <h1
+          id="workspace-title"
+          title={visible && global ? '全局知识' : title}
+          data-knowledge={visible && global}
         >
-          <NotebookPen size={16} />
-          笔记
-        </button>
+          {visible && global ? '全局知识' : title}
+        </h1>
+        <div
+          className="workspace-tabs"
+          hidden={visible && global}
+          role="tablist"
+          aria-label="工作区视图"
+          onKeyDown={(event) => {
+            const key = event.key;
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key))
+              return;
+            event.preventDefault();
+            const notes = key === 'End' || (key !== 'Home' && !visible);
+            if (notes) openNotes();
+            else {
+              chatTab.current?.focus();
+              close();
+            }
+          }}
+        >
+          <button
+            ref={chatTab}
+            type="button"
+            role="tab"
+            id="chat-tab"
+            aria-controls="chat-panel"
+            aria-selected={!visible}
+            tabIndex={visible ? -1 : 0}
+            onClick={close}
+          >
+            对话
+          </button>
+          <button
+            ref={notesTab}
+            type="button"
+            role="tab"
+            id="notes-tab"
+            aria-controls="notes-panel"
+            aria-selected={visible}
+            tabIndex={visible ? 0 : -1}
+            title="项目笔记 (Ctrl/⌘ Shift N)"
+            onClick={openNotes}
+          >
+            笔记
+          </button>
+        </div>
       </header>
-      {children}
-      {visible && (
-        <aside
-          ref={panel}
-          tabIndex={-1}
-          className="library-panel"
-          aria-label="项目资料"
-        >
-          <div className="model-actions">
-            <button
-              className="model-button"
-              type="button"
-              aria-pressed={!global}
-              disabled={!!draft || busy}
-              onClick={() => navigate('note')}
-            >
-              项目笔记
-            </button>
-            <button
-              type="button"
-              className="model-button"
-              aria-pressed={global}
-              disabled={!!draft || busy}
-              onClick={() => navigate('knowledge')}
-            >
-              全局知识
-            </button>
-            <button
-              type="button"
-              className="library-link"
-              onClick={close}
-              aria-label="关闭资料"
-            >
-              <X size={18} />
-            </button>
-          </div>
+      <div
+        role="tabpanel"
+        id="chat-panel"
+        aria-labelledby="chat-tab"
+        hidden={visible}
+      >
+        {children}
+      </div>
+      <section
+        role={global ? 'region' : 'tabpanel'}
+        id="notes-panel"
+        aria-labelledby={global ? 'workspace-title' : 'notes-tab'}
+        hidden={!visible}
+      >
+        <div className="library-panel">
+          {global && (
+            <div className="model-actions">
+              <button
+                ref={back}
+                className="library-link"
+                type="button"
+                onClick={close}
+              >
+                返回对话
+              </button>
+              <button
+                className="library-link"
+                type="button"
+                disabled={busy}
+                onClick={openNotes}
+              >
+                项目笔记
+              </button>
+              <p>跨项目共享 · 当前对话：{title}</p>
+            </div>
+          )}
           {error && <p role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
           {draft ? (
             <Editor
+              key={kind}
               draft={draft}
               change={change}
               busy={busy}
@@ -554,8 +640,8 @@ export function LibraryWorkspace({
               )}
             </>
           )}
-        </aside>
-      )}
+        </div>
+      </section>
     </LibraryContext.Provider>
   );
 }

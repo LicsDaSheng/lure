@@ -666,6 +666,10 @@ test('同项目切换时保留两个运行，后台输出与终态只更新对�
     );
     b.resolve({ state: 'idle', messages: [], truncated: false });
     await b.promise;
+    const second = send.mock.calls[1]?.[0].runId ?? '';
+    expect(chat.store.getState().unread.has(second)).toBe(true);
+    chat.markRead(second);
+    expect(chat.store.getState().unread.size).toBe(0);
     expect(chat.store.getState().threads[projectId]?.model.run?.id).toBe(runId);
     a.resolve({ state: 'idle', messages: [], truncated: false });
     await a.promise;

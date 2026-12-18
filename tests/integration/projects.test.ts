@@ -73,7 +73,12 @@ test('归档只变更项目状态，重启后重新添加同一目录沿用原�
     expect(service.list()).toEqual([project]);
     expect(service.list('archived')).toEqual([]);
     expect(new Sessions(reopened).summaries()).toEqual([
-      { id: 'sid', projectId: project.id, title: '之前的对话' },
+      {
+        id: 'sid',
+        projectId: project.id,
+        title: '之前的对话',
+        updated: expect.any(Number),
+      },
     ]);
   } finally {
     reopened.close();

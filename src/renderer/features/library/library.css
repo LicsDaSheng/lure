@@ -1,20 +1,11 @@
 .library-panel {
-  position: absolute;
-  z-index: 5;
-  inset: 46px 0 0 auto;
-  width: min(390px, 100%);
-  padding: 18px;
+  height: 100%;
+  padding: 24px max(var(--gutter), (100% - 736px) / 2);
   overflow: auto;
-  background: var(--content);
-  box-shadow: var(--popover-shadow);
-  border-left: 1px solid var(--divider);
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow-wrap: anywhere;
-}
-.library-panel:focus {
-  outline: none;
 }
 .library-panel > * {
   flex: none;

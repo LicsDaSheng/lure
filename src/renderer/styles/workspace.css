@@ -1,7 +1,8 @@
 .workspace-page {
   --gutter: 24px;
   display: grid;
-  grid-template: minmax(0, 1fr) / 276px minmax(0, 1fr);
+  --rail: min(var(--sidebar-width, 280px), 38vw);
+  grid-template: minmax(0, 1fr) / var(--rail) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background: var(--sidebar);
@@ -11,76 +12,136 @@
   scrollbar-width: thin;
   -webkit-font-smoothing: antialiased;
 }
+/* 项目侧栏：标题栏留给系统窗口控件，只有中段滚动。 */
+.workspace-page[data-collapsed=true] { grid-template-columns: minmax(0, 1fr); --toggle-left: 12px; }
+.macos .workspace-page[data-collapsed=true] { --toggle-left: 90px; }
+.workspace-page[data-collapsed=true] .workspace-conversation { border-radius: 0; }
+.workspace-page[data-collapsed=true] .workspace-conversation-header h1 { padding-left: calc(var(--toggle-left) + 44px); }
+.sidebar-toggle {
+  position: absolute; top: 8px; left: var(--toggle-left, calc(var(--rail) - 42px)); z-index: 3;
+  width: 30px; min-height: 30px; justify-content: center; border-radius: 8px;
+  color: var(--muted-foreground); app-region: no-drag;
+}
+.sidebar-toggle:hover { background: var(--hover); color: var(--heading); }
 .workspace-offline, .workspace-brand, .workspace-projects-heading, .chat-controls, .chat-picker {
   display: flex; align-items: center; gap: 8px;
 }
-.workspace-offline, .workspace-brand, .workspace-projects-heading { justify-content: space-between; }
-.workspace-offline { font-size: 12px; }
+.workspace-offline { font-size: 12px; justify-content: space-between; }
 .workspace-offline button { padding: 2px 6px; font-size: 12px; }
-.workspace-projects, .workspace-conversation, .conversation-body {
+.workspace-projects:not([hidden]), .workspace-conversation, .conversation-body {
   display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr);
 }
 .workspace-projects {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  color: var(--sidebar-text); user-select: none;
+  position: relative; grid-template-rows: auto minmax(0, 1fr) auto;
+  color: var(--sidebar-text); user-select: none; container-type: inline-size;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--primary) 5%, var(--sidebar)), var(--sidebar) 74%);
 }
-.workspace-projects-header { padding: 0 8px 16px; }
-.workspace-projects-header::before { content: ''; display: block; height: 46px; app-region: drag; }
-.workspace-brand { height: 46px; padding-left: 8px; font-size: 19px; font-weight: 650; letter-spacing: -.5px; color: var(--heading); }
-.workspace-brand button, .workspace-projects-heading button, .workspace-project-action {
-  width: 30px; justify-content: center; color: var(--muted-foreground);
+.workspace-projects-header { padding: 0 12px 14px; }
+.workspace-projects-header::before { content: ''; display: block; height: 46px; margin-inline: -12px 34px; app-region: drag; }
+.workspace-brand { height: 46px; padding-left: 2px; gap: 6px; font-size: 22px; font-weight: 650; letter-spacing: -.6px; color: var(--heading); }
+.workspace-projects-heading button, .workspace-project-action, .sidebar-search button {
+  width: 29px; justify-content: center; color: var(--muted-foreground);
 }
-.workspace-projects-body { overflow-y: auto; padding-inline: 8px; }
-.workspace-projects-heading { height: 36px; padding-left: 8px; color: var(--subtle-foreground); }
-.workspace-projects-heading h2 { font-weight: 500; }
-.workspace-project-notice { padding: 8px; font-size: 13px; }
-.workspace-project-list > li + li { margin-top: 8px; }
+.workspace-projects-body { overflow-y: auto; padding-inline: 12px; scrollbar-width: thin; }
+.workspace-projects-heading { height: 36px; padding-left: 8px; color: var(--subtle-foreground); gap: 2px; }
+.workspace-projects-heading h2 { font-weight: 500; margin-right: auto; }
+.workspace-projects-heading button:is([aria-expanded=true],[data-active=true]) { color: var(--primary); background: var(--selected); }
+.workspace-project-notice { padding: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.workspace-project-list > li + li { margin-top: 4px; }
 .workspace-project-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
-.workspace-projects button { min-height: 31px; border-radius: 10px; }
+.workspace-projects button { min-height: 30px; border-radius: 8px; }
 .workspace-projects button:hover:not(:disabled) { background: var(--hover); }
-.workspace-projects button:disabled { cursor: default; opacity: .65; }
+.workspace-projects button:disabled { cursor: default; opacity: .56; }
 .workspace-projects button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.workspace-project-item, .workspace-sessions button, .workspace-start, .workspace-settings {
+.workspace-project-item, .workspace-sessions button, .workspace-start, .workspace-settings, .workspace-knowledge {
   width: 100%; padding: 4px 8px; text-align: left; gap: 8px; font-size: 14px;
 }
-.workspace-projects .workspace-start { margin-top: 8px; font-weight: 500; }
+.workspace-projects .workspace-start {
+  margin: 10px 0; min-height: 40px; border: 1px solid var(--border); border-radius: 12px;
+  background: color-mix(in srgb, var(--content) 82%, transparent); color: var(--heading); font-weight: 550; justify-content: center;
+}
+.workspace-projects .workspace-start:hover:not(:disabled) { background: var(--content); border-color: var(--border-strong); }
+.workspace-projects :is(.workspace-project-item, .workspace-knowledge, .workspace-settings) { min-height: 36px; }
 .workspace-project-label { color: var(--foreground); font-weight: 500; }
-.workspace-project-label, .workspace-sessions span, .workspace-conversation-header h1 {
+.workspace-project-label, .session-label, .workspace-conversation-header h1 {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.workspace-projects svg { flex: none; stroke-width: 1.6; }
-.workspace-projects .workspace-sessions button { position: relative; padding-left: 32px; }
-.workspace-session-spinner { position: absolute; left: 9px; color: var(--primary); }
+.workspace-projects svg { flex: none; stroke-width: 1.65; }
+.workspace-project-item svg, .workspace-sessions svg { color: var(--muted-foreground); }
+.workspace-project-item[aria-current] > svg, .workspace-projects .workspace-session-spinner, .workspace-project-item .project-unread { color: var(--primary); }
+.workspace-projects .workspace-sessions button { position: relative; padding-left: 32px; min-height: 34px; }
+.workspace-sessions time { margin-left: auto; color: var(--subtle-foreground); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.workspace-sessions .session-more, .workspace-projects .sidebar-clear { font-size: 12px; color: var(--muted-foreground); }
+.session-indicator { position: absolute; left: 9px; width: 14px; display: grid; place-items: center; }
+.session-indicator svg { color: var(--primary); }
+.session-indicator .lucide-circle-alert { color: var(--error); }
+.session-indicator .lucide-clock-3 { color: var(--warning); }
+.project-running { margin-left: auto; display: flex; gap: 4px; align-items: center; color: var(--primary); font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) {
   .workspace-session-spinner { animation: session-spin 1s linear infinite; }
 }
 @keyframes session-spin { to { transform: rotate(1turn); } }
-.workspace-projects .workspace-sessions button[aria-current],
-.workspace-project-list > li:not(:has(.workspace-sessions [aria-current])) .workspace-project-item[aria-current] {
+.workspace-page:not(:has([data-knowledge=true])) .workspace-sessions button[aria-current],
+.workspace-page:not(:has([data-knowledge=true])) .workspace-project-list > li:not(:has(.workspace-sessions [aria-current])) .workspace-project-item[aria-current],
+.workspace-page:has([data-knowledge=true]) .workspace-knowledge {
   background: var(--selected); color: var(--heading); font-weight: 550;
-  box-shadow: inset 3px 0 var(--primary);
 }
 @media (hover: hover) {
   .workspace-project-row:not(:hover, :focus-within) .workspace-project-action { opacity: 0; }
 }
-.workspace-projects-footer { padding: 8px; }
+.sidebar-search, .sidebar-options { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 13px; }
+.sidebar-search { padding-left: 8px; border-radius: 9px; background: var(--input); border: 1px solid var(--border); }
+.sidebar-search:focus-within { border-color: var(--ring); }
+.sidebar-search input { flex: 1; min-width: 0; outline: none; }
+.sidebar-options { flex-wrap: wrap; padding-inline: 6px; justify-content: space-between; }
+.sidebar-options select { padding: 4px; background: var(--input); border-radius: 6px; }
+.sidebar-options label { display: flex; align-items: center; gap: 4px; accent-color: var(--primary); }
+.workspace-projects .sidebar-clear { padding-inline: 8px; color: var(--primary); }
+.workspace-projects-footer { padding: 8px 12px; }
+.workspace-projects .sidebar-resize {
+  position: absolute; inset: 46px -3px 0 auto; z-index: 2; width: 7px; touch-action: none; cursor: col-resize;
+}
+.workspace-projects .sidebar-resize:hover:not(:disabled), .sidebar-resize:active {
+  background: linear-gradient(to right, transparent 2px, var(--ring) 2px 4px, transparent 4px);
+}
+@container (max-width: 230px) {
+  .workspace-projects-body { padding-inline: 6px; }
+  .workspace-project-action { width: 24px; }
+  .workspace-sessions time { display: none; }
+  .workspace-projects-heading { gap: 0; }
+  .workspace-projects-header, .workspace-projects-footer { padding-inline: 8px; }
+}
 .workspace-loading { place-self: center; }
 .workspace-conversation {
-  position: relative; grid-template-rows: 46px minmax(0, 1fr); background: var(--content); overflow: hidden;
+  position: relative; grid-template-rows: auto minmax(0, 1fr); background: var(--content); overflow: hidden;
   border-radius: 14px 0 0 14px; box-shadow: 0 0 0 1px var(--border);
 }
 .workspace-conversation-header {
-  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto;
-  padding: 0 15px; app-region: drag; user-select: none;
+  min-width: 0; app-region: drag; user-select: none;
 }
-.workspace-conversation-header h1 { font-size: 14px; font-weight: 600; color: var(--heading); }
+.workspace-conversation-header h1 {
+  padding-inline: var(--gutter); line-height: 46px; font-size: 14px; font-weight: 600; color: var(--heading);
+}
+.workspace-tabs:not([hidden]) {
+  display: flex; gap: 28px; padding-inline: var(--gutter); border-bottom: 1px solid var(--divider);
+}
+.workspace-tabs button {
+  position: relative; height: 36px; font-weight: 500; color: var(--muted-foreground); app-region: no-drag;
+}
+.workspace-tabs button:hover { color: var(--heading); }
+.workspace-tabs button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.workspace-tabs button[aria-selected=true] { color: var(--primary); }
+.workspace-tabs button[aria-selected=true]::after {
+  content: ''; position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: currentColor;
+}
+.workspace-conversation > :is([role=tabpanel], [role=region]) { min-height: 0; min-width: 0; }
 .conversation-empty { place-self: center; margin: auto; padding: 12px; text-align: center; }
 .conversation-empty svg { margin: 0 auto 12px; color: var(--primary); }
 .conversation-empty h2 { font-size: 20px; font-weight: 550; }
 .conversation-empty p { margin-top: 6px; font-size: 13px; }
 
 /* 消息和输入面板共用同一条内容边线。 */
-.conversation-body { grid-template-rows: minmax(0, 1fr) auto; }
+.conversation-body { height: 100%; grid-template-rows: minmax(0, 1fr) auto; }
 /* 让绝对定位的 sr-only 消息标题随消息滚动，避免撑高整页。 */
 .chat-log { position: relative; min-height: 0; overflow-y: auto; overflow-anchor: none; }
 .chat-older { margin: 0 auto 16px; font-size: 13px; color: var(--muted-foreground); }
@@ -252,11 +313,8 @@
   .workspace-page button, .chat-picker, .chat-composer { transition: background-color 120ms, border-color 120ms, transform 120ms; }
   .chat-submit:active:not(:disabled) { transform: scale(.95); }
 }
-@media (max-width: 900px) {
-  .workspace-page { grid-template-columns: 234px minmax(0, 1fr); }
-}
 @media (max-width: 680px) {
-  .workspace-page { --gutter: 16px; grid-template-columns: clamp(158px, 32vw, 210px) minmax(0, 1fr); }
+  .workspace-page { --gutter: 16px; --rail: min(var(--sidebar-width, 280px), clamp(158px, 34vw, 210px)); }
   .chat-user-bubble { max-width: 85%; }
   .chat-welcome { gap: 12px; }
   .chat-welcome img { width: 36px; height: 36px; }

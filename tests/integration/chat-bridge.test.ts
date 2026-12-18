@@ -273,7 +273,12 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     });
     expect(request).toHaveBeenCalledOnce();
     expect(await api.chat.list()).toEqual([
-      { id: first, projectId: id, title: '第一问' },
+      {
+        id: first,
+        projectId: id,
+        title: '第一问',
+        updated: expect.any(Number),
+      },
     ]);
     await api.projects.setStatus(id, 'archived');
     expect(await api.projects.list()).toEqual([]);
@@ -282,7 +287,12 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     await api.projects.setStatus(id, 'active');
     expect(await api.chat.history(id, first)).toEqual(reopened);
     expect(await api.chat.list()).toEqual([
-      { id: first, projectId: id, title: '第一问' },
+      {
+        id: first,
+        projectId: id,
+        title: '第一问',
+        updated: expect.any(Number),
+      },
     ]);
     const other = crypto.randomUUID();
     projects.add(other, realpathSync(temp()), '另一个项目');
@@ -433,6 +443,9 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         queued: [{ ...steer.operation, text: steer.operation.text + suffix }],
       });
     });
+    expect((await api.chat.list()).find((s) => s.id === first)?.activity).toBe(
+      'running',
+    );
     // 运行中仍能独立翻页，不能通过会话 ID 跨项目读取。
     const firstEntryId = Number(reopened.messages[0]?.id);
     await expect(api.chat.older(other, first, firstEntryId)).rejects.toThrow(
@@ -661,6 +674,9 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     const calls = request.mock.calls.length;
     const snapshot = await api.chat.history(id, stalled);
     expect(snapshot.state).toBe('recovery');
+    expect(
+      (await api.chat.list()).find((s) => s.id === stalled)?.activity,
+    ).toBe('recovery');
     expect(sessions.get(id, stalled)?.status).toBe('ready');
     const resume = {
       sessionId: stalled,

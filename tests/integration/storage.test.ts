@@ -212,7 +212,7 @@ test('从初版库原地升级，旧会话绑定项目本地工作区', async ()
       { id: 'old', path: dir, name: '原项目' },
     ]);
     expect(new Sessions(db).summaries()).toEqual([
-      { id: 'session', projectId: 'old', title: '旧对话' },
+      { id: 'session', projectId: 'old', title: '旧对话', updated: 1 },
     ]);
   } finally {
     db.close();

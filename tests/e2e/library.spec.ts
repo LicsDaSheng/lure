@@ -114,6 +114,8 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
       return project.id;
     }, `http://127.0.0.1:${port.port}/v1`);
     await page.reload();
+    const notesTab = page.getByRole('tab', { name: '笔记' });
+    const chatTab = page.getByRole('tab', { name: '对话' });
     const button = (name: string) =>
       page.getByRole('button', { name, exact: true });
     const message = page.getByLabel('消息', { exact: true });
@@ -121,6 +123,8 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await message.fill('如何发布？');
     await button('发送消息').click();
     await button('保存为笔记').click();
+    await expect(notesTab).toHaveAttribute('aria-selected', 'true');
+    await expect(message).toBeHidden();
     await page.getByLabel('资料标题').fill('发布');
     await button('保存笔记').click();
     await expect(
@@ -138,11 +142,11 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
       projectId,
     );
     expect(noteId).toBeTruthy();
-    await button('关闭资料').click();
-    await button('新聊天').click();
+    await chatTab.click();
+    await button('新对话').click();
     await message.focus();
     await page.keyboard.press('Control+Shift+n');
-    await expect(button('关闭资料')).toBeVisible();
+    await expect(notesTab).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Escape');
     await expect(message).toBeFocused();
     await button('引用资料').click();
@@ -162,7 +166,7 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await expect(page.locator('.chat-user-bubble')).toContainText(
       '先检查构建产物',
     );
-    await button('笔记').click();
+    await notesTab.click();
     await page.locator('.library-item').click();
     await expect(
       page
@@ -195,12 +199,11 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await expect(page.getByLabel('Markdown 正文')).toHaveValue('构建');
     await button('放弃草稿').click();
     // Stale selections must not reach the provider, or destroy either draft.
-    await button('项目笔记').click();
     await page.locator('.library-item').click();
     await page.getByText('引用到对话', { exact: true }).click();
     await button('添加引用').click();
     await message.fill('保留这条草稿');
-    await button('笔记').click();
+    await notesTab.click();
     await button('编辑').click();
     const editor = page.getByLabel('Markdown 正文');
     await editor.fill('用户的修改');
@@ -222,13 +225,13 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await button('保存笔记').click();
     await expect(page.getByText(/版本冲突/)).toBeVisible();
     await expect(editor).toHaveValue('用户的修改');
-    await button('关闭资料').click();
+    await chatTab.click();
     const before = requests.length;
     await button('发送消息').click();
     await expect(page.getByText(/引用已变更或不可用/)).toBeVisible();
     await expect(message).toHaveValue('保留这条草稿');
     expect(requests).toHaveLength(before);
-    await button('笔记').click();
+    await notesTab.click();
     await expect(editor).toHaveValue('用户的修改');
     await button('放弃草稿').click();
     await page
@@ -265,8 +268,8 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await expect(
       page.locator('.library-panel').getByRole('switch'),
     ).toHaveCount(0);
-    await button('关闭资料').click();
-    await button('新聊天').click();
+    await button('返回对话').click();
+    await button('新对话').click();
     await message.fill('生产数据库升级前要做什么？');
     await button('发送消息').click();
     await expect(page.getByText('迁移方案已生成', { exact: true })).toBeVisible(
@@ -351,6 +354,8 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
   const app = await launch(dir);
   try {
     const page = await app.firstWindow();
+    const notesTab = page.getByRole('tab', { name: '笔记' });
+    const chatTab = page.getByRole('tab', { name: '对话' });
     const button = (name: string) =>
       page.getByRole('button', { name, exact: true });
     await app.evaluate(
@@ -374,14 +379,32 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     });
     await button('稍后配置').click();
     await button('新增项目').click();
-    await button('笔记').click();
+    await expect(page.getByRole('tab')).toHaveText(['对话', '笔记']);
+    await expect(chatTab).toHaveAttribute('aria-selected', 'true');
+    await chatTab.press('ArrowRight');
+    await expect(notesTab).toBeFocused();
     await button('新建笔记').click();
     const title = page.getByLabel('资料标题'),
       body = page.getByLabel('Markdown 正文');
     await title.fill('客户 X');
     await body.fill('/private/companyX');
+    await button('全局知识').click();
+    await expect(page.getByRole('heading', { name: '全局知识' })).toBeVisible();
+    await expect(page.getByRole('tablist')).toBeHidden();
+    await button('新建知识').click();
+    await title.fill('独立的知识候选');
+    await button('项目笔记').click();
+    await expect(body).toHaveValue('/private/companyX');
+    await button('全局知识').click();
+    await expect(title).toHaveValue('独立的知识候选');
+    await button('取消发布').click();
+    await button('新对话').click();
+    await expect(chatTab).toHaveAttribute('aria-selected', 'true');
+    await expect(body).toBeHidden();
+    await notesTab.click();
+    await expect(body).toHaveValue('/private/companyX');
     await button('新增项目').click();
-    await button('笔记').click();
+    await notesTab.click();
     await expect(page.getByText('没有匹配的资料')).toBeVisible();
     await expect(title).toHaveCount(0);
     const switchProject = async (path: string) => {
@@ -390,7 +413,7 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
         .filter({ has: page.getByTitle(realpathSync(path), { exact: true }) })
         .getByRole('button', { name: '新建对话' })
         .click();
-      await button('笔记').click();
+      await notesTab.click();
     };
     await switchProject(folder);
     await expect(body).toHaveValue('/private/companyX');
@@ -432,7 +455,7 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     await expect(page.getByText('来源仅原项目可核对')).toBeVisible();
     await expect(page.locator('.library-panel')).toContainText('独立环境准备');
     await expect(page.locator('.library-panel')).not.toContainText('companyX');
-    await button('关闭资料').click();
+    await button('返回对话').click();
     const message = page.getByLabel('消息', { exact: true });
     await message.fill('构建');
     await button('推荐知识').click();

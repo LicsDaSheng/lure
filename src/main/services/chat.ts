@@ -46,6 +46,11 @@ type Job = {
 };
 export class ChatService {
   private readonly jobs = new Map<string, Job>();
+  // 只展示已确认的任务状态，不为绘制侧栏逐一打开会话库。
+  private readonly activity = new Map<
+    string,
+    'failed' | 'recovery' | 'completed'
+  >();
   private closed = false;
   readonly workspaces: WorkspaceService;
   constructor(
@@ -69,7 +74,13 @@ export class ChatService {
     );
   }
   list() {
-    return this.sessions.summaries();
+    return this.sessions.summaries().map((item) => {
+      const id = String(item.id);
+      const activity = this.jobs.get(id)?.runId
+        ? 'running'
+        : this.activity.get(id);
+      return activity ? { ...item, activity } : item;
+    });
   }
   async gitStatus(projectId: string, sessionId: string) {
     // The renderer allocates its optimistic session ID before the first checkout exists.
@@ -308,6 +319,16 @@ export class ChatService {
     )
       .then(
         (result) => {
+          if (result.state === 'failed' || result.state === 'recovery')
+            this.activity.set(id, result.state);
+          else if (params) {
+            if (
+              result.state === 'idle' &&
+              (!('action' in params) || params.action === 'resume')
+            )
+              this.activity.set(id, 'completed');
+            else this.activity.delete(id);
+          }
           if (
             !this.closed &&
             params &&
@@ -317,8 +338,10 @@ export class ChatService {
           return result;
         },
         (error) => {
-          if (!this.closed && params && error instanceof ChatInterrupted)
+          if (!this.closed && params && error instanceof ChatInterrupted) {
+            this.activity.set(id, 'failed');
             this.sessions.setStopReason(id, error.reason);
+          }
           throw error;
         },
       )
@@ -424,7 +447,9 @@ export class ChatService {
       onIdleTimeout,
       tools?.access,
     );
-    return { ...chatSnapshot.parse(result), sessionId };
+    const resolved = chatSnapshot.parse(result);
+    if (!this.closed) this.sessions.mark(sessionId, 'ready');
+    return { ...resolved, sessionId };
   }
   private async execute(
     projectId: string,

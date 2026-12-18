@@ -102,9 +102,16 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     threads: Record<string, Thread>;
     sessions: SessionList;
     running: string[];
+    unread: Set<string>;
     listFailed?: boolean;
     catalog?: ThinkingCatalog;
-  }>(() => ({ threads: {}, sessions: [], running: [] }));
+  }>(() => ({ threads: {}, sessions: [], running: [], unread: new Set() }));
+  function markRead(id: string) {
+    if (!store.getState().unread.has(id)) return;
+    const unread = new Set(store.getState().unread);
+    unread.delete(id);
+    store.setState({ unread });
+  }
   const drafts = new Map<string, Draft>();
   // 只保留在途会话的完整视图；终态释放后台消息和增量记录。
   const jobs = new Map<
@@ -141,9 +148,22 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     try {
       const sessions = await window.lure.chat.list();
       if (request === revision) {
-        for (const session of sessions) local.delete(session.id);
+        const state = store.getState();
+        const background = new Set(
+          state.sessions
+            .filter(
+              (s) => s.activity === 'running' && !state.running.includes(s.id),
+            )
+            .map((s) => s.id),
+        );
+        const unread = new Set(state.unread);
+        for (const session of sessions) {
+          local.delete(session.id);
+          if (background.has(session.id) && session.activity === 'completed')
+            unread.add(session.id);
+        }
         publish(sessions);
-        store.setState({ listFailed: false });
+        store.setState({ listFailed: false, unread });
       }
     } catch {
       if (request === revision) store.setState({ listFailed: true });
@@ -204,6 +224,18 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
             ? undefined
             : thread.error,
       });
+      if (
+        !active &&
+        snapshot.sessionId &&
+        (snapshot.state === 'failed' || snapshot.state === 'recovery')
+      ) {
+        const activity = snapshot.state;
+        store.setState((state) => ({
+          sessions: state.sessions.map((s) =>
+            s.id === snapshot.sessionId ? { ...s, activity } : s,
+          ),
+        }));
+      }
       if (active && snapshot.sessionId) {
         const id = snapshot.sessionId;
         jobs.set(active.id, { projectId, thread: current(projectId) });
@@ -491,6 +523,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         id,
         projectId,
         title: sessionTitle(draft),
+        updated: Date.now(),
       });
     }
     patch(projectId, {
@@ -516,6 +549,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         stopping: false,
       },
     });
+    markRead(id);
     jobs.set(runId, { projectId, thread: current(projectId), images });
     publish();
     return track(projectId, id, runId, request, before);
@@ -529,6 +563,14 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   ) {
     try {
       const result = await request();
+      const action = jobs.get(runId)?.thread.model.run?.action;
+      if (
+        result.state === 'idle' &&
+        action !== 'compact' &&
+        action !== 'discard'
+      ) {
+        store.setState((state) => ({ unread: new Set(state.unread).add(id) }));
+      }
       update(runId, {
         snapshot: mergeLatest(jobs.get(runId)?.thread.snapshot, result),
         olderStatus: undefined,
@@ -596,7 +638,18 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
           workspace: finished.workspace,
         });
       jobs.delete(runId);
-      publish();
+      const status = finished?.snapshot?.state;
+      const activity =
+        status === 'recovery'
+          ? 'recovery'
+          : status === 'failed' || finished?.error
+            ? 'failed'
+            : undefined;
+      publish(
+        store
+          .getState()
+          .sessions.map((s) => (s.id === id ? { ...s, activity } : s)),
+      );
       void refresh();
     }
   }
@@ -701,6 +754,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     load,
     loadOlder,
     subscribe,
+    markRead,
     send,
     compact: (projectId: string) =>
       execute(projectId, current(projectId).choice, 'compact'),
