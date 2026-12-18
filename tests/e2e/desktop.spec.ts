@@ -303,7 +303,20 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       await page.getByRole('button', { name: '收起侧栏' }).click();
       await expect(projects).toBeHidden();
       await expect(input).toBeVisible();
-      await page.getByRole('button', { name: '展开侧栏' }).click();
+      const expand = page.getByRole('button', { name: '展开侧栏' });
+      // Playwright 的点击绕过了 Electron 原生窗口拖拽区，需额外检查按钮下方的元素。
+      const overlapsDragRegion = await expand.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return document
+          .elementsFromPoint(x + width / 2, y + height / 2)
+          .some(
+            (el) =>
+              getComputedStyle(el).getPropertyValue('app-region') === 'drag',
+          );
+      });
+      expect(overlapsDragRegion).toBe(false);
+      await expand.click();
+      await expect(projects).toBeVisible();
       const resize = projects.getByRole('button', { name: '调整侧栏宽度' });
       await resize.hover();
       await page.mouse.down();

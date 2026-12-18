@@ -16,7 +16,10 @@
 .workspace-page[data-collapsed=true] { grid-template-columns: minmax(0, 1fr); --toggle-left: 12px; }
 .macos .workspace-page[data-collapsed=true] { --toggle-left: 90px; }
 .workspace-page[data-collapsed=true] .workspace-conversation { border-radius: 0; }
-.workspace-page[data-collapsed=true] .workspace-conversation-header h1 { padding-left: calc(var(--toggle-left) + 44px); }
+/* 用外边距让标题拖拽区避开展开按钮，内边距仍会被 Electron 视为可拖拽区域。 */
+.workspace-page[data-collapsed=true] .workspace-conversation-header h1 {
+  margin-left: calc(var(--toggle-left) + 44px); padding-left: 0;
+}
 .sidebar-toggle {
   position: absolute; top: 8px; left: var(--toggle-left, calc(var(--rail) - 42px)); z-index: 3;
   width: 30px; min-height: 30px; justify-content: center; border-radius: 8px;
@@ -117,8 +120,9 @@
   border-radius: 14px 0 0 14px; box-shadow: 0 0 0 1px var(--border);
 }
 .workspace-conversation-header {
-  min-width: 0; app-region: drag; user-select: none;
+  min-width: 0; user-select: none;
 }
+.workspace-conversation-header h1, .workspace-tabs { app-region: drag; }
 .workspace-conversation-header h1 {
   padding-inline: var(--gutter); line-height: 46px; font-size: 14px; font-weight: 600; color: var(--heading);
 }
