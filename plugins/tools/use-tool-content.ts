@@ -19,6 +19,7 @@ export function useToolContent(
         ref: { entryId, callId, ...(kind && { kind }) },
         offset: previous.length,
       });
+      if (next.calls) throw Error('工具详情类型不匹配');
       return {
         ...next,
         code: kind === 'bash' ? next.code + previous : previous + next.code,

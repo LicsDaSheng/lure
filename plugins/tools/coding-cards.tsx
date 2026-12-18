@@ -10,6 +10,7 @@ import {
 import type { ComponentType } from 'react';
 import type { ToolRecord } from '../../src/shared/chat';
 import { CodeBlock } from './code-block';
+import { CodemodeDetail } from './codemode-detail';
 import {
   fileDescription,
   fileFailure,
@@ -109,6 +110,11 @@ for (const [name, label] of Object.entries({
     summary: (count) => `${label} ${count} 次`,
   });
 }
+registerToolCard('codemode', {
+  describe: () => ({ icon: Blocks, label: 'CodeMode' }),
+  detail: CodemodeDetail,
+  summary: (count) => `CodeMode × ${count}`,
+});
 registerToolCard('read', fileCard(FileText, '读取'));
 registerToolCard('write', fileCard(FilePlus2, '写入'));
 registerToolCard('edit', {

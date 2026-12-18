@@ -19,7 +19,6 @@ import {
   ROOT_CONVERSATION_ID,
   type SubmissionId,
 } from '@earendil-works/pi-durable';
-import { CodingTools } from '@earendil-works/pi-durable/tools';
 import type { ToolRequest } from '../../plugins/tools/contract';
 import { readToolChunk } from '../../plugins/tools/worker';
 import {
@@ -46,7 +45,8 @@ import {
   liveContext,
 } from './context';
 import { userImage, userSummary, withImages } from './images';
-import { type NoteAccess, noteTools } from './notes';
+import type { NoteAccess } from './notes';
+import { projectTools } from './project-tools';
 import { openHarness } from './sessions';
 import { outputTail, projectEntries, thoughtOf } from './transcript';
 
@@ -491,6 +491,13 @@ async function watchProgress(
     const current = entries.slice(start + 1);
     const projection = JSON.stringify([
       current.map((entry) => entry.id),
+      live.nestedTools?.map((tool) => [
+        tool.parentTaskId,
+        tool.taskId,
+        tool.status,
+        tool.summary?.isError,
+        tool.summary?.durationMs,
+      ]),
       live.tools?.map((tool) => [
         tool.callId,
         tool.status,
@@ -533,12 +540,40 @@ async function watchProgress(
   return watch;
 }
 
-function projectTools(project?: ProjectContext, notes?: NoteAccess) {
-  if (!project) return [];
-  return [
-    ...(CodingTools.tools ?? []),
-    ...(notes ? noteTools(notes, project.agentKnowledge) : []),
-  ];
+function pendingScript(m: ChatSnapshot['messages'][number]) {
+  return m.role === 'tool' && !!m.codemode && m.status === 'unconfirmed';
+}
+
+async function openRun(
+  dir: string,
+  source: Parameters<typeof openHarness>[1],
+  existing: boolean,
+  project?: ProjectContext,
+  activity?: RunActivity,
+  notes?: NoteAccess,
+  resuming = false,
+) {
+  const plan = projectTools(project, notes);
+  try {
+    const harness = await openHarness(
+      dir,
+      source,
+      false,
+      existing,
+      project,
+      resuming,
+      activity,
+      plan,
+    );
+    return {
+      harness,
+      tools: plan.tools,
+      close: () => harness.close(ctx).finally(plan.close),
+    };
+  } catch (error) {
+    await plan.close();
+    throw error;
+  }
 }
 
 // 确认只针对用户看到的那次中断；放弃不需要模型凭据，也不先启动调度。
@@ -566,15 +601,14 @@ export async function recoverChat(
     action === 'resume' && provider && choice
       ? chatModels({ ...choice, provider })
       : { models: createModels(), definition: undefined };
-  const harness = await openHarness(
+  const { harness, tools, close } = await openRun(
     dir,
     source,
-    false,
     true,
-    project,
-    action === 'resume',
+    action === 'resume' ? project : undefined,
     activity,
     notes,
+    action === 'resume',
   );
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
@@ -594,7 +628,8 @@ export async function recoverChat(
     await root.configure(
       {
         instructions: null,
-        ...(notes && { tools: projectTools(project, notes) }),
+        tools,
+        cwd: project?.projectRoot ?? null,
         compaction: compactionPolicy(source.definition?.contextWindow),
       },
       ctx,
@@ -613,7 +648,9 @@ export async function recoverChat(
           root,
           signal,
           progress,
-          new Set(snapshot.messages.map((m) => m.id)),
+          new Set(
+            snapshot.messages.filter((m) => !pendingScript(m)).map((m) => m.id),
+          ),
           activity,
         )
       : undefined;
@@ -644,7 +681,7 @@ export async function recoverChat(
       await watch?.stop();
     }
   } finally {
-    await harness.close(ctx);
+    await close();
   }
 }
 // 手动压缩只提交摘要任务，不调用 submit(input/continue)，不改变上一轮的失败或续跑状态。
@@ -714,13 +751,11 @@ export async function sendChat(
   notes?: NoteAccess,
 ) {
   const source = chatModels(input);
-  const harness = await openHarness(
+  const { harness, tools, close } = await openRun(
     dir,
     source,
-    false,
     existing,
     project,
-    false,
     activity,
     notes,
   );
@@ -747,7 +782,7 @@ export async function sendChat(
         model: source.model,
         thinkingLevel: input.thinking,
         cwd: project?.projectRoot ?? null,
-        tools: projectTools(project, notes),
+        tools,
         instructions: null,
         maxTurns: input.maxTurns ?? 200,
         compaction: compactionPolicy(source.definition?.contextWindow),
@@ -813,6 +848,6 @@ export async function sendChat(
       await watch.stop();
     }
   } finally {
-    await harness.close(ctx);
+    await close();
   }
 }

@@ -1,3 +1,4 @@
+import { nestedStatus } from '../../../../plugins/tools/coding-words';
 import type { ChatSnapshot, ModelCall, ToolRecord } from '../../../shared/chat';
 
 type Message = ChatSnapshot['messages'][number];
@@ -162,6 +163,11 @@ export function matchesTrace(entry: TraceEntry, query: string) {
     !query ||
     [traceLabels[entry.kind], entry.text, entry.modelId, entry.result].some(
       (field) => field?.toLowerCase().includes(query),
+    ) ||
+    !!entry.tool?.codemode?.calls.some((call) =>
+      [call.name, call.target, nestedStatus[call.status]].some((value) =>
+        value?.toLowerCase().includes(query),
+      ),
     )
   );
 }

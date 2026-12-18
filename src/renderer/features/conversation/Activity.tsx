@@ -40,7 +40,7 @@ export const Activity = memo(
     let current: ToolRecord | undefined;
     for (const step of calls) {
       counts.set(step.name, (counts.get(step.name) ?? 0) + 1);
-      if (step.status === 'failed') failed++;
+      if (step.status === 'failed' || step.codemode?.failed) failed++;
       if (step.status === 'unconfirmed') unknown++;
       if (step.status === 'running' || step.status === 'pending') {
         active++;

@@ -1,6 +1,15 @@
 import type { ToolRecord } from '../../src/shared/chat';
 import type { EditChanges } from './contract';
 
+export const nestedStatus = {
+  pending: '等待',
+  running: '执行中',
+  success: '成功',
+  failed: '失败',
+  cancelled: '已取消',
+  unconfirmed: '未确认',
+};
+
 export function fileName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 }

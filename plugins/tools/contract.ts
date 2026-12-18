@@ -8,7 +8,18 @@ const editRef = z.strictObject({
 export type EditRef = z.infer<typeof editRef>;
 // 没有 kind 的旧引用仅可读 edit 差异。其余引用必须匹配指定工具和记录类型。
 export const detailRef = editRef.extend({
-  kind: z.enum(['write', 'read', 'image', 'bash', 'command']).optional(),
+  kind: z
+    .enum([
+      'write',
+      'read',
+      'image',
+      'bash',
+      'command',
+      'codemode-script',
+      'codemode-output',
+      'codemode-calls',
+    ])
+    .optional(),
 });
 export type DetailRef = z.infer<typeof detailRef>;
 export const toolRequest = z.strictObject({
@@ -16,9 +27,26 @@ export const toolRequest = z.strictObject({
   offset: z.int().nonnegative(),
 });
 export type ToolRequest = z.infer<typeof toolRequest>;
+export const nestedCall = z.strictObject({
+  id: z.int().positive(),
+  name: z.string().min(1).max(256),
+  target: z.string().max(160).optional(),
+  status: z.enum([
+    'pending',
+    'running',
+    'success',
+    'failed',
+    'cancelled',
+    'unconfirmed',
+  ]),
+  durationMs: z.number().nonnegative().optional(),
+});
+export type NestedCall = z.infer<typeof nestedCall>;
+export const nestedPage = z.array(nestedCall).max(100);
 export const chunkSize = 32 * 1024;
-export const toolChunk = z.strictObject({
+const contentChunk = z.strictObject({
   code: z.string().max(chunkSize),
+  calls: z.never().optional(),
   truncated: z.boolean(),
   image: z
     .strictObject({
@@ -31,12 +59,21 @@ export const toolChunk = z.strictObject({
     })
     .optional(),
 });
+export const toolChunk = z.union([
+  contentChunk,
+  z.strictObject({
+    code: z.literal(''),
+    calls: nestedPage.min(1),
+    truncated: z.boolean(),
+    image: z.never().optional(),
+  }),
+]);
 export type ToolChunk = z.infer<typeof toolChunk>;
 export type LoadToolDetail = (request: ToolRequest) => Promise<ToolChunk>;
 
 export const editChanges = z.strictObject({
   source: z.enum(['applied', 'proposed']),
-  code: toolChunk.shape.code.min(1),
+  code: contentChunk.shape.code.min(1),
   additions: z.int().nonnegative(),
   deletions: z.int().nonnegative(),
   firstChangedLine: z.int().positive().optional(),

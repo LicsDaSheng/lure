@@ -32,80 +32,153 @@ test('2D 笔记回执超时不能标记为失败或成功', async () => {
   });
 });
 
-test('2D 在应用库写入后、会话收到回执前截取快照，恢复同一次工具调用只创建一条', async () => {
-  const dir = temp(),
-    crashed = temp(),
-    project = { projectRoot: temp() },
-    root = temp();
-  const projectId = crypto.randomUUID(),
-    sessionId = crypto.randomUUID();
-  const db = openApp(root);
-  const keys: string[] = [];
-  const signal = new AbortController().signal;
-  orderedGateway([['notes_create', { title: '结论', body: '保留一次' }]]);
-  try {
-    new Projects(db).add(projectId, project.projectRoot, '项目');
-    new Sessions(db).create(sessionId, projectId, '对话');
-    const library = new Library(db);
-    const access: NoteAccess = async (call) => {
-      keys.push(call.key);
-      const receipt = library.agent(projectId, sessionId, call);
-      if (keys.length === 1) {
-        const storage = new DatabaseSync(join(dir, 'session.sqlite'), {
+test.each(['direct', 'codemode'])(
+  '2D %s 在应用库写入后、会话收到回执前截取快照，恢复同一次工具调用只创建一条',
+  async (mode) => {
+    const dir = temp(),
+      crashed = temp(),
+      project = { projectRoot: temp() },
+      root = temp();
+    const projectId = crypto.randomUUID(),
+      sessionId = crypto.randomUUID();
+    const db = openApp(root);
+    const keys: string[] = [];
+    const signal = new AbortController().signal;
+    const args = { title: '结论', body: '保留一次' };
+    if (mode === 'codemode') {
+      orderedGateway([
+        [
+          'codemode',
+          { code: `await tools.notes_create(${JSON.stringify(args)});` },
+        ],
+      ]);
+    } else orderedGateway([['notes_create', args]]);
+    try {
+      new Projects(db).add(projectId, project.projectRoot, '项目');
+      new Sessions(db).create(sessionId, projectId, '对话');
+      const library = new Library(db);
+      const access: NoteAccess = async (call) => {
+        keys.push(call.key);
+        const receipt = library.agent(projectId, sessionId, call);
+        if (keys.length === 1) {
+          const storage = new DatabaseSync(join(dir, 'session.sqlite'), {
+            readOnly: true,
+          });
+          try {
+            await backup(storage, join(crashed, 'session.sqlite'));
+          } finally {
+            storage.close();
+          }
+        }
+        return receipt;
+      };
+      await sendChat(
+        dir,
+        input,
+        signal,
+        vi.fn(),
+        false,
+        project,
+        undefined,
+        undefined,
+        access,
+      );
+      const pending = await readChat(crashed);
+      expect(pending.state).toBe('recovery');
+      expect(pending.messages.find((m) => m.role === 'tool')).toMatchObject({
+        status: 'unconfirmed',
+      });
+      if (mode === 'codemode') {
+        const discarded = temp();
+        const storage = new DatabaseSync(join(crashed, 'session.sqlite'), {
           readOnly: true,
         });
         try {
-          await backup(storage, join(crashed, 'session.sqlite'));
+          await backup(storage, join(discarded, 'session.sqlite'));
         } finally {
           storage.close();
         }
+        expect(
+          (
+            await recoverChat(
+              discarded,
+              pending.recoveryId ?? '',
+              'discard',
+              signal,
+            )
+          ).state,
+        ).toBe('aborted');
+        expect((await readChat(discarded)).recoveryId).toBeUndefined();
       }
-      return receipt;
-    };
-    await sendChat(
-      dir,
+      const resumed = await recoverChat(
+        crashed,
+        pending.recoveryId ?? '',
+        'resume',
+        signal,
+        project,
+        input.provider,
+        undefined,
+        undefined,
+        undefined,
+        access,
+      );
+      expect(resumed.messages.find((m) => m.role === 'tool')).toMatchObject({
+        status: 'success',
+      });
+      expect(keys).toHaveLength(2);
+      expect(keys[1]).toBe(keys[0]);
+      expect(
+        library.run({
+          projectId,
+          kind: 'note',
+          input: { action: 'search', query: '', page: 0 },
+        }).total,
+      ).toBe(1);
+    } finally {
+      db.close();
+    }
+  },
+);
+test('同一次发送中的直接调用和脚本共用知识授权及搜索次数', async () => {
+  const projectRoot = temp(),
+    db = openApp(temp());
+  const projectId = crypto.randomUUID(),
+    sessionId = crypto.randomUUID();
+  try {
+    new Projects(db).add(projectId, projectRoot, '项目');
+    new Sessions(db).create(sessionId, projectId, '会话');
+    const grant = new Library(db).forRun(projectId, sessionId);
+    expect(grant.agentKnowledge).toBe(true);
+    orderedGateway([
+      ['knowledge_search', { query: 'test' }],
+      [
+        'codemode',
+        {
+          code: `for(let i=0;i<3;i++) {
+      try {await tools.knowledge_search({query:'test'})}catch{}
+    }`,
+        },
+      ],
+    ]);
+    const result = await sendChat(
+      temp(),
       input,
-      signal,
+      new AbortController().signal,
       vi.fn(),
       false,
-      project,
+      { projectRoot, agentKnowledge: true },
       undefined,
       undefined,
-      access,
+      async (call) => grant.access(call),
     );
-    const pending = await readChat(crashed);
-    expect(pending.state).toBe('recovery');
-    expect(pending.messages.find((m) => m.role === 'tool')).toMatchObject({
-      status: 'unconfirmed',
-    });
-    const resumed = await recoverChat(
-      crashed,
-      pending.recoveryId ?? '',
-      'resume',
-      signal,
-      project,
-      input.provider,
-      undefined,
-      undefined,
-      undefined,
-      access,
-    );
-    expect(resumed.messages.find((m) => m.role === 'tool')).toMatchObject({
-      status: 'success',
-    });
-    expect(keys).toHaveLength(2);
-    expect(keys[1]).toBe(keys[0]);
     expect(
-      library.run({
-        projectId,
-        kind: 'note',
-        input: { action: 'search', query: '', page: 0 },
-      }).total,
-    ).toBe(1);
+      result.messages.find((m) => m.role === 'tool' && m.name === 'codemode'),
+    ).toMatchObject({ status: 'success', codemode: { total: 3, failed: 1 } });
   } finally {
     db.close();
   }
 });
+
 test('4D 模型辅助只发送已选择的原文，不带项目上下文或工具', async () => {
   const bodies = gateway([]);
   const result = await distill(input.provider, input.modelId, '选定正文');
