@@ -52,8 +52,6 @@ jobs:
           - { runner: macos-15-intel, platform: macos, arch: x64, ext: dmg }
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      # Override the developer mirror in .npmrc on GitHub-hosted runners.
-      npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +64,9 @@ jobs:
           architecture: ${{ matrix.arch }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        env:
+          # Override .npmrc only for Electron installation. Builder tools use their own release repositories.
+          npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
       - run: pnpm typecheck
       - run: pnpm build
       - name: Package native Electron distribution
