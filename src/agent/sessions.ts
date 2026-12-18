@@ -7,12 +7,11 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { CodingTools } from '@earendil-works/pi-durable/tools';
 import type { ProjectContext } from '../shared/chat';
 import { ProjectEnv, type RunActivity } from './activity';
 import { offline } from './models';
-import { type NoteAccess, noteTools } from './notes';
 import { projectContextSections } from './project-context';
+import type { ProjectToolPlan } from './project-tools';
 
 async function storage(dir: string, existing: boolean) {
   const file = join(dir, 'session.sqlite');
@@ -46,24 +45,22 @@ export async function openHarness(
   project?: ProjectContext,
   resuming = false,
   activity?: RunActivity,
-  notes?: NoteAccess,
+  plan?: ProjectToolPlan,
 ): ReturnType<typeof Harness.open> {
   const db = await storage(dir, existing);
   try {
     const registry = createRegistry();
     const access = !readOnly && project;
-    if (access) registry.install(CodingTools);
-    if (access && notes)
-      registry.install({
-        name: 'lure.notes',
-        tools: noteTools(notes, access.agentKnowledge),
-      });
+    if (access && plan) {
+      for (const extension of plan.extensions) registry.install(extension);
+    }
     if (!readOnly) {
       registry.install({
         name: 'lure.project-context',
         sections: projectContextSections(
           project?.projectRoot,
-          !!notes && project?.agentKnowledge,
+          plan?.knowledge,
+          plan?.codemode,
         ),
       });
     }

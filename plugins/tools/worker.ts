@@ -1,4 +1,5 @@
 import { type EntryRecord, ToolResultEntry } from '@earendil-works/pi-durable';
+import { callsPage } from '../../src/agent/codemode-record';
 import {
   chunkSize,
   type EditChanges,
@@ -136,6 +137,12 @@ export function readToolChunk(
       message.toolCallId === ref.callId
     ) {
       const diagnostics = !!entry.data?.diagnostics.length;
+      if (message.toolName === 'codemode') {
+        if (ref.kind === 'codemode-output')
+          return chunk(toolOutput(message.content, diagnostics), offset);
+        if (ref.kind === 'codemode-calls')
+          return callsPage(message.details, offset);
+      }
       if (message.toolName === 'edit' && !ref.kind && !message.isError) {
         const code = applied(message.details);
         if (code) return chunk(code, offset);
@@ -183,6 +190,12 @@ export function readToolChunk(
           typeof part.arguments.command === 'string'
         )
           return chunk(part.arguments.command, offset);
+        if (
+          part.name === 'codemode' &&
+          ref.kind === 'codemode-script' &&
+          typeof part.arguments.code === 'string'
+        )
+          return chunk(part.arguments.code, offset);
         if (part.name !== 'edit' || ref.kind) continue;
         const code = replacements(part.arguments);
         if (code) return chunk(code, offset);

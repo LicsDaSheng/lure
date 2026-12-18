@@ -18,6 +18,12 @@ import {
   type ModelCall,
   type ToolRecord,
 } from '../shared/chat';
+import {
+  finishScript,
+  liveScript,
+  scriptRecord,
+  scriptText,
+} from './codemode-record';
 import { userSummary } from './images';
 
 function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
@@ -188,6 +194,8 @@ export function projectEntries(
             status: 'unconfirmed',
             text: '结果未确认',
           };
+          if (name === 'codemode')
+            record.codemode = scriptRecord(ref, part.arguments.code);
           if (name === 'read') {
             record.offset = positive(part.arguments.offset);
             record.limit = positive(part.arguments.limit);
@@ -218,6 +226,11 @@ export function projectEntries(
         const record = calls.get(message.toolCallId);
         if (!record || record.name !== message.toolName) continue;
         calls.delete(message.toolCallId);
+        if (record.codemode)
+          finishScript(record, message.details, {
+            entryId: entry.id,
+            callId: message.toolCallId,
+          });
         // 会话被取消或打断时，工具结果未确认；区别于 Shell 返回的 Command aborted 错误。
         if (
           entry.data?.diagnostics.some(
@@ -257,6 +270,21 @@ export function projectEntries(
             !!diagnostics.length,
             record.name === 'bash' ? legacy : undefined,
           );
+        if (record.codemode) {
+          record.text = message.isError ? '脚本失败' : '脚本完成';
+          const text = output();
+          const fallback = diagnostics.find(
+            (d) => d.severity === 'error',
+          )?.message;
+          record.preview = (text || fallback || '')
+            .slice(0, 4096)
+            .replace(/[\uD800-\uDBFF]$/, '');
+          if (text.length > 4096)
+            record.detailRef = { ...ref, kind: 'codemode-output' };
+          if (text.length > 4096 || record.outputLimited)
+            record.truncated = true;
+          continue;
+        }
         if (record.name === 'bash') {
           const text = output();
           commandResult(record, text, diagnostics, legacy);
@@ -321,6 +349,7 @@ export function projectEntries(
             : record.name === 'write'
               ? '正在写入'
               : '正在执行';
+    if (record.codemode && live) liveScript(record, live, slot);
     if (record.name === 'bash') {
       const output = slot.output ?? '';
       record.preview = outputTail(output);
@@ -337,5 +366,7 @@ export function projectEntries(
     const changes = proposed();
     if (changes) record.changes = changes;
   }
+  for (const message of messages)
+    if (message.role === 'tool' && message.codemode) scriptText(message);
   return { messages, choice, overflow };
 }

@@ -396,7 +396,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
   const dir = temp();
   const project = temp();
   // 两次普通问答，随后读写文件、执行成功和失败命令，最后再请求回答。
-  const toolSteps = 5;
+  const toolSteps = 6;
   const afterFiles = 2 + toolSteps + 1;
   const received: {
     model: string;
@@ -495,6 +495,17 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
               name: 'bash',
               arguments: JSON.stringify({
                 command: 'printf diagnostic >&2; exit 7',
+              }),
+            },
+          },
+          {
+            index: 0,
+            id: 'script_1',
+            type: 'function',
+            function: {
+              name: 'codemode',
+              arguments: JSON.stringify({
+                code: `const textFile=await tools.read({path:'note.txt'}); text(textFile.includes('510')?'脚本验证成功':'数据异常');`,
               }),
             },
           },
@@ -703,7 +714,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       );
       await input.fill('请写入并读取 note.txt');
       await input.press('Enter');
-      const steps = page.getByRole('button', { name: /读取 1 个文件.*5 步/ });
+      const steps = page.getByRole('button', { name: /读取 1 个文件.*6 步/ });
       await steps.click();
       await expect(page.getByText('退出码 0', { exact: true })).toBeVisible();
       const failure = page.getByText('exit 7', { exact: true });
@@ -735,6 +746,14 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.reload();
       await steps.click();
       await expect(page.getByText('note.txt', { exact: true })).toHaveCount(3);
+      const script = page.getByRole('article', { name: 'CodeMode' });
+      await script.locator('summary').click();
+      await expect(script.getByLabel('嵌套工具调用')).toContainText(
+        'read note.txt',
+      );
+      await expect(script.locator('pre').last()).toContainText('脚本验证成功');
+      await expect(script.locator('pre').first()).toContainText('tools.read');
+      await script.locator('summary').click();
       const write = page.getByRole('article', { name: '写入 note.txt' });
       await write.locator('summary').click();
       await expect(write.locator('pre')).toHaveText('项目内写入');

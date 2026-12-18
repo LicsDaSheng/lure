@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { detailRef, editChanges } from '../../plugins/tools/contract';
+import {
+  detailRef,
+  editChanges,
+  nestedPage,
+} from '../../plugins/tools/contract';
 import { reference } from './library';
 import { modelId, providerId, providerKind } from './models';
 import { workspaceChoice } from './projects';
@@ -200,6 +204,21 @@ export const toolRecord = z.strictObject({
   changes: editChanges.optional(),
   detailRef: detailRef.optional(),
   commandRef: detailRef.optional(),
+  codemode: z
+    .strictObject({
+      scriptRef: detailRef,
+      callsRef: detailRef.optional(),
+      timeoutMs: z.int().positive().optional(),
+      maxOutputTokens: z.int().positive().optional(),
+      coverage: z.enum(['complete', 'partial', 'unavailable']),
+      total: z.int().nonnegative(),
+      failed: z.int().nonnegative(),
+      cancelled: z.int().nonnegative(),
+      unconfirmed: z.int().nonnegative(),
+      hiddenWrites: z.int().nonnegative(),
+      calls: nestedPage,
+    })
+    .optional(),
   offset: z.int().positive().optional(),
   limit: z.int().positive().optional(),
   fileError: z.string().max(4096).optional(),

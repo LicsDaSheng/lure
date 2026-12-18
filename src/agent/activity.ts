@@ -18,6 +18,16 @@ export class RunActivity {
       live.generation?.attempt,
       live.compactions?.map(({ taskId, attempt }) => [taskId, attempt]),
       live.generation?.message?.content,
+      live.nestedTools?.map((tool) => [
+        tool.parentTaskId,
+        tool.taskId,
+        tool.status,
+        tool.summary?.isError,
+        tool.output?.length,
+        tool.output?.slice(-256),
+        tool.droppedBytes,
+        tool.droppedLines,
+      ]),
       live.tools?.map((tool) => [
         tool.taskId,
         tool.callId,

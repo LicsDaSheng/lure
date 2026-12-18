@@ -222,6 +222,35 @@
   max-width: none;
   cursor: zoom-out;
 }
+.work-nested {
+  margin-block: 12px;
+  font-size: 12px;
+}
+.work-nested ol {
+  margin: 6px 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+  max-height: 24rem;
+  overflow: auto;
+}
+.work-nested li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.work-nested small {
+  grid-column: 1 / -1;
+  color: var(--warning);
+}
+.work-nested [data-status="failed"] span {
+  color: var(--error);
+}
+.work-nested button {
+  color: var(--primary);
+}
 .work-note {
   font-size: 12px;
   margin-top: 6px;

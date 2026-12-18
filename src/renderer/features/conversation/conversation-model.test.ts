@@ -66,6 +66,29 @@ test('同一会话的多个视图只收到所订阅的切片，输出不唤醒�
   expect(layout).not.toHaveBeenCalled();
 });
 
+test('中断恢复实时覆盖历史工具行，切换或结束时不重复追加', () => {
+  const model = new ConversationModel();
+  const before: ToolRecord = {
+    ...bash,
+    name: 'codemode',
+    status: 'unconfirmed',
+  };
+  const history = [before];
+  model.update(history);
+  model.update(history, {
+    ...run,
+    action: 'resume',
+    partial: '',
+    records: [{ ...before, status: 'running' }],
+  });
+  expect(model.layout.read().turns.flat()).toHaveLength(1);
+  expect(model.row(before.id)?.content.read()).toMatchObject({
+    status: 'running',
+  });
+  model.update(history);
+  expect(model.row(before.id)?.content.read()).toEqual(before);
+});
+
 test('思考、排队和正文与历史行隔离；一帧内的变更先写入后通知', () => {
   const model = new ConversationModel();
   const history: ChatSnapshot['messages'] = [
