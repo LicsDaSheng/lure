@@ -11,6 +11,7 @@ import {
 import type { ChatStore } from '../conversation/store';
 
 export const LibraryContext = createContext<{
+  tracing?: boolean;
   open: () => void;
   save?: (body: string, messageId: string, global?: boolean) => void;
   review: (ref: Reference) => void;

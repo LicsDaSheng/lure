@@ -1,9 +1,36 @@
 import { cleanup, render } from '@testing-library/react';
+import { type PropsWithChildren, useState } from 'react';
 import { afterEach, vi } from 'vitest';
+import { useStore } from 'zustand';
 import type { Bridge, TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import { LibraryWorkspace } from '../library/Library';
 import { Conversation } from './Conversation';
-import { createChatStore } from './store';
+import { type ChatStore, createChatStore } from './store';
+
+function Tabs({
+  children,
+  chat,
+  projectId,
+}: PropsWithChildren<{ chat: ChatStore; projectId: string }>) {
+  const [visible, show] = useState(false);
+  const sessionId = useStore(
+    chat.store,
+    (state) => state.threads[projectId]?.sessionId,
+  );
+  return (
+    <LibraryWorkspace
+      chat={chat}
+      projectId={projectId}
+      sessionId={sessionId}
+      title="示例"
+      visible={visible}
+      show={show}
+    >
+      {children}
+    </LibraryWorkspace>
+  );
+}
 
 export const providerId = crypto.randomUUID();
 export const models: ModelSnapshot = {
@@ -34,6 +61,7 @@ export function setup(
   }),
   providers = models.providers,
   detail: TranscriptDetail = 4,
+  withTabs = false,
 ) {
   const projectId = crypto.randomUUID();
   const usage = vi.fn<Bridge['models']['usage']>().mockResolvedValue({
@@ -99,7 +127,15 @@ export function setup(
       configure={() => {}}
     />
   );
-  const view = render(renderChat(projectId));
+  const renderView = (id: string, level = detail) =>
+    withTabs ? (
+      <Tabs key={id} chat={chat} projectId={id}>
+        {renderChat(id, level)}
+      </Tabs>
+    ) : (
+      renderChat(id, level)
+    );
+  const view = render(renderView(projectId));
   return {
     projectId,
     chat,
@@ -109,7 +145,7 @@ export function setup(
     stop,
     emit,
     switchTo: (id: string, level?: TranscriptDetail) =>
-      view.rerender(renderChat(id, level)),
+      view.rerender(renderView(id, level)),
   };
 }
 afterEach(() => {

@@ -57,6 +57,23 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
     const result = await run(projectRoot, dir);
     expect(result.state).toBe('idle');
     expect(JSON.stringify(result.messages)).not.toContain('规则');
+    const calls = result.messages.flatMap((message) =>
+      'modelCall' in message && message.modelCall ? [message.modelCall] : [],
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({
+      modelId: input.modelId,
+      durationMs: expect.any(Number),
+      prompt: {
+        contextChars: expect.any(Number),
+        projectChars: expect.any(Number),
+        toolsAdded: 4,
+      },
+    });
+    expect(calls[1]?.prompt?.contextChars).toBeGreaterThan(
+      calls[0]?.prompt?.contextChars ?? 0,
+    );
+    expect((await readChat(dir)).messages).toEqual(result.messages);
     const prompt = (i: number) =>
       bodies[i]?.messages
         .filter((m) => m.role === 'system')

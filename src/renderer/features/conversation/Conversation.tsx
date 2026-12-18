@@ -23,6 +23,7 @@ import { ReferenceChips } from '../library/References';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
+import { ConversationViews } from './ConversationViews';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
 import { ProjectStatus } from './ProjectStatus';
@@ -275,8 +276,27 @@ export function Conversation({
     else if (choice) void chat.send(projectId, choice);
     input.current?.focus();
   }
+  const olderLabel =
+    thread.olderStatus === 'loading'
+      ? '正在加载更早的消息…'
+      : thread.olderStatus === 'failed'
+        ? '加载失败，点击重试'
+        : '加载更早的消息';
   return (
-    <div className="conversation-body">
+    <ConversationViews
+      model={model}
+      loadDetail={loadDetail}
+      loadImage={loadImage}
+      older={
+        snapshot?.olderEntryId !== undefined
+          ? {
+              label: olderLabel,
+              loading: thread.olderStatus === 'loading',
+              load: loadOlder,
+            }
+          : undefined
+      }
+    >
       <div
         ref={log}
         className="chat-log"
@@ -323,11 +343,7 @@ export function Conversation({
               disabled={thread.olderStatus === 'loading'}
               onClick={loadOlder}
             >
-              {thread.olderStatus === 'loading'
-                ? '正在加载更早的消息…'
-                : thread.olderStatus === 'failed'
-                  ? '加载失败，点击重试'
-                  : '加载更早的消息'}
+              {olderLabel}
             </button>
           )}
           <LoadImage.Provider value={loadImage}>
@@ -693,6 +709,6 @@ export function Conversation({
           </div>
         </form>
       </div>
-    </div>
+    </ConversationViews>
   );
 }

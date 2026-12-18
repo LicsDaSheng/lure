@@ -34,7 +34,7 @@
 .workspace-projects {
   position: relative; grid-template-rows: auto minmax(0, 1fr) auto;
   color: var(--sidebar-text); user-select: none; container-type: inline-size;
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--primary) 5%, var(--sidebar)), var(--sidebar) 74%);
+  background: var(--sidebar-gradient);
 }
 .workspace-projects-header { padding: 0 12px 14px; }
 .workspace-projects-header::before { content: ''; display: block; height: 46px; margin-inline: -12px 34px; app-region: drag; }
@@ -58,9 +58,9 @@
 }
 .workspace-projects .workspace-start {
   margin: 10px 0; min-height: 40px; border: 1px solid var(--border); border-radius: 12px;
-  background: color-mix(in srgb, var(--content) 82%, transparent); color: var(--heading); font-weight: 550; justify-content: center;
+  background: var(--sidebar-action); color: var(--heading); font-weight: 550; justify-content: center;
 }
-.workspace-projects .workspace-start:hover:not(:disabled) { background: var(--content); border-color: var(--border-strong); }
+.workspace-projects .workspace-start:hover:not(:disabled) { background: var(--sidebar-action-hover); border-color: var(--border-strong); }
 .workspace-projects :is(.workspace-project-item, .workspace-knowledge, .workspace-settings) { min-height: 36px; }
 .workspace-project-label { color: var(--foreground); font-weight: 500; }
 .workspace-project-label, .session-label, .workspace-conversation-header h1 {
@@ -134,14 +134,16 @@
 .workspace-tabs button[aria-selected=true]::after {
   content: ''; position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: currentColor;
 }
-.workspace-conversation > :is([role=tabpanel], [role=region]) { min-height: 0; min-width: 0; }
+.workspace-conversation > :is(.workspace-thread, [role=tabpanel], [role=region]) { min-height: 0; min-width: 0; }
+.workspace-thread:not([hidden]) { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .conversation-empty { place-self: center; margin: auto; padding: 12px; text-align: center; }
 .conversation-empty svg { margin: 0 auto 12px; color: var(--primary); }
 .conversation-empty h2 { font-size: 20px; font-weight: 550; }
 .conversation-empty p { margin-top: 6px; font-size: 13px; }
 
 /* 消息和输入面板共用同一条内容边线。 */
-.conversation-body { height: 100%; grid-template-rows: minmax(0, 1fr) auto; }
+.conversation-body { height: 100%; grid-area: 1 / 1; grid-template-rows: minmax(0, 1fr) auto; }
+.conversation-body[inert] { visibility: hidden; }
 /* 让绝对定位的 sr-only 消息标题随消息滚动，避免撑高整页。 */
 .chat-log { position: relative; min-height: 0; overflow-y: auto; overflow-anchor: none; }
 .chat-older { margin: 0 auto 16px; font-size: 13px; color: var(--muted-foreground); }
@@ -265,7 +267,7 @@
 .queue-withdraw { flex: none; width: 24px; justify-content: center; color: var(--sidebar-text); }
 .queue-withdraw:disabled { opacity: .5; }
 .chat-composer {
-  background: var(--input); border: 1px solid var(--border-strong); border-radius: 22px;
+  background: var(--input); border: 1px solid var(--composer-border); border-radius: 22px;
   box-shadow: var(--shadow);
 }
 .chat-composer:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring), var(--shadow); }
