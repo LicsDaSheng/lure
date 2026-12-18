@@ -144,5 +144,5 @@ jobs:
           sha256sum --check SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Lure $VERSION" --generate-notes \
-            --notes "Binary patches require the exact previous installer and zstd. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/development.md#desktop-release" \
+            --notes 'Binary patches require the exact base installer and zstd. Run `zstd -d -M1024MB --patch-from=OLD_INSTALLER PATCH_FILE -o NEW_INSTALLER` and verify the result against SHA256SUMS.' \
             ./*
