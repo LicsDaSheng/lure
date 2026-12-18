@@ -17,8 +17,12 @@ export {
 
 import './coding-cards.css';
 
-export const ToolCard = memo(function ToolCard({ message, load }: CardProps) {
-  const [open, setOpen] = useState(false);
+export const ToolCard = memo(function ToolCard({
+  message,
+  load,
+  defaultOpen = false,
+}: CardProps & { defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const card = cardFor(message.name);
   const Detail =
     card.detail ?? (message.preview !== undefined ? GenericDetail : undefined);
@@ -90,7 +94,10 @@ export const ToolCard = memo(function ToolCard({ message, load }: CardProps) {
       data-status={status}
     >
       {hasDetail ? (
-        <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <details
+          open={open}
+          onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
           <summary>{line}</summary>
           {open && input && <InputBlock {...input} />}
           {open && Detail && (

@@ -134,14 +134,16 @@
 .workspace-tabs button[aria-selected=true]::after {
   content: ''; position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: currentColor;
 }
-.workspace-conversation > :is([role=tabpanel], [role=region]) { min-height: 0; min-width: 0; }
+.workspace-conversation > :is(.workspace-thread, [role=tabpanel], [role=region]) { min-height: 0; min-width: 0; }
+.workspace-thread:not([hidden]) { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .conversation-empty { place-self: center; margin: auto; padding: 12px; text-align: center; }
 .conversation-empty svg { margin: 0 auto 12px; color: var(--primary); }
 .conversation-empty h2 { font-size: 20px; font-weight: 550; }
 .conversation-empty p { margin-top: 6px; font-size: 13px; }
 
 /* 消息和输入面板共用同一条内容边线。 */
-.conversation-body { height: 100%; grid-template-rows: minmax(0, 1fr) auto; }
+.conversation-body { height: 100%; grid-area: 1 / 1; grid-template-rows: minmax(0, 1fr) auto; }
+.conversation-body[inert] { visibility: hidden; }
 /* 让绝对定位的 sr-only 消息标题随消息滚动，避免撑高整页。 */
 .chat-log { position: relative; min-height: 0; overflow-y: auto; overflow-anchor: none; }
 .chat-older { margin: 0 auto 16px; font-size: 13px; color: var(--muted-foreground); }

@@ -1,5 +1,5 @@
 import { ChevronRight, ListChecks } from 'lucide-react';
-import { memo, useMemo, useState, useSyncExternalStore } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { duration } from '../../../../plugins/tools/coding-words';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { cardFor } from '../../../../plugins/tools/web';
@@ -7,26 +7,14 @@ import type { ToolRecord } from '../../../shared/chat';
 import type { Row } from './conversation-model';
 import { MessageRow } from './MessageRow';
 import { busyIcon, type Progress, thoughtIcon } from './progress';
+import { useSlices } from './useSlices';
 
 function useActivitySummary(steps: Row[]) {
-  const group = useMemo(() => {
-    const slots = steps.flatMap((row) => (row.summary ? [row.summary] : []));
-    let snapshot = slots.map((slot) => slot.read());
-    return {
-      subscribe(listener: () => void) {
-        const off = slots.map((slot) => slot.subscribe(listener));
-        return () => {
-          for (const release of off) release();
-        };
-      },
-      read() {
-        if (slots.some((slot, i) => slot.read() !== snapshot[i]))
-          snapshot = slots.map((slot) => slot.read());
-        return snapshot;
-      },
-    };
-  }, [steps]);
-  return useSyncExternalStore(group.subscribe, group.read);
+  const slots = useMemo(
+    () => steps.flatMap((row) => (row.summary ? [row.summary] : [])),
+    [steps],
+  );
+  return useSlices(slots);
 }
 
 export const Activity = memo(

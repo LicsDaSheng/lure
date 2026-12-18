@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useStore } from 'zustand';
 import { Markdown } from '../../../../plugins/markdown/web';
 import {
   type LibraryAction,
@@ -115,6 +116,14 @@ export function LibraryWorkspace({
     },
     [projectId],
   );
+  const [traceSession, selectTrace] = useState<string>();
+  const loaded = useStore(
+    chat.store,
+    (state) => !!state.threads[projectId]?.snapshot,
+  );
+  const canTrace = !!sessionId && loaded;
+  const tracing = canTrace && traceSession === sessionId && !visible;
+  if (traceSession && !tracing) selectTrace(undefined);
   const previous = useRef<HTMLElement | null>(null);
   const chatTab = useRef<HTMLButtonElement>(null);
   const notesTab = useRef<HTMLButtonElement>(null);
@@ -259,6 +268,7 @@ export function LibraryWorkspace({
   return (
     <LibraryContext.Provider
       value={{
+        tracing,
         open: () => {
           if (!draft) setView(undefined);
           open();
@@ -311,12 +321,21 @@ export function LibraryWorkspace({
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key))
               return;
             event.preventDefault();
-            const notes = key === 'End' || (key !== 'Home' && !visible);
-            if (notes) openNotes();
-            else {
-              chatTab.current?.focus();
-              close();
-            }
+            const tabs = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                '[role="tab"]',
+              ),
+            );
+            const index = tabs.indexOf(event.target as HTMLButtonElement);
+            const step = key === 'ArrowLeft' ? -1 : 1;
+            const target =
+              key === 'Home'
+                ? tabs[0]
+                : key === 'End'
+                  ? tabs.at(-1)
+                  : tabs[(index + step + tabs.length) % tabs.length];
+            target?.focus();
+            target?.click();
           }}
         >
           <button
@@ -325,12 +344,31 @@ export function LibraryWorkspace({
             role="tab"
             id="chat-tab"
             aria-controls="chat-panel"
-            aria-selected={!visible}
-            tabIndex={visible ? -1 : 0}
-            onClick={close}
+            aria-selected={!visible && !tracing}
+            tabIndex={visible || tracing ? -1 : 0}
+            onClick={() => {
+              selectTrace(undefined);
+              close();
+            }}
           >
             对话
           </button>
+          {canTrace && (
+            <button
+              type="button"
+              role="tab"
+              id="trace-tab"
+              aria-controls="trace-panel"
+              aria-selected={tracing}
+              tabIndex={tracing ? 0 : -1}
+              onClick={() => {
+                selectTrace(sessionId);
+                close();
+              }}
+            >
+              轨迹
+            </button>
+          )}
           <button
             ref={notesTab}
             type="button"
@@ -346,12 +384,7 @@ export function LibraryWorkspace({
           </button>
         </div>
       </header>
-      <div
-        role="tabpanel"
-        id="chat-panel"
-        aria-labelledby="chat-tab"
-        hidden={visible}
-      >
+      <div className="workspace-thread" hidden={visible}>
         {children}
       </div>
       <section

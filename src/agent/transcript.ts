@@ -12,7 +12,12 @@ import {
   proposedChanges,
   toolOutput,
 } from '../../plugins/tools/worker';
-import { type ChatSnapshot, chatChoice, type ToolRecord } from '../shared/chat';
+import {
+  type ChatSnapshot,
+  chatChoice,
+  type ModelCall,
+  type ToolRecord,
+} from '../shared/chat';
 import { userSummary } from './images';
 
 function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
@@ -104,6 +109,7 @@ export function projectEntries(
   // 成功的历史调用只处理实际差异，不再生成一份参数预览。
   const proposals = new Map<ToolRecord, () => ToolRecord['changes']>();
   let choice: ChatSnapshot['choice'];
+  let prompt: ModelCall['prompt'];
   let overflow = false;
   for (const entry of entries) {
     // Durable 用 user 消息携带摘要；它不是用户输入，也不能产生新的导航轮次。
@@ -125,13 +131,21 @@ export function projectEntries(
       choice = chatChoice.safeParse(entry.data).data;
     for (const message of entry.model ?? []) {
       const id = String(entry.id);
-      if (message.role === 'user') {
+      if (message.role === 'system') {
+        // 只记录会话内实际出现的系统变更，不重读磁盘或透传系统指令。
+        prompt = {
+          contextChars: message.sections?.lure_context?.length,
+          projectChars: message.sections?.lure_project?.length,
+          toolsAdded: message.toolsAdded?.length ?? 0,
+        };
+      } else if (message.role === 'user') {
         overflow = false;
         messages.push({ id, role: 'user', ...userSummary(message.content) });
       } else if (message.role === 'assistant') {
         overflow = message.stopReason === 'error' && isContextOverflow(message);
         const thought = thoughtOf(message);
         if (thought) messages.push(thought);
+        const start = messages.length;
         let previousText: ChatSnapshot['messages'][number] | undefined;
         for (const [index, part] of message.content.entries()) {
           if (part.type === 'text' && part.text) {
@@ -190,6 +204,15 @@ export function projectEntries(
             proposals.set(record, () => proposedChanges(part.arguments, ref));
           calls.set(part.id, record);
           messages.push(record);
+        }
+        const first = messages[start];
+        if (first?.role === 'assistant' || first?.role === 'tool') {
+          first.modelCall = {
+            modelId: message.model,
+            durationMs: message.durationMs,
+            prompt,
+          };
+          prompt = undefined;
         }
       } else if (message.role === 'toolResult' && ToolResultEntry.is(entry)) {
         const record = calls.get(message.toolCallId);

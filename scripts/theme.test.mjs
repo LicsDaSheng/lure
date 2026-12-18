@@ -48,6 +48,8 @@ it.each(themes.map((theme) => [theme['color-scheme'], theme]))(
         'primary',
         'success',
         'thinking',
+        'trace-user',
+        'trace-tool',
       ],
       input: ['foreground', 'placeholder', 'primary'],
       sidebar: ['sidebar-text', 'muted-foreground', 'subtle-foreground'],

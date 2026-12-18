@@ -42,6 +42,12 @@
   --error: #b33247;
   --thinking: #7050b5;
 
+  --trace-user: #3158b6;
+  --trace-tool: #a2490b;
+  --trace-user-bar: #5c7bf0;
+  --trace-tool-bar: #d96e16;
+  --trace-context-bar: #55af70;
+
   --code: #f5f6fb;
   --code-text: #303449;
   --code-header: #eeeff6;
@@ -107,6 +113,12 @@
   --warning: #e3b66e;
   --error: #ff858d;
   --thinking: #b5a5ee;
+
+  --trace-user: #9fbaff;
+  --trace-tool: #ffb474;
+  --trace-user-bar: #85a1ff;
+  --trace-tool-bar: #e89350;
+  --trace-context-bar: #6cb78c;
 
   --code: #14161b;
   --code-text: #cdd2de;

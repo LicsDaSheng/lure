@@ -160,8 +160,22 @@ export const queueInput = z.strictObject({
   operation: queueOperation,
 });
 export type QueueInput = z.infer<typeof queueInput>;
+// 每次模型回复只在首条正文或工具记录上标注一次。指令只传分区大小，不传正文。
+const modelCall = z.strictObject({
+  modelId: z.string(),
+  durationMs: z.number().optional(),
+  prompt: z
+    .strictObject({
+      contextChars: z.int().nonnegative().optional(),
+      projectChars: z.int().nonnegative().optional(),
+      toolsAdded: z.int().nonnegative(),
+    })
+    .optional(),
+});
+export type ModelCall = z.infer<typeof modelCall>;
 export const toolRecord = z.strictObject({
   id: z.string(),
+  modelCall: modelCall.optional(),
   role: z.literal('tool'),
   name: z.string().min(1).max(256),
   path: z.string().max(512),
@@ -205,6 +219,7 @@ export const chatMessage = z.union([
     text: z.string(),
     imageCount,
     modelId: z.string().optional(),
+    modelCall: modelCall.optional(),
   }),
 ]);
 const contextUsage = z.strictObject({
