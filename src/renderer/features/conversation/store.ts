@@ -318,6 +318,10 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       (j) => j.projectId === projectId && j.thread.sessionId === sessionId,
     )?.thread;
     const saved = drafts.get(sessionId ?? blank);
+    // 新对话沿用模型和思考强度，但不自动开启额外消耗额度的快速模式。
+    const initialChoice = thread.choice?.fastMode
+      ? { ...thread.choice, fastMode: false }
+      : thread.choice;
     drafts.delete(sessionId ?? blank);
     patch(projectId, {
       sessionId,
@@ -331,7 +335,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       attachments: saved?.attachments ?? [],
       references: saved?.references,
       imageError: undefined,
-      choice: saved?.choice ?? (sessionId === null ? thread.choice : undefined),
+      choice: saved?.choice ?? (sessionId === null ? initialChoice : undefined),
       error: saved?.error,
       snapshot:
         (sessionId === null || saved?.unsaved) && store.getState().catalog

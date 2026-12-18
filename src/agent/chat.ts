@@ -33,6 +33,7 @@ import {
   levelsFor,
   type ProjectContext,
   type QueueOperation,
+  supportsFastMode,
   type ThinkingCatalog,
   type Turn,
 } from '../shared/chat';
@@ -50,12 +51,27 @@ import { openHarness } from './sessions';
 import { outputTail, projectEntries, thoughtOf } from './transcript';
 
 const codex = openaiCodexProvider();
+// Durable 走 streamSimple，不能直接传 Responses 专用的 serviceTier。
+const fastCodex: typeof codex = {
+  ...codex,
+  streamSimple(model, context, options) {
+    return codex.streamSimple(model, context, {
+      ...options,
+      async onPayload(payload, target) {
+        const body = (await options?.onPayload?.(payload, target)) ?? payload;
+        if (!body || typeof body !== 'object') throw Error('无效的 Codex 请求');
+        return { ...body, service_tier: 'priority' };
+      },
+    });
+  },
+};
 const deepseek = deepseekProvider();
 export function capabilities(): ThinkingCatalog {
   return {
     levels: [
       ...codex.getModels().map((m) => ({
         kind: 'openai_codex' as const,
+        fastMode: m.api === 'openai-codex-responses',
         contextWindow: m.contextWindow,
         vision: m.input.includes('image'),
         modelId: m.id,
@@ -72,9 +88,17 @@ export function capabilities(): ThinkingCatalog {
   };
 }
 
-function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
-  if (!levelsFor(capabilities(), provider.kind, modelId).includes(thinking))
+function chatModels({
+  provider,
+  modelId,
+  thinking,
+  fastMode,
+}: Omit<Turn, 'text'>) {
+  const catalog = capabilities();
+  if (!levelsFor(catalog, provider.kind, modelId).includes(thinking))
     throw Error('不支持该思考强度');
+  if (fastMode && !supportsFastMode(catalog, provider.kind, modelId))
+    throw Error('不支持快速模式');
   const models = createModels();
   const auth = {
     apiKey: {
@@ -85,7 +109,7 @@ function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
   if (provider.kind === 'openai_codex') {
     const definition = codex.getModels().find((m) => m.id === modelId);
     if (!definition) throw Error('未知模型');
-    models.setProvider({ ...codex, auth });
+    models.setProvider({ ...(fastMode ? fastCodex : codex), auth });
     return { models, model: { provider: codex.id, modelId }, definition };
   }
   const official = provider.kind === 'deepseek';
@@ -631,7 +655,8 @@ export async function compactChat(
   signal: AbortSignal,
 ): Promise<ChatSnapshot> {
   if (provider.id !== choice.providerId) throw Error('原模型不可用');
-  const source = chatModels({ ...choice, provider });
+  // 手动压缩独立于对话生成，不沿用上次发送的付费加速选项。
+  const source = chatModels({ ...choice, provider, fastMode: false });
   const harness = await openHarness(dir, source, false, true);
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
@@ -733,6 +758,7 @@ export async function sendChat(
       providerId: input.provider.id,
       modelId: input.modelId,
       thinking: input.thinking,
+      ...(input.fastMode && { fastMode: true }),
     };
     const content = input.images
       ? await withImages(input.text, input.images, source.definition, signal)

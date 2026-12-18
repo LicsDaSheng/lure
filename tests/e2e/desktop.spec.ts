@@ -568,10 +568,18 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.getByRole('button', { name: '返回工作区' }).click();
       await page.getByRole('button', { name: '新增项目' }).click();
       const input = page.getByRole('textbox', { name: '消息' });
-      const models = page.getByRole('combobox', { name: '模型', exact: true });
-      const thinking = page.getByRole('combobox', { name: '思考强度' });
-      await models.selectOption({ label: '测试服务 · chat-a' });
-      await thinking.selectOption('low');
+      const models = page.getByRole('button', { name: '模型', exact: true });
+      const picker = page.getByRole('dialog', { name: '选择模型' });
+      const option = (name: string) =>
+        picker.getByRole('button', { name, exact: true });
+      await models.click();
+      await option('测试服务').click();
+      await option('chat-a').click();
+      await expect(models).toHaveText('测试服务 · chat-a · 中');
+      await option('低').click();
+      await expect(picker).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(picker).toBeHidden();
       await input.fill('第一问');
       // Chromium clipboard payload without replacing the developer's system clipboard.
       await input.evaluate((field) => {
@@ -615,8 +623,13 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await expect(
         page.getByText('来自 chat-a 的回答', { exact: true }),
       ).toBeVisible();
-      await models.selectOption({ label: '测试服务 · chat-b' });
-      await thinking.selectOption('high');
+      await models.click();
+      await expect(option('低')).toHaveAttribute('aria-pressed', 'true');
+      await option('chat-b').click();
+      await expect(models).toHaveText('测试服务 · chat-b · 中');
+      await option('高').click();
+      await input.click();
+      await expect(picker).toBeHidden();
       await input.fill('第二问');
       await page.getByRole('button', { name: '发送消息' }).click();
       await expect(
@@ -646,7 +659,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await expect(
         page.getByText('来自 chat-b 的回答', { exact: true }),
       ).toBeVisible();
-      await expect(thinking).toHaveValue('high');
+      await expect(models).toHaveText('测试服务 · chat-b · 高');
       await page.getByRole('button', { name: /上下文用量/ }).click();
       const context = page.getByRole('region', { name: '上下文窗口' });
       await expect(context).toBeInViewport({ ratio: 1 });
@@ -684,7 +697,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         page.getByRole('button', { name: `切换项目：${basename(project)}` }),
       ).toBeVisible();
       await expect(input).toBeFocused();
-      await expect(thinking).toHaveValue('high');
+      await expect(models).toHaveText('测试服务 · chat-b · 高');
       expect(await page.evaluate(() => window.lure.chat.list())).toHaveLength(
         1,
       );

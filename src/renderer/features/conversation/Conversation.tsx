@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useSyncExternalStore,
 } from 'react';
@@ -12,10 +13,8 @@ import {
   type ChatChoice,
   type ChatSnapshot,
   type ImageRef,
-  levelsFor,
   type QueuedMessage,
   supportsImages,
-  type Thinking,
 } from '../../../shared/chat';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
@@ -26,6 +25,7 @@ import { ConversationNavigator } from './ConversationNavigator';
 import { ConversationViews } from './ConversationViews';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
+import { ModelPicker, modelGroups } from './ModelPicker';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
 import { type ChatStore, emptyThread, stopMessages } from './store';
@@ -48,15 +48,6 @@ function failureMessage({ failure, turns }: ChatSnapshot) {
     nothing_to_answer: '当前对话没有待回复的内容。',
   }[failure];
 }
-const labels: Record<Thinking, string> = {
-  off: '关闭',
-  minimal: '最低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
-  max: '最高',
-};
 function choiceKey(choice: Pick<ChatChoice, 'providerId' | 'modelId'>) {
   return JSON.stringify([choice.providerId, choice.modelId]);
 }
@@ -226,29 +217,15 @@ export function Conversation({
     if (box.firstElementChild) observer.observe(box.firstElementChild);
     return () => observer.disconnect();
   }, []);
-  const options = (models?.providers ?? []).flatMap((provider) => {
-    if (
-      !provider.enabled ||
-      !['saved', 'expired'].includes(provider.credential)
-    )
-      return [];
-    return provider.models
-      .filter((m) => m.enabled && (m.manual || !m.missing))
-      .map((m) => ({
-        providerId: provider.id,
-        modelId: m.id,
-        kind: provider.kind,
-        label: `${provider.name} · ${m.id}`,
-      }));
-  });
-  const selected = choice
-    ? options.find((o) => choiceKey(o) === choiceKey(choice))
-    : undefined;
-  const levels =
-    selected && catalog
-      ? levelsFor(catalog, selected.kind, selected.modelId)
-      : [];
-  const active = !!choice && levels.includes(choice.thinking);
+  const groups = useMemo(() => modelGroups(models, catalog), [models, catalog]);
+  const selected = groups
+    .find((group) => group.id === choice?.providerId)
+    ?.models.find((model) => model.modelId === choice?.modelId);
+  const active =
+    !!choice &&
+    !!selected &&
+    selected.levels.includes(choice.thinking) &&
+    (!choice.fastMode || selected.fast);
   const shortcut = navigator.platform.startsWith('Mac')
     ? '⌥ Enter'
     : 'Alt + Enter';
@@ -460,7 +437,7 @@ export function Conversation({
             </button>
           </div>
         )}
-        {!options.length ? (
+        {!groups.length ? (
           <button className="chat-configure" type="button" onClick={configure}>
             暂无可用模型，前往模型设置
           </button>
@@ -476,6 +453,11 @@ export function Conversation({
               发送后，本次对话的上下文也会提供给新选的模型服务商。
             </p>
           )}
+        {selected?.fast && choice?.fastMode && (
+          <p className="chat-hint" role="status">
+            快速模式会消耗更多额度，实际速度取决于模型和账号权限。
+          </p>
+        )}
         {selected?.kind === 'openai_compatible' && (
           <p className="chat-hint">
             兼容网关的思考档位取决于模型支持；关闭时不发送强度参数。
@@ -596,78 +578,17 @@ export function Conversation({
             }}
           />
           <div className="chat-controls">
-            <div className="chat-picker chat-model">
-              <select
-                aria-label="模型"
-                disabled={!!run || !catalog || !snapshot || !options.length}
-                value={selected ? choiceKey(selected) : ''}
-                onChange={(event) => {
-                  const model = options.find(
-                    (option) => choiceKey(option) === event.target.value,
-                  );
-                  if (!model || !catalog) return;
-                  const supported = levelsFor(
-                    catalog,
-                    model.kind,
-                    model.modelId,
-                  );
-                  const thinking =
-                    choice && supported.includes(choice.thinking)
-                      ? choice.thinking
-                      : (supported[0] ?? 'off');
-                  chat.patch(projectId, {
-                    choice: {
-                      providerId: model.providerId,
-                      modelId: model.modelId,
-                      thinking,
-                    },
-                    error: undefined,
-                  });
-                }}
-              >
-                <option value="" disabled>
-                  选择模型
-                </option>
-                {options.map((option) => (
-                  <option key={choiceKey(option)} value={choiceKey(option)}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="chat-picker chat-thinking">
-              <select
-                aria-label="思考强度"
-                title="思考强度"
-                disabled={
-                  !!run ||
-                  !choice ||
-                  !levels.length ||
-                  (levels.length === 1 && active)
-                }
-                value={active ? choice?.thinking : ''}
-                onChange={(event) => {
-                  const level = levels.find(
-                    (value) => value === event.target.value,
-                  );
-                  if (level && choice)
-                    chat.patch(projectId, {
-                      choice: { ...choice, thinking: level },
-                    });
-                }}
-              >
-                {!active && (
-                  <option value="" disabled>
-                    思考强度
-                  </option>
-                )}
-                {levels.map((level) => (
-                  <option key={level} value={level}>
-                    {labels[level]}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <ModelPicker
+              key={sessionId}
+              groups={groups}
+              selected={selected}
+              choice={choice}
+              recovery={snapshot?.state === 'recovery'}
+              disabled={!!run || !catalog || !snapshot || !groups.length}
+              change={(choice) =>
+                chat.patch(projectId, { choice, error: undefined })
+              }
+            />
             {run && (
               <button
                 aria-label={run.action === 'compact' ? '停止压缩' : '停止生成'}

@@ -1,4 +1,10 @@
-import { cleanup, render } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { type PropsWithChildren, useState } from 'react';
 import { afterEach, vi } from 'vitest';
 import { useStore } from 'zustand';
@@ -55,6 +61,31 @@ export const models: ModelSnapshot = {
     },
   ],
 };
+// jsdom 不实现 popoverTarget，模拟原生弹窗发出的 toggle 事件。
+export function openPicker() {
+  if (!window.ResizeObserver) {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
+  const panel = screen.getByLabelText('选择模型');
+  panel.style.display = 'block';
+  fireEvent(panel, Object.assign(new Event('toggle'), { newState: 'open' }));
+  return within(panel);
+}
+
+export function selectModel(id = 'first', provider = 'DeepSeek') {
+  const picker = openPicker();
+  fireEvent.click(picker.getByRole('button', { name: provider }));
+  fireEvent.click(picker.getByRole('button', { name: id }));
+  return picker;
+}
+
 export function setup(
   gitStatus: Bridge['projects']['gitStatus'] = async () => ({
     state: 'not-repository',
@@ -89,6 +120,13 @@ export function setup(
           vision: true,
         },
         { kind: 'deepseek', modelId: 'second', levels: ['off'], vision: false },
+        {
+          kind: 'openai_codex',
+          modelId: 'first',
+          levels: ['low', 'medium', 'high'],
+          fastMode: true,
+        },
+        { kind: 'openai_codex', modelId: 'second', levels: ['low'] },
       ],
     }),
     send,

@@ -17,6 +17,7 @@ import {
   type SendInput,
   sessionTitle,
   stopReason,
+  supportsFastMode,
   supportsImages,
   thinkingCatalog,
 } from '../../shared/chat';
@@ -532,6 +533,7 @@ export class ChatService {
     const {
       modelId,
       thinking,
+      fastMode,
       text,
       images,
       providerId,
@@ -543,7 +545,7 @@ export class ChatService {
       (!params.sessionId || snapshot?.continueId !== continueId)
     )
       throw new ModelFailure('invalid');
-    if (view) view.choice = { modelId, thinking, providerId };
+    if (view) view.choice = { modelId, thinking, providerId, fastMode };
     if (params.workspace && params.sessionId !== null)
       throw new ModelFailure('invalid');
     const catalog = await this.levels();
@@ -551,6 +553,7 @@ export class ChatService {
     const provider = await this.models.forChat(providerId, modelId);
     if (
       !levelsFor(catalog, provider.kind, modelId).includes(thinking) ||
+      (fastMode && !supportsFastMode(catalog, provider.kind, modelId)) ||
       (images && !supportsImages(catalog, provider.kind, modelId))
     )
       throw new ModelFailure('invalid');
@@ -582,6 +585,7 @@ export class ChatService {
             provider,
             modelId,
             thinking,
+            fastMode,
             text,
             images,
             maxTurns,
