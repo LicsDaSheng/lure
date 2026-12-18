@@ -222,75 +222,85 @@ test('DeepSeek 仅允许 SDK 档位，网关失败时不重复发请求或把服
   }
 });
 
-test('Codex 使用已授权凭据和选择的模型向 Responses 接口提交图文', async () => {
-  const { capabilities } = await import('../../src/agent/chat');
-  const model = capabilities().levels.find(
-    (item) =>
-      item.kind === 'openai_codex' &&
-      item.vision &&
-      item.levels.includes('high'),
-  );
-  if (!model) throw Error('缺少 Codex 目录');
-  const data =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-  const access = `fixture.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'account-fixture' } })).toString('base64url')}.fixture`;
-  const request = vi
-    .fn<typeof fetch>()
-    .mockResolvedValue(
-      Response.json({ error: { message: 'fixture-error' } }, { status: 401 }),
+test.each([undefined, true, false])(
+  'Codex 提交图文并按快速模式 %s 选择服务等级',
+  async (fastMode) => {
+    const { capabilities } = await import('../../src/agent/chat');
+    const model = capabilities().levels.find(
+      (item) =>
+        item.kind === 'openai_codex' &&
+        item.fastMode &&
+        item.vision &&
+        item.levels.includes('high'),
     );
-  vi.stubGlobal('fetch', request);
-  vi.stubGlobal(
-    'WebSocket',
-    class {
-      constructor() {
-        throw Error('测试禁止网络连接');
-      }
-    },
-  );
-  try {
-    const result = await sendChat(
-      temp(),
-      {
-        provider: {
-          id: crypto.randomUUID(),
-          kind: 'openai_codex',
-          baseUrl: null,
-          key: access,
-        },
-        modelId: model.modelId,
-        text: '测试',
-        images: [{ mimeType: 'image/png', data }],
-        thinking: 'high',
+    if (!model) throw Error('缺少 Codex 目录');
+    const data =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const access = `fixture.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'account-fixture' } })).toString('base64url')}.fixture`;
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json({ error: { message: 'fixture-error' } }, { status: 401 }),
+      );
+    vi.stubGlobal('fetch', request);
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        constructor() {
+          throw Error('测试禁止网络连接');
+        }
       },
-      new AbortController().signal,
-      () => {},
     );
-    expect(result.state).toBe('failed');
-    expect(request).toHaveBeenCalledOnce();
-    const [url, init] = request.mock.calls[0] ?? [];
-    expect(String(url)).toMatch(
-      /^https:\/\/chatgpt\.com\/backend-api\/codex\/responses/,
-    );
-    const body =
-      init?.body instanceof Uint8Array
-        ? zstdDecompressSync(init.body).toString()
-        : String(init?.body);
-    expect(JSON.parse(body).input.at(-1)).toMatchObject({
-      role: 'user',
-      content: [
-        { type: 'input_text', text: '测试' },
-        { type: 'input_image', image_url: `data:image/png;base64,${data}` },
-      ],
-    });
-    const headers = new Headers(init?.headers);
-    expect(headers.get('authorization')).toBe(`Bearer ${access}`);
-    expect(headers.get('chatgpt-account-id')).toBe('account-fixture');
-    expect(JSON.stringify(result)).not.toContain(access);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+    try {
+      const dir = temp();
+      const result = await sendChat(
+        dir,
+        {
+          fastMode,
+          provider: {
+            id: crypto.randomUUID(),
+            kind: 'openai_codex',
+            baseUrl: null,
+            key: access,
+          },
+          modelId: model.modelId,
+          text: '测试',
+          images: [{ mimeType: 'image/png', data }],
+          thinking: 'high',
+        },
+        new AbortController().signal,
+        () => {},
+      );
+      expect(result.state).toBe('failed');
+      expect(request).toHaveBeenCalledOnce();
+      const [url, init] = request.mock.calls[0] ?? [];
+      expect(String(url)).toMatch(
+        /^https:\/\/chatgpt\.com\/backend-api\/codex\/responses/,
+      );
+      const body =
+        init?.body instanceof Uint8Array
+          ? zstdDecompressSync(init.body).toString()
+          : String(init?.body);
+      const payload = JSON.parse(body);
+      expect(payload.service_tier).toBe(fastMode ? 'priority' : undefined);
+      expect(payload.reasoning.effort).toBe('high');
+      expect(!!(await readChat(dir)).choice?.fastMode).toBe(!!fastMode);
+      expect(payload.input.at(-1)).toMatchObject({
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '测试' },
+          { type: 'input_image', image_url: `data:image/png;base64,${data}` },
+        ],
+      });
+      const headers = new Headers(init?.headers);
+      expect(headers.get('authorization')).toBe(`Bearer ${access}`);
+      expect(headers.get('chatgpt-account-id')).toBe('account-fixture');
+      expect(JSON.stringify(result)).not.toContain(access);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test('第一轮成功后后续任务失败，返回失败原因且不执行剩余消息', async () => {
   const dir = temp();

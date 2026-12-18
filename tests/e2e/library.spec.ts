@@ -119,7 +119,10 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     const button = (name: string) =>
       page.getByRole('button', { name, exact: true });
     const message = page.getByLabel('消息', { exact: true });
-    await page.getByLabel('模型', { exact: true }).selectOption({ index: 1 });
+    await button('模型').click();
+    await button('模拟网关').click();
+    await button('fixture').click();
+    await page.keyboard.press('Escape');
     await message.fill('如何发布？');
     await button('发送消息').click();
     await button('保存为笔记').click();

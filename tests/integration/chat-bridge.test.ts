@@ -191,6 +191,10 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         params: { ...params, key: 'injected' },
       }),
     ).toMatchObject({ ok: false, error: 'invalid' });
+    await expect(api.chat.send({ ...params, fastMode: true })).rejects.toThrow(
+      'invalid',
+    );
+    expect(sessions.list(id)).toHaveLength(0);
     models.setModelEnabled(providerId, 'fixture', false);
     await expect(api.chat.send(params)).rejects.toThrow('invalid');
     models.setModelEnabled(providerId, 'fixture', true);

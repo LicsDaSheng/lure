@@ -8,7 +8,13 @@ import {
 } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import type { Bridge } from '../../../shared/ipc';
-import { models, providerId, setup } from './Conversation.test.setup';
+import {
+  models,
+  openPicker,
+  providerId,
+  selectModel,
+  setup,
+} from './Conversation.test.setup';
 
 test('输入框上方显示当前项目和 Git 变更，重新聚焦时更新，切换项目后忽略迟到的状态', async () => {
   const gitStatus = vi.fn<Bridge['projects']['gitStatus']>().mockResolvedValue({
@@ -87,9 +93,7 @@ test('新会话选择 Worktree 和基准分支，首次发送后锁定，后续�
     target: { value: 'main' },
   });
   expect(send).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText('模型'), {
-    target: { value: JSON.stringify([providerId, 'first']) },
-  });
+  selectModel();
   const sessionId = crypto.randomUUID();
   send.mockResolvedValue({
     sessionId,
@@ -133,12 +137,8 @@ test('按当前提供商展示余额或本地周重置时间，切换后忽略�
     { ...deepseek, id: gateway, kind: 'openai_compatible', name: '网关' },
   ]);
   await screen.findByRole('button', { name: '切换项目：示例' });
-  const select = (id: string) =>
-    fireEvent.change(screen.getByLabelText('模型'), {
-      target: { value: JSON.stringify([id, 'first']) },
-    });
   expect(usage).not.toHaveBeenCalled();
-  select(providerId);
+  selectModel();
   await screen.findByText('余额 ¥12.34');
   expect(usage).toHaveBeenCalledWith(providerId);
   let finish = () => {};
@@ -158,36 +158,80 @@ test('按当前提供商展示余额或本地周重置时间，切换后忽略�
     remainingPercent: 76,
     resetsAt: new Date(2030, 11, 25, 15, 30).getTime(),
   });
-  select(codex);
+  selectModel('first', 'Codex');
   expect(usage).toHaveBeenLastCalledWith(codex);
   await screen.findByText(/周剩余 76% · 12\/25 15:30 重置/);
   await act(async () => finish());
   expect(screen.queryByText(/余额/)).toBeNull();
-  select(gateway);
+  selectModel('first', '网关');
   expect(screen.queryByText(/周剩余/)).toBeNull();
   expect(usage).toHaveBeenCalledTimes(3);
   usage.mockRejectedValueOnce(Error('内部错误'));
-  select(providerId);
+  selectModel();
   await screen.findByText('余额不可用');
   expect(screen.queryByText(/内部错误/)).toBeNull();
+});
+
+test('仅支持的 Codex 模型能开启快速模式；独立于思考强度并按对话保存', async () => {
+  const deepseek = models.providers[0];
+  if (!deepseek) throw Error();
+  const id = crypto.randomUUID();
+  const { chat, projectId, send } = setup(undefined, [
+    deepseek,
+    { ...deepseek, id, kind: 'openai_codex', name: 'Codex', baseUrl: null },
+  ]);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  selectModel();
+  expect(screen.queryByLabelText('快速模式')).toBeNull();
+  selectModel('second', 'Codex');
+  expect(screen.queryByLabelText('快速模式')).toBeNull();
+  const picker = selectModel('first', 'Codex');
+  const trigger = () => screen.getByLabelText('模型') as HTMLButtonElement;
+  expect(trigger().textContent).toBe('Codex · first · 中');
+  const toggle = () => openPicker().getByRole('switch', { name: '快速模式' });
+  expect(toggle().getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle());
+  expect(screen.getByText(/消耗更多额度/)).toBeDefined();
+  fireEvent.click(picker.getByRole('button', { name: '高' }));
+  expect(trigger().textContent).toBe('Codex · first · 高1.5×');
+  const sessionId = crypto.randomUUID();
+  send.mockResolvedValueOnce({
+    sessionId,
+    state: 'idle',
+    messages: [],
+    truncated: false,
+  });
+  fireEvent.change(screen.getByLabelText('消息'), {
+    target: { value: '测试' },
+  });
+  fireEvent.click(screen.getByLabelText('发送消息'));
+  expect(trigger().disabled).toBe(true);
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    fastMode: true,
+    thinking: 'high',
+  });
+  await waitFor(() => expect(trigger().disabled).toBe(false));
+  await act(() => chat.selectSession(projectId, null));
+  expect(toggle().getAttribute('aria-checked')).toBe('false');
+  await act(() => chat.selectSession(projectId, sessionId));
+  expect(toggle().getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(toggle());
+  expect(screen.queryByText(/消耗更多额度/)).toBeNull();
+  expect(toggle().getAttribute('aria-checked')).toBe('false');
 });
 
 test('只允许选用已启用模型；切换会重置不支持的档位，输入法确认及换行不发送', async () => {
   const { send } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
-  const model = screen.getByLabelText('模型');
-  const strength = screen.getByLabelText('思考强度') as HTMLSelectElement;
-  expect(screen.queryByText('DeepSeek · disabled')).toBeNull();
-  fireEvent.change(model, {
-    target: { value: JSON.stringify([providerId, 'first']) },
-  });
-  fireEvent.change(strength, { target: { value: 'high' } });
-  expect(strength.value).toBe('high');
-  fireEvent.change(model, {
-    target: { value: JSON.stringify([providerId, 'second']) },
-  });
-  expect(strength.value).toBe('off');
-  expect(strength.disabled).toBe(true);
+  const picker = selectModel();
+  expect(picker.queryByRole('button', { name: 'disabled' })).toBeNull();
+  fireEvent.click(picker.getByRole('button', { name: '高' }));
+  expect(screen.getByLabelText('模型').textContent).toBe(
+    'DeepSeek · first · 高',
+  );
+  selectModel('second');
+  expect(screen.getByLabelText('模型').textContent).toBe('DeepSeek · second');
+  expect(picker.queryByText('思考强度')).toBeNull();
   const input = screen.getByLabelText('消息');
   fireEvent.change(input, { target: { value: '   ' } });
   fireEvent.keyDown(input, { key: 'Enter' });
@@ -199,6 +243,7 @@ test('只允许选用已启用模型；切换会重置不支持的档位，输�
   fireEvent.keyDown(input, { key: 'Enter' });
   await screen.findByRole('alert');
   expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0]?.[0].thinking).toBe('off');
   expect((input as HTMLTextAreaElement).value).toBe('中文输入');
   expect(screen.queryByText(/不可回显/)).toBeNull();
 });
@@ -236,9 +281,7 @@ test('超时停止、异常中断和手动停止的提示互不混淆', async ()
 test('切换项目后保留输入草稿；过期帧不串入新项目，停止等待终态', async () => {
   const { projectId, send, stop, emit, switchTo } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
-  fireEvent.change(screen.getByLabelText('模型'), {
-    target: { value: JSON.stringify([providerId, 'first']) },
-  });
+  selectModel();
   const input = screen.getByLabelText('消息');
   fireEvent.change(input, { target: { value: '项目一' } });
   type Snapshot = Awaited<ReturnType<Bridge['chat']['send']>>;
@@ -295,9 +338,7 @@ test('三档思考自动展开，正文开始时收起，增量不打断手动�
   const { projectId, send, emit } = setup(undefined, undefined, 3);
   await screen.findByRole('button', { name: '切换项目：示例' });
   send.mockReturnValue(new Promise(() => {}));
-  fireEvent.change(screen.getByLabelText('模型'), {
-    target: { value: JSON.stringify([providerId, 'first']) },
-  });
+  selectModel();
   const input = screen.getByLabelText('消息');
   fireEvent.change(input, { target: { value: '原始请求' } });
   fireEvent.keyDown(input, { key: 'Enter' });
@@ -357,16 +398,14 @@ test('生成中可以继续输入，补充消息按当前运行发送，保留�
   const { chat, projectId, send, queue, emit } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
   send.mockReturnValue(new Promise(() => {}));
-  fireEvent.change(screen.getByLabelText('模型'), {
-    target: { value: JSON.stringify([providerId, 'first']) },
-  });
+  selectModel();
   const input = screen.getByLabelText('消息') as HTMLTextAreaElement;
   fireEvent.change(input, { target: { value: '原始请求' } });
   fireEvent.keyDown(input, { key: 'Enter' });
   const runId = send.mock.calls[0]?.[0].runId ?? '';
   const target = { projectId, sessionId: runId, runId };
   expect(input.readOnly).toBe(false);
-  expect((screen.getByLabelText('模型') as HTMLSelectElement).disabled).toBe(
+  expect((screen.getByLabelText('模型') as HTMLButtonElement).disabled).toBe(
     true,
   );
   fireEvent.change(input, { target: { value: '补充要求' } });
@@ -426,9 +465,7 @@ test('后续执行仅在运行中可用，按模式展示、展开、跨会话�
   const { chat, projectId, send, queue, emit } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
   send.mockReturnValue(new Promise(() => {}));
-  fireEvent.change(screen.getByLabelText('模型'), {
-    target: { value: JSON.stringify([providerId, 'first']) },
-  });
+  selectModel();
   const input = screen.getByLabelText('消息') as HTMLTextAreaElement;
   const shortcut = { key: 'Enter', altKey: true };
   fireEvent.change(input, { target: { value: '重构登录' } });
@@ -568,9 +605,7 @@ test('四档逐项展示工具状态、受限预览和最终结果', async () =>
   const { projectId, send, emit } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
   expect(screen.queryByRole('button', { name: '项目读写' })).toBeNull();
-  fireEvent.change(screen.getByLabelText('模型'), {
-    target: { value: JSON.stringify([providerId, 'first']) },
-  });
+  selectModel();
   fireEvent.change(screen.getByLabelText('消息'), {
     target: { value: '读取' },
   });

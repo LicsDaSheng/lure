@@ -21,6 +21,7 @@ export const thinkingCatalog = z.strictObject({
       modelId,
       levels: z.array(thinkingLevel).min(1),
       vision: z.boolean().optional(),
+      fastMode: z.boolean().optional(),
       contextWindow: z.int().positive().optional(),
     }),
   ),
@@ -43,8 +44,21 @@ export const chatChoice = z.strictObject({
   providerId,
   modelId,
   thinking: thinkingLevel,
+  fastMode: z.boolean().optional(),
 });
 export type ChatChoice = z.infer<typeof chatChoice>;
+export function supportsFastMode(
+  catalog: ThinkingCatalog,
+  kind: z.infer<typeof providerKind>,
+  id: string,
+) {
+  return (
+    kind === 'openai_codex' &&
+    catalog.levels.some(
+      (row) => row.kind === kind && row.modelId === id && row.fastMode,
+    )
+  );
+}
 export function supportsImages(
   catalog: ThinkingCatalog,
   kind: z.infer<typeof providerKind>,
@@ -338,8 +352,7 @@ export type ChatProvider = z.infer<typeof chatProvider>;
 export const turn = z
   .strictObject({
     provider: chatProvider,
-    modelId,
-    thinking: thinkingLevel,
+    ...chatChoice.omit({ providerId: true }).shape,
     ...inputFields,
     ...executionOptions,
   })

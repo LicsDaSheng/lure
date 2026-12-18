@@ -272,14 +272,48 @@
 }
 .chat-composer:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring), var(--shadow); }
 .chat-composer textarea {
-  display: block; resize: none; width: 100%; height: 58px;
+  anchor-name: --message-input; display: block; resize: none; width: 100%; height: 58px;
   padding: 12px 12px 0; outline: none; font-size: 14px; line-height: 23px;
 }
 .chat-composer textarea::placeholder { color: var(--placeholder); }
 .chat-controls { justify-content: flex-end; gap: 2px; padding: 0 8px 8px; }
 .chat-picker { min-width: 0; border-radius: 8px; }
-.chat-thinking { flex: none; color: var(--primary); }
-.chat-model { max-width: 280px; }
+.chat-model {
+  min-width: 0; max-width: 360px; padding: 0 6px; border-radius: 8px;
+  gap: 5px; font-size: 13px; white-space: nowrap;
+}
+.chat-model span, .model-column button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-model svg, .model-column svg { flex: none; }
+.chat-model strong { display: flex; align-items: center; gap: 2px; color: var(--warning); font-weight: 500; }
+.chat-model:hover:not(:disabled), .chat-model:has(+ :popover-open) { background: var(--hover); }
+.chat-model:disabled { cursor: default; color: var(--disabled-foreground); }
+/* 预留参数栏的空间，浏览时前两栏不移动；透明区域仍可点击面板外部。 */
+.model-popover {
+  position: fixed; inset: auto; position-anchor: --message-input; position-area: top span-left; justify-self: end; align-self: end;
+  --picker-row: 34px; width: min(536px, 100% - 56px); margin: 0 48px 8px 0;
+  height: min(46px + var(--picker-row) * var(--picker-rows), 360px, 55vh, 100% - 16px);
+  padding: 0; border: 0; background: transparent; overflow: visible; pointer-events: none;
+  color: var(--foreground); font-size: 13px;
+}
+.model-columns {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 4fr); width: 72%; height: 100%; pointer-events: auto;
+  border: 1px solid var(--border-strong); border-radius: 16px; overflow: hidden;
+  background: var(--popover); box-shadow: var(--popover-shadow);
+}
+.model-columns:has(> :nth-child(3)) { width: 100%; grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) 28%; }
+.model-column { padding: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.model-column + .model-column { border-left: 1px solid var(--divider); }
+.model-column h3 { padding: 6px 8px; font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.model-column button + h3 { margin-top: 6px; border-top: 1px solid var(--divider); }
+.model-column > button { min-height: var(--picker-row); width: 100%; justify-content: space-between; padding: 4px 8px; border-radius: 8px; }
+.model-column > button:hover, .model-column > button[data-preview=true] { background: var(--hover); }
+.model-column > button[aria-pressed=true] { background: var(--selected); color: var(--primary); }
+.model-column button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.model-speed { display: flex; align-items: center; gap: 3px; padding: 0 6px; }
+.model-speed button { margin-left: auto; min-height: 20px; width: 34px; padding: 3px; }
+.model-speed button span { width: 14px; height: 14px; }
+.model-speed button span[data-state=checked] { transform: translateX(14px); }
+.model-speed button:disabled { opacity: .5; cursor: default; }
 .chat-picker select {
   appearance: none; min-width: 0; max-width: 100%; height: 32px; border-radius: inherit;
   padding: 0 6px; cursor: pointer; text-overflow: ellipsis; font-size: 13px;
