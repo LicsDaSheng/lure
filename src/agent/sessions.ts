@@ -11,6 +11,7 @@ import { CodingTools } from '@earendil-works/pi-durable/tools';
 import type { ProjectContext } from '../shared/chat';
 import { ProjectEnv, type RunActivity } from './activity';
 import { offline } from './models';
+import { type NoteAccess, noteTools } from './notes';
 import { projectContextSections } from './project-context';
 
 async function storage(dir: string, existing: boolean) {
@@ -45,16 +46,25 @@ export async function openHarness(
   project?: ProjectContext,
   resuming = false,
   activity?: RunActivity,
+  notes?: NoteAccess,
 ): ReturnType<typeof Harness.open> {
   const db = await storage(dir, existing);
   try {
     const registry = createRegistry();
     const access = !readOnly && project;
     if (access) registry.install(CodingTools);
+    if (access && notes)
+      registry.install({
+        name: 'lure.notes',
+        tools: noteTools(notes, access.agentKnowledge),
+      });
     if (!readOnly) {
       registry.install({
         name: 'lure.project-context',
-        sections: projectContextSections(project?.projectRoot),
+        sections: projectContextSections(
+          project?.projectRoot,
+          !!notes && project?.agentKnowledge,
+        ),
       });
     }
     return await Harness.open(

@@ -63,6 +63,7 @@ const Turn = memo(function Turn({
           <MessageRow
             key={item.id}
             row={item}
+            completed={!live && item === finalAnswer(turn)}
             load={loadDetail}
             streaming={live?.thinking === item.id}
             expanded={detail === 4}

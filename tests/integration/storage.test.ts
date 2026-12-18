@@ -2,7 +2,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { migrate, openApp } from '../../src/main/database';
+import { materials } from '../../src/main/database/migrations/008';
+import { agentKnowledge } from '../../src/main/database/migrations/009';
 import { Projects, Sessions, Settings } from '../../src/main/repositories';
+import { Library } from '../../src/main/repositories/library';
 import { temp } from '../fixtures/temp';
 
 test('首次迁移、外键、路径去重、重开与主题保存', () => {
@@ -10,7 +13,12 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
   const db = openApp(dir);
   try {
     const s = new Settings(db);
-    expect(s.get()).toEqual({ theme: 'light', transcriptDetail: 1 });
+    expect(s.get()).toEqual({
+      theme: 'light',
+      transcriptDetail: 1,
+      agentKnowledge: true,
+    });
+    s.update({ agentKnowledge: false });
     s.update({ transcriptDetail: 4 });
     s.update({ theme: 'dark' });
     const projects = new Projects(db);
@@ -32,13 +40,14 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
     expect(new Settings(reopened).get()).toEqual({
       theme: 'dark',
       transcriptDetail: 4,
+      agentKnowledge: false,
     });
     expect(new Sessions(reopened).get('a', 'sid')?.stopReason).toBe(
       'heartbeat_timeout',
     );
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(7);
+    ).toHaveLength(10);
   } finally {
     reopened.close();
   }
@@ -54,10 +63,105 @@ test('迁移失败回滚', () => {
     db.close();
   }
 });
+test('007 存量库升级中断回滚，重开恢复到 010 且保留会话和工作区', () => {
+  const root = temp();
+  const db = openApp(root);
+  try {
+    const projects = new Projects(db);
+    projects.add('project', root, '旧项目');
+    new Sessions(db).create('chat', 'project', '原会话');
+    db.exec(
+      'ALTER TABLE settings DROP COLUMN agentKnowledge;DROP VIEW current_materials;DROP TABLE materials;DELETE FROM schema_migrations WHERE version>=8',
+    );
+    expect(() =>
+      migrate(db, [...Array<string>(7).fill(''), `${materials} invalid;`]),
+    ).toThrow();
+    expect(
+      db.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v,
+    ).toBe(7);
+    expect(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE name='materials'").get(),
+    ).toBeUndefined();
+  } finally {
+    db.close();
+  }
+  const reopened = openApp(root);
+  try {
+    expect(
+      reopened.prepare('PRAGMA integrity_check').get()?.integrity_check,
+    ).toBe('ok');
+    expect(reopened.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(new Sessions(reopened).get('project', 'chat')).toMatchObject({
+      workspaceId: 'project',
+      title: '原会话',
+    });
+    expect(
+      reopened.prepare('SELECT count(*) AS n FROM current_materials').get()?.n,
+    ).toBe(0);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('008 升级失败回滚，重开 010 默认启用全局检索，不从旧正文生成摘要', () => {
+  const root = temp(),
+    db = openApp(root),
+    projectId = crypto.randomUUID();
+  try {
+    new Projects(db).add(projectId, root, '旧项目');
+    const library = new Library(db);
+    library.run({
+      projectId,
+      kind: 'knowledge',
+      input: {
+        action: 'publish',
+        approved: true,
+        operation: crypto.randomUUID(),
+        title: '原结论',
+        body: '旧正文',
+        applicability: '旧条件',
+      },
+    });
+    db.exec(
+      'ALTER TABLE settings DROP COLUMN agentKnowledge; ALTER TABLE materials DROP COLUMN abstract; DELETE FROM schema_migrations WHERE version>=9',
+    );
+    expect(() =>
+      migrate(db, [...Array<string>(8).fill(''), `${agentKnowledge} invalid;`]),
+    ).toThrow();
+    expect(() => db.prepare('SELECT agentKnowledge FROM projects')).toThrow();
+    expect(() => db.prepare('SELECT abstract FROM materials')).toThrow();
+  } finally {
+    db.close();
+  }
+  const reopened = openApp(root);
+  try {
+    const library = new Library(reopened);
+    expect(new Settings(reopened).get().agentKnowledge).toBe(true);
+    expect(() =>
+      reopened.prepare('SELECT agentKnowledge FROM projects'),
+    ).toThrow();
+    expect(
+      library.run({
+        projectId,
+        kind: 'knowledge',
+        input: { action: 'search', query: '', page: 0 },
+      }).items,
+    ).toMatchObject([
+      { title: '原结论', body: '旧正文', version: 1, abstract: '' },
+    ]);
+    expect(
+      reopened.prepare('PRAGMA integrity_check').get()?.integrity_check,
+    ).toBe('ok');
+    expect(reopened.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    reopened.close();
+  }
+});
+
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(8,0)');
+  db.exec('INSERT INTO schema_migrations VALUES(11,0)');
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });
@@ -88,6 +192,7 @@ test('从初版库原地升级，旧会话绑定项目本地工作区', async ()
         .all()
         .map((row) => row.name),
     ).toEqual([
+      'materials',
       'model_provider_credentials',
       'model_providers',
       'projects',
@@ -101,6 +206,7 @@ test('从初版库原地升级，旧会话绑定项目本地工作区', async ()
     expect(new Settings(db).get()).toEqual({
       theme: 'dark',
       transcriptDetail: 1,
+      agentKnowledge: true,
     });
     expect(new Projects(db).list()).toEqual([
       { id: 'old', path: dir, name: '原项目' },

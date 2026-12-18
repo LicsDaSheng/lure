@@ -6,6 +6,7 @@ import { RunActivity } from './activity';
 import {
   capabilities,
   compactChat,
+  distill,
   type QueueHandler,
   readChat,
   readImage,
@@ -15,6 +16,7 @@ import {
   sendChat,
 } from './chat';
 import { codex } from './codex';
+import { NoteClient } from './notes';
 import { probe } from './runtime';
 
 const port = process.parentPort;
@@ -30,6 +32,7 @@ async function start() {
   if (!path) throw Error('缺少验证目录');
   const { calls, text } = await probe(path);
   if (calls !== 1 || text !== '离线验证成功') throw Error('历史验证失败');
+  const notes = new NoteClient((message) => port.postMessage(message));
   const oauth = codex((reply) => port.postMessage(reply));
   const jobs = new Map<
     string,
@@ -41,6 +44,8 @@ async function start() {
     const parsed = workerCommand.safeParse(data);
     if (!parsed.success || closing) return;
     const cmd = parsed.data;
+    if (cmd.type === 'note-result')
+      return notes.receive(cmd.requestId, cmd.result);
     if (cmd.type === 'close') {
       closing = true;
       oauth.close();
@@ -69,6 +74,12 @@ async function start() {
       void queue(operation).then(
         () => port.postMessage({ type: 'chat-result', requestId, value: null }),
         fail,
+      );
+    } else if (cmd.type === 'chat-distill') {
+      const { requestId, modelId, provider, body } = cmd;
+      void distill(provider, modelId, body).then(
+        (value) => port.postMessage({ type: 'chat-result', requestId, value }),
+        () => port.postMessage({ type: 'chat-failed', requestId }),
       );
     } else if (cmd.type === 'chat-levels')
       port.postMessage({
@@ -132,6 +143,7 @@ async function start() {
             progress,
             onReady,
             activity,
+            notes.forRun(requestId),
           );
         return sendChat(
           dir,
@@ -142,6 +154,7 @@ async function start() {
           cmd.project,
           onReady,
           activity,
+          notes.forRun(requestId),
         );
       };
       const run = async () => {

@@ -91,6 +91,24 @@ function fileCard(icon: LucideIcon, label: string): Card {
       !!(tool.detailRef || tool.fileError || tool.preview !== undefined),
   };
 }
+for (const [name, label] of Object.entries({
+  notes_list: '笔记目录',
+  notes_search: '搜索笔记',
+  notes_read: '读取笔记',
+  notes_create: '创建笔记',
+  notes_update: '更新笔记',
+  knowledge_search: '搜索全局知识',
+  knowledge_read: '读取全局知识',
+})) {
+  registerToolCard(name, {
+    describe: () => ({
+      icon: name.endsWith('_search') ? Search : FileText,
+      label,
+    }),
+    outputLanguage: () => 'json',
+    summary: (count) => `${label} ${count} 次`,
+  });
+}
 registerToolCard('read', fileCard(FileText, '读取'));
 registerToolCard('write', fileCard(FilePlus2, '写入'));
 registerToolCard('edit', {

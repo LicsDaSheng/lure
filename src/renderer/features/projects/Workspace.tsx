@@ -19,6 +19,7 @@ import type { ModelSnapshot } from '../../../shared/models';
 import type { Project } from '../../../shared/projects';
 import { Conversation } from '../conversation/Conversation';
 import type { ChatStore } from '../conversation/store';
+import { LibraryWorkspace } from '../library/Library';
 
 type Props = {
   chat: ChatStore;
@@ -269,33 +270,44 @@ export function Workspace({
           onClickCapture={revealCurrent}
           onFocusCapture={revealCurrent}
         >
-          <header className="workspace-conversation-header">
-            <h1 title={title}>{title}</h1>
-          </header>
           {current ? (
-            <Conversation
+            <LibraryWorkspace
               key={current.id}
-              project={current}
-              projects={projects ?? []}
-              onChoose={startChat}
-              onAdd={() => void addProject(true)}
-              adding={adding}
-              chat={chat}
-              detail={detail}
               models={models}
-              ready={ready}
-              configure={openModels}
-            />
+              projectId={current.id}
+              title={title}
+              sessionId={sessionId}
+              chat={chat}
+            >
+              <Conversation
+                key={current.id}
+                project={current}
+                projects={projects ?? []}
+                onChoose={startChat}
+                onAdd={() => void addProject(true)}
+                adding={adding}
+                chat={chat}
+                detail={detail}
+                models={models}
+                ready={ready}
+                configure={openModels}
+              />
+            </LibraryWorkspace>
           ) : (
-            <div className="conversation-empty">
-              <FolderPlus size={32} aria-hidden="true" />
-              <h2>
-                {projects?.length === 0 && !listError
-                  ? '添加项目以开始'
-                  : '选择一个项目'}
-              </h2>
-              <p>可在左侧选中已有项目，或添加本地项目目录。</p>
-            </div>
+            <>
+              <header className="workspace-conversation-header">
+                <h1>{title}</h1>
+              </header>
+              <div className="conversation-empty">
+                <FolderPlus size={32} aria-hidden="true" />
+                <h2>
+                  {projects?.length === 0 && !listError
+                    ? '添加项目以开始'
+                    : '选择一个项目'}
+                </h2>
+                <p>可在左侧选中已有项目，或添加本地项目目录。</p>
+              </div>
+            </>
           )}
         </section>
       )}

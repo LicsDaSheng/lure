@@ -1,0 +1,448 @@
+import { readFileSync, realpathSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { _electron as electron, expect, test } from '@playwright/test';
+import { temp } from '../fixtures/temp';
+
+function launch(dir: string) {
+  const executablePath = process.env.LURE_BINARY;
+  return electron.launch({
+    executablePath,
+    args: [
+      ...(executablePath ? [] : ['.']),
+      `--user-data-dir=${join(dir, 'chromium')}`,
+    ],
+    env: { ...process.env, NODE_ENV: 'test', LURE_TEST_ROOT: dir },
+  });
+}
+
+test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核对', async () => {
+  const dir = temp();
+  const folder = temp();
+  const requests: string[] = [];
+  let noteId = '';
+  let knowledgeId = '';
+  const tools: string[][] = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { messages, tools: available } = JSON.parse(
+      Buffer.concat(chunks).toString(),
+    );
+    tools.push(
+      (available ?? []).map(
+        (t: { function: { name: string } }) => t.function.name,
+      ),
+    );
+    requests.push(JSON.stringify(messages));
+    const step = messages.filter(
+      (m: { role: string }) => m.role === 'tool',
+    ).length;
+    const tool = knowledgeId
+      ? [
+          ['knowledge_search', { query: '迁移' }],
+          ['knowledge_read', { id: knowledgeId, version: 1 }],
+        ][step]
+      : noteId &&
+        [
+          ['notes_search', { query: '发布' }],
+          ['notes_read', { id: noteId }],
+          [
+            'notes_update',
+            { id: noteId, version: 1, title: '发布', body: '新正文' },
+          ],
+        ][step];
+    const delta = tool
+      ? {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: `note_${step}`,
+              type: 'function',
+              function: { name: tool[0], arguments: JSON.stringify(tool[1]) },
+            },
+          ],
+        }
+      : {
+          role: 'assistant',
+          content: knowledgeId
+            ? '迁移方案已生成'
+            : noteId
+              ? '修订完成'
+              : '先检查构建产物',
+        };
+    const event = (delta: object, finish_reason: string | null) =>
+      `data: ${JSON.stringify({ id: 'test', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      `${event(delta, null)}${event({}, tool ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address();
+  if (!port || typeof port === 'string') throw Error();
+  const app = await launch(dir);
+  try {
+    const page = await app.firstWindow();
+    await app.evaluate(({ dialog, safeStorage }, folder) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [folder],
+      });
+      safeStorage.isEncryptionAvailable = () => true;
+      safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret';
+      safeStorage.encryptString = (value) => Buffer.from(value).reverse();
+      safeStorage.decryptString = (value) =>
+        Buffer.from(value).reverse().toString();
+    }, folder);
+    const projectId = await page.evaluate(async (baseUrl) => {
+      await window.lure.models.save({
+        kind: 'openai_compatible',
+        baseUrl,
+        modelIds: ['fixture'],
+        name: '模拟网关',
+        apiKey: 'fixture-only',
+      });
+      const project = await window.lure.projects.open();
+      if (!project) throw Error();
+      return project.id;
+    }, `http://127.0.0.1:${port.port}/v1`);
+    await page.reload();
+    const button = (name: string) =>
+      page.getByRole('button', { name, exact: true });
+    const message = page.getByLabel('消息', { exact: true });
+    await page.getByLabel('模型', { exact: true }).selectOption({ index: 1 });
+    await message.fill('如何发布？');
+    await button('发送消息').click();
+    await button('保存为笔记').click();
+    await page.getByLabel('资料标题').fill('发布');
+    await button('保存笔记').click();
+    await expect(
+      page.getByRole('heading', { name: '发布', exact: true }),
+    ).toBeVisible();
+    noteId = await page.evaluate(
+      async (projectId) =>
+        (
+          await window.lure.library.run({
+            projectId,
+            kind: 'note',
+            input: { action: 'search', query: '发布', page: 0 },
+          })
+        ).items[0]?.id ?? '',
+      projectId,
+    );
+    expect(noteId).toBeTruthy();
+    await button('关闭资料').click();
+    await button('新聊天').click();
+    await message.focus();
+    await page.keyboard.press('Control+Shift+n');
+    await expect(button('关闭资料')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(message).toBeFocused();
+    await button('引用资料').click();
+    await page.getByLabel('搜索资料').fill('构建');
+    await page.locator('.library-item').click();
+    await page.getByText('引用到对话', { exact: true }).click();
+    await button('添加引用').click();
+    await expect(message).toHaveValue('');
+    await message.fill('请查找并修订');
+    await button('发送消息').click();
+    await expect(page.getByText('修订完成', { exact: true })).toBeVisible({
+      timeout: 10000,
+    });
+    expect(requests[1]).toContain('先检查构建产物');
+    expect(requests[1]).toContain('v1');
+    await page.reload();
+    await expect(page.locator('.chat-user-bubble')).toContainText(
+      '先检查构建产物',
+    );
+    await button('笔记').click();
+    await page.locator('.library-item').click();
+    await expect(
+      page
+        .locator('.library-panel .chat-markdown')
+        .getByText('新正文', { exact: true }),
+    ).toBeVisible();
+    const history = await page.evaluate(
+      (projectId) => window.lure.chat.history(projectId),
+      projectId,
+    );
+    expect(history.messages.filter((m) => m.role === 'tool')).toMatchObject([
+      { name: 'notes_search', status: 'success' },
+      { name: 'notes_read', status: 'success' },
+      { name: 'notes_update', status: 'success' },
+    ]);
+    await button('核对来源').click();
+    await button('跳转来源会话').click();
+    await expect(page.locator('.chat-user-bubble')).toHaveText('如何发布？');
+    const paragraph = page.locator('.chat-answer .chat-markdown p');
+    await paragraph.evaluate((el) => {
+      const range = document.createRange();
+      if (!el.firstChild) throw Error('无正文');
+      range.setStart(el.firstChild, 3);
+      range.setEnd(el.firstChild, 5);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await button('保存为笔记').click();
+    await expect(page.getByLabel('Markdown 正文')).toHaveValue('构建');
+    await button('放弃草稿').click();
+    // Stale selections must not reach the provider, or destroy either draft.
+    await button('项目笔记').click();
+    await page.locator('.library-item').click();
+    await page.getByText('引用到对话', { exact: true }).click();
+    await button('添加引用').click();
+    await message.fill('保留这条草稿');
+    await button('笔记').click();
+    await button('编辑').click();
+    const editor = page.getByLabel('Markdown 正文');
+    await editor.fill('用户的修改');
+    await page.evaluate(
+      ({ projectId, id }) =>
+        window.lure.library.run({
+          projectId,
+          kind: 'note',
+          input: {
+            action: 'save',
+            base: { id, version: 2 },
+            title: '发布',
+            body: '其他会话的新版本',
+            operation: crypto.randomUUID(),
+          },
+        }),
+      { projectId, id: noteId },
+    );
+    await button('保存笔记').click();
+    await expect(page.getByText(/版本冲突/)).toBeVisible();
+    await expect(editor).toHaveValue('用户的修改');
+    await button('关闭资料').click();
+    const before = requests.length;
+    await button('发送消息').click();
+    await expect(page.getByText(/引用已变更或不可用/)).toBeVisible();
+    await expect(message).toHaveValue('保留这条草稿');
+    expect(requests).toHaveLength(before);
+    await button('笔记').click();
+    await expect(editor).toHaveValue('用户的修改');
+    await button('放弃草稿').click();
+    await page
+      .locator('.library-panel')
+      .getByRole('button', { name: '提炼为全局知识' })
+      .click();
+    await page.getByText('模型辅助提炼', { exact: true }).click();
+    await expect(button('同意发送以上正文')).toBeVisible();
+    await button('取消发布').click();
+    expect(requests).toHaveLength(before);
+    expect(tools[0]).toContain('knowledge_search');
+    knowledgeId = await page.evaluate(
+      async ({ projectId, noteId }) =>
+        (
+          await window.lure.library.run({
+            projectId,
+            kind: 'knowledge',
+            input: {
+              action: 'publish',
+              approved: true,
+              operation: crypto.randomUUID(),
+              title: '迁移前检查',
+              abstract: '验证恢复策略',
+              applicability: '仅生产数据库',
+              body: '部署前留存离线快照',
+              source: { id: noteId, version: 3 },
+            },
+          })
+        ).items[0]?.id ?? '',
+      { projectId, noteId },
+    );
+    expect(knowledgeId).toBeTruthy();
+    await button('全局知识').click();
+    await expect(
+      page.locator('.library-panel').getByRole('switch'),
+    ).toHaveCount(0);
+    await button('关闭资料').click();
+    await button('新聊天').click();
+    await message.fill('生产数据库升级前要做什么？');
+    await button('发送消息').click();
+    await expect(page.getByText('迁移方案已生成', { exact: true })).toBeVisible(
+      { timeout: 10000 },
+    );
+    expect(
+      tools[before]?.filter((name) => name.startsWith('knowledge_')).sort(),
+    ).toEqual(['knowledge_read', 'knowledge_search']);
+    expect(requests[before]).not.toMatch(
+      /迁移前检查|验证恢复策略|仅生产数据库|部署前留存离线快照/,
+    );
+    expect(requests[before + 1]).toContain('仅生产数据库');
+    expect(requests[before + 1]).toContain('验证恢复策略');
+    expect(requests[before + 1]).not.toContain('部署前留存离线快照');
+    expect(requests[before + 2]).toContain('部署前留存离线快照');
+    expect(requests.slice(before).join('')).not.toContain(noteId);
+    await button('设置').click();
+    const toggle = page.getByRole('switch', { name: 'Agent 检索全局知识' });
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await button('返回工作区').click();
+    await page.evaluate(
+      ({ projectId, id }) =>
+        window.lure.library.run({
+          projectId,
+          kind: 'knowledge',
+          input: { action: 'remove', id, version: 1 },
+        }),
+      { projectId, id: knowledgeId },
+    );
+    await page.reload();
+    const log = await page.evaluate(
+      (id) => window.lure.chat.history(id),
+      projectId,
+    );
+    expect(log.messages.filter((m) => m.role === 'tool')).toMatchObject([
+      { name: 'knowledge_search', status: 'success' },
+      {
+        name: 'knowledge_read',
+        status: 'success',
+        text: expect.stringContaining('迁移前检查'),
+        preview: expect.stringContaining('部署前留存离线快照'),
+      },
+    ]);
+  } finally {
+    await app.close();
+    server.close();
+  }
+  // Full restart without the fixture gateway. The original answer must survive both edits.
+  const restarted = await launch(dir);
+  try {
+    const page = await restarted.firstWindow();
+    const revisions = await page.evaluate(async (id) => {
+      const project = (await window.lure.projects.list())[0];
+      if (!project) throw Error('项目不存在');
+      return window.lure.library.run({
+        projectId: project.id,
+        kind: 'note',
+        input: { action: 'history', id, page: 0 },
+      });
+    }, noteId);
+    expect(revisions.total).toBe(3);
+    expect(revisions.items.at(-1)).toMatchObject({
+      version: 1,
+      title: '发布',
+      body: '先检查构建产物',
+      author: 'user',
+      source: { sessionId: expect.any(String), messageId: expect.any(String) },
+    });
+    expect(revisions.items[0]?.source).toEqual(revisions.items.at(-1)?.source);
+  } finally {
+    await restarted.close();
+  }
+});
+
+test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async () => {
+  const dir = temp(),
+    folder = temp(),
+    other = temp(),
+    file = join(dir, 'note.md');
+  const app = await launch(dir);
+  try {
+    const page = await app.firstWindow();
+    const button = (name: string) =>
+      page.getByRole('button', { name, exact: true });
+    await app.evaluate(
+      ({ dialog }, { folder, other, file }) => {
+        const folders = [folder, other];
+        let cancel = true;
+        dialog.showOpenDialog = async () => ({
+          canceled: false,
+          filePaths: [folders.shift() ?? folder],
+        });
+        dialog.showSaveDialog = async () => {
+          const canceled = cancel;
+          cancel = false;
+          return { canceled, filePath: canceled ? '' : file };
+        };
+      },
+      { folder, other, file },
+    );
+    await page.evaluate(() => {
+      window.confirm = () => true;
+    });
+    await button('稍后配置').click();
+    await button('新增项目').click();
+    await button('笔记').click();
+    await button('新建笔记').click();
+    const title = page.getByLabel('资料标题'),
+      body = page.getByLabel('Markdown 正文');
+    await title.fill('客户 X');
+    await body.fill('/private/companyX');
+    await button('新增项目').click();
+    await button('笔记').click();
+    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await expect(title).toHaveCount(0);
+    const switchProject = async (path: string) => {
+      await page
+        .locator('.workspace-project-row')
+        .filter({ has: page.getByTitle(realpathSync(path), { exact: true }) })
+        .getByRole('button', { name: '新建对话' })
+        .click();
+      await button('笔记').click();
+    };
+    await switchProject(folder);
+    await expect(body).toHaveValue('/private/companyX');
+    await button('保存笔记').click();
+    await button('导出 Markdown').click();
+    await expect(page.getByText('已取消导出')).toBeVisible();
+    await button('导出 Markdown').click();
+    await expect(page.getByText('已导出 Markdown')).toBeVisible();
+    expect(readFileSync(file, 'utf-8')).toContain('/private/companyX');
+    await button('提炼为全局知识').click();
+    await button('取消发布').click();
+    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await button('项目笔记').click();
+    await page.locator('.library-item').click();
+    await button('提炼为全局知识').click();
+    await title.fill('构建建议');
+    await body.fill('先检查依赖');
+    await page.getByLabel('知识摘要').fill('独立环境准备');
+    await page.getByLabel('适用条件').fill('新工作树');
+    await button('审核并确认发布').click();
+    await expect(button('标记失效')).toBeVisible();
+    await button('项目笔记').click();
+    await page.locator('.library-item').click();
+    await button('删除').click();
+    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await button('全局知识').click();
+    await page.locator('.library-item').click();
+    await button('核对来源').click();
+    await expect(page.getByText('来源不可用')).toBeVisible();
+    await button('项目笔记').click();
+    await button('回收站').click();
+    await page.locator('.library-item').click();
+    await button('恢复笔记').click();
+    await expect(button('编辑')).toBeVisible();
+    await switchProject(other);
+    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await button('全局知识').click();
+    await page.locator('.library-item').click();
+    await expect(page.getByText('来源仅原项目可核对')).toBeVisible();
+    await expect(page.locator('.library-panel')).toContainText('独立环境准备');
+    await expect(page.locator('.library-panel')).not.toContainText('companyX');
+    await button('关闭资料').click();
+    const message = page.getByLabel('消息', { exact: true });
+    await message.fill('构建');
+    await button('推荐知识').click();
+    await expect(page.locator('.library-suggestions')).toContainText(
+      '构建建议',
+    );
+    await button('关闭推荐').click();
+    await expect(message).toHaveValue('构建');
+    await expect(page.locator('.reference-chips details')).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});

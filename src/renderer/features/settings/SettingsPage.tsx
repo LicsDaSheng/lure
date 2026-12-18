@@ -2,6 +2,7 @@ import * as Switch from '@radix-ui/react-switch';
 import {
   Archive,
   ArrowLeft,
+  BookOpen,
   Cpu,
   MessagesSquare,
   Moon,
@@ -152,6 +153,27 @@ export function SettingsPage({
                     </option>
                   ))}
                 </select>
+              </div>
+              <div className="row">
+                <BookOpen aria-hidden="true" />
+                <div className="grow">
+                  <h3>Agent 检索全局知识</h3>
+                  <p id="knowledge-description">
+                    所有项目的 Agent
+                    可按需读取已审核的知识，检索结果可能发送给所选模型。关闭后仍可手动引用。
+                  </p>
+                </div>
+                <Switch.Root
+                  aria-label="Agent 检索全局知识"
+                  aria-describedby="knowledge-description"
+                  checked={preferences?.agentKnowledge ?? true}
+                  disabled={!preferences || saving}
+                  onCheckedChange={(agentKnowledge) =>
+                    change({ agentKnowledge })
+                  }
+                >
+                  <Switch.Thumb />
+                </Switch.Root>
               </div>
               {failed && (
                 <p className="settings-message" role="alert">

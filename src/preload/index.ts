@@ -10,6 +10,7 @@ import {
   preferences,
   response,
 } from '../shared/ipc';
+import { candidate, libraryPage } from '../shared/library';
 import { modelSnapshot, modelUsage, refreshState } from '../shared/models';
 import {
   gitStatus,
@@ -51,6 +52,12 @@ if (typeof window !== 'undefined')
     once: true,
   });
 const api: Bridge = {
+  library: {
+    distill: async (params) =>
+      candidate.parse(await invoke('library.distill', params)),
+    run: async (params) =>
+      libraryPage.parse(await invoke('library.run', params)),
+  },
   system: { health: async () => health.parse(await invoke('system.health')) },
   proxy: {
     get: async () => proxySettings.parse(await invoke('proxy.get')),

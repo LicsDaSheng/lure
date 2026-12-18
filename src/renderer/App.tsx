@@ -43,7 +43,11 @@ export function App() {
       .then(setPreferences)
       .catch(() => {
         fail(true);
-        setPreferences({ theme: 'light', transcriptDetail: 1 });
+        setPreferences({
+          theme: 'light',
+          transcriptDetail: 1,
+          agentKnowledge: true,
+        });
       });
   }, []);
   useEffect(() => {

@@ -2,6 +2,7 @@ import { memo, useState, useSyncExternalStore } from 'react';
 import { Markdown } from '../../../../plugins/markdown/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { ToolCard, ToolResult } from '../../../../plugins/tools/web';
+import { SaveAnswer } from '../library/Library';
 import { MessageImages } from './ChatImages';
 import type { Row } from './conversation-model';
 import { thoughtIcon } from './progress';
@@ -41,7 +42,9 @@ export const MessageRow = memo(function MessageRow({
   grouped,
   modelId,
   result,
+  completed,
 }: {
+  completed?: boolean;
   row: Row;
   load?: LoadToolDetail;
   streaming?: boolean;
@@ -92,7 +95,10 @@ export const MessageRow = memo(function MessageRow({
           )}
         </>
       ) : (
-        <Markdown text={message.text} />
+        <>
+          <Markdown text={message.text} />
+          {completed && <SaveAnswer body={message.text} id={message.id} />}
+        </>
       )}
     </article>
   );

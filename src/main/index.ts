@@ -1,4 +1,5 @@
 import { mkdtempSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +17,7 @@ import { openApp } from './database';
 import { controller } from './ipc/controller';
 import { desktopModels } from './models/desktop';
 import { Projects, Sessions, Settings } from './repositories';
+import { Library } from './repositories/library';
 import { Host } from './runtime/host';
 import { authorized, entryUrl } from './security/origin';
 import { service } from './services';
@@ -37,6 +39,7 @@ async function start() {
   let win: BrowserWindow | undefined;
   let quitting = false;
   const settings = new Settings(db);
+  const library = new Library(db);
   const host = new Host(
     () =>
       utilityProcess.fork(
@@ -122,9 +125,30 @@ async function start() {
     host,
     reads.publish,
     reads.finish,
+    library,
   );
   const handle = controller(
-    service(settings, host, models, projects, chat, proxy),
+    service(
+      settings,
+      host,
+      models,
+      projects,
+      chat,
+      proxy,
+      library,
+      async (text) => {
+        if (!win || win.isDestroyed() || quitting) return false;
+        const { canceled, filePath } = await dialog.showSaveDialog(win, {
+          title: '导出 Markdown',
+          defaultPath: '笔记.md',
+          filters: [{ name: 'Markdown', extensions: ['md'] }],
+        });
+        if (canceled || !filePath || quitting) return false;
+        if (!/\.md$/i.test(filePath)) throw Error('仅支持 Markdown 文件');
+        await writeFile(filePath, text, { mode: 0o600 });
+        return true;
+      },
+    ),
   );
   await reads.start(handle);
   ipcMain.on(conversationChannel, (event) => {

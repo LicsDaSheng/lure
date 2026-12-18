@@ -2,6 +2,7 @@ import type { Command } from '../../shared/ipc';
 import { ModelFailure } from '../models/discovery';
 import type { ModelService } from '../models/service';
 import type { Settings } from '../repositories';
+import type { Library } from '../repositories/library';
 import type { Host } from '../runtime/host';
 import type { ChatService } from './chat';
 import { ProjectFailure, type ProjectService } from './projects';
@@ -13,9 +14,37 @@ export function service(
   projects?: ProjectService,
   chat?: ChatService,
   proxy?: ProxyService,
+  library?: Library,
+  exportMarkdown?: (text: string) => Promise<boolean>,
 ) {
   return async (cmd: Command) => {
     switch (cmd.op) {
+      case 'library.distill': {
+        const { projectId, providerId, modelId, body } = cmd.params;
+        if (!models || !projects?.list().some((p) => p.id === projectId))
+          throw new ProjectFailure('unavailable');
+        const provider = await models.forChat(providerId, modelId);
+        if (!projects.list().some((p) => p.id === projectId))
+          throw new ProjectFailure('unavailable');
+        return host.chat({
+          type: 'chat-distill',
+          requestId: crypto.randomUUID(),
+          provider,
+          modelId,
+          body,
+        });
+      }
+      case 'library.run': {
+        if (!library) throw new ProjectFailure('unavailable');
+        const page = library.run(cmd.params);
+        if (cmd.params.input.action === 'export') {
+          const item = page.items[0];
+          if (!item || !exportMarkdown) throw new ProjectFailure('unavailable');
+          if (!(await exportMarkdown(`# ${item.title}\n\n${item.body}\n`)))
+            return { items: [], total: 0 };
+        }
+        return page;
+      }
       case 'proxy.get':
         return settings.proxy();
       case 'proxy.update':

@@ -16,7 +16,11 @@ import { App } from './App';
 afterEach(cleanup);
 
 function settingsBridge(): Bridge['settings'] {
-  let saved: Preferences = { theme: 'light', transcriptDetail: 1 };
+  let saved: Preferences = {
+    theme: 'light',
+    transcriptDetail: 1,
+    agentKnowledge: true,
+  };
   return {
     get: async () => saved,
     update: async (patch) => {
@@ -87,6 +91,7 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
 it('进程离线仍可切换主题，卸载释放监听', async () => {
   const off = vi.fn();
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
     projects: projectBridge,
@@ -103,7 +108,7 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
   await screen.findByText('连接中断');
   fireEvent.click(screen.getByRole('button', { name: '设置' }));
   await screen.findByRole('heading', { name: '通用设置' });
-  fireEvent.click(screen.getByRole('switch'));
+  fireEvent.click(screen.getByRole('switch', { name: '深色模式' }));
   await waitFor(() =>
     expect(document.documentElement.dataset.theme).toBe('dark'),
   );
@@ -113,12 +118,17 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
 it('断线提示可重试，保存失败不更改主题', async () => {
   let offline = () => {};
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
     projects: projectBridge,
     models: modelBridge(),
     settings: {
-      get: async () => ({ theme: 'dark', transcriptDetail: 2 }),
+      get: async () => ({
+        theme: 'dark',
+        transcriptDetail: 2,
+        agentKnowledge: true,
+      }),
       update: async () => {
         throw Error();
       },
@@ -150,7 +160,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
   expect(screen.queryByText('重试')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '设置' }));
   await screen.findByRole('heading', { name: '通用设置' });
-  fireEvent.click(screen.getByRole('switch'));
+  fireEvent.click(screen.getByRole('switch', { name: '深色模式' }));
   await screen.findByRole('alert');
   expect(document.documentElement.dataset.theme).toBe('dark');
   const detail = screen.getByLabelText('对话详细程度') as HTMLSelectElement;
@@ -162,6 +172,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
 
 it('无提供商直接进入模型设置；返回工作区后可从右侧菜单再进入', async () => {
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
     projects: projectBridge,
@@ -218,6 +229,7 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
     path: '/tmp/example',
   });
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
     projects: { ...projectBridge, open },
@@ -264,6 +276,7 @@ it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢�
     })
     .mockRejectedValueOnce(Error('busy'));
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: { ...chatBridge(), list: async () => (archived ? [] : [session]) },
     projects: {
@@ -334,6 +347,7 @@ it('侧栏仅在生成期间显示带读屏名称的图标，不修改对话标�
     };
   };
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
     projects: { ...projectBridge, list: async () => [project] },
@@ -381,6 +395,7 @@ async function renderTwoProjects() {
     truncated: false,
   }));
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
     projects: { ...projectBridge, list: async () => projects },
@@ -411,7 +426,7 @@ it('通用设置默认一档，调整后已有对话立即按新档位显示，�
   expect(detail.options).toHaveLength(4);
   fireEvent.change(detail, { target: { value: '4' } });
   await waitFor(() => expect(detail.value).toBe('4'));
-  fireEvent.click(screen.getByRole('switch'));
+  fireEvent.click(screen.getByRole('switch', { name: '深色模式' }));
   await waitFor(() => expect(detail.disabled).toBe(false));
   expect(detail.value).toBe('4');
   fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
@@ -483,6 +498,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
     truncated: false,
   });
   window.lure = {
+    library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
     projects: { ...projectBridge, list: async () => [project] },

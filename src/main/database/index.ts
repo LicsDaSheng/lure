@@ -8,6 +8,9 @@ import { projectArchive } from './migrations/004';
 import { sessionStopReason } from './migrations/005';
 import { transcriptDetail } from './migrations/006';
 import { workspaces } from './migrations/007';
+import { materials } from './migrations/008';
+import { agentKnowledge } from './migrations/009';
+import { globalKnowledge } from './migrations/010';
 export function transaction<T>(db: DatabaseSync, work: () => T) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -29,6 +32,9 @@ export function migrate(
     sessionStopReason,
     transcriptDetail,
     workspaces,
+    materials,
+    agentKnowledge,
+    globalKnowledge,
   ],
 ) {
   transaction(db, () => {

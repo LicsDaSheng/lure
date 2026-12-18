@@ -34,7 +34,7 @@ async function expectColor(target: Locator, property: string, token: string) {
 }
 
 async function enableDarkTheme(page: Page) {
-  await page.getByRole('switch').click();
+  await page.getByRole('switch', { name: '深色模式' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 }
 
@@ -106,12 +106,21 @@ test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退�
         await expect(detail).toHaveValue('1');
         await detail.selectOption('4');
         await expect(detail).toHaveValue('4');
+        const knowledge = page.getByRole('switch', {
+          name: 'Agent 检索全局知识',
+        });
+        await expect(knowledge).toBeChecked();
+        await knowledge.click();
+        await expect(knowledge).not.toBeChecked();
         await enableDarkTheme(page);
       } else {
         await page.getByRole('button', { name: '设置', exact: true }).click();
         await expect(
           page.getByRole('combobox', { name: '对话详细程度' }),
         ).toHaveValue('4');
+        await expect(
+          page.getByRole('switch', { name: 'Agent 检索全局知识' }),
+        ).not.toBeChecked();
       }
       activePid = await app.evaluate(
         ({ app }) =>

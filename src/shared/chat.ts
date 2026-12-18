@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { detailRef, editChanges } from '../../plugins/tools/contract';
+import { reference } from './library';
 import { modelId, providerId, providerKind } from './models';
 import { workspaceChoice } from './projects';
 
@@ -125,6 +126,7 @@ export type ExecutionOptions = Pick<SendInput, 'maxTurns' | 'continueId'>;
 export const sendInput = chatChoice
   .extend({
     sessionId: sessionTarget,
+    references: z.array(reference).min(1).max(4).optional(),
     workspace: workspaceChoice.optional(),
     projectId: z.uuid(),
     ...inputFields,
@@ -139,7 +141,13 @@ const queuedMessage = z
   .refine((item) => !!item.text.trim() || !!item.imageCount);
 export type QueuedMessage = z.infer<typeof queuedMessage>;
 export const queueOperation = z.union([
-  z.strictObject({ mode, ...inputFields }).refine(validInput),
+  z
+    .strictObject({
+      mode,
+      ...inputFields,
+      references: z.array(reference).min(1).max(4).optional(),
+    })
+    .refine(validInput),
   z.strictObject({ mode: z.literal('withdraw'), id: numericId }),
 ]);
 export type QueueOperation = z.infer<typeof queueOperation>;
@@ -215,6 +223,7 @@ export const chatProgress = z.strictObject({
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({
   projectRoot: z.string().min(1),
+  agentKnowledge: z.boolean().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;
 const recoveryAction = z.enum(['resume', 'discard']);

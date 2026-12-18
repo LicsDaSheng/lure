@@ -19,6 +19,7 @@ import {
 } from '../../../shared/chat';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import { ReferenceChips } from '../library/References';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
@@ -181,7 +182,13 @@ export function Conversation({
     const box = log.current;
     const saved = anchor.current;
     anchor.current = null;
-    if (!box || !saved || !snapshot) return;
+    if (!box || !snapshot) return;
+    if (!saved) {
+      // A committed answer can add an entire action row before ResizeObserver
+      // runs. Follow it before the previous scroll event observes the new gap.
+      if (follow.current) box.scrollTop = box.scrollHeight;
+      return;
+    }
     // 只补偿原首条消息上方新增的高度，不计入加载期间底部流式输出的增长。
     // 工具摘要可能占用多条记录，不能再按消息下标查找 DOM。
     const entry = Array.from(
@@ -531,6 +538,11 @@ export function Conversation({
             send();
           }}
         >
+          <ReferenceChips
+            chat={chat}
+            projectId={projectId}
+            model={selected?.label}
+          />
           <DraftImages items={attachments} chat={chat} projectId={projectId} />
           <textarea
             ref={input}

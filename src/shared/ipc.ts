@@ -40,6 +40,16 @@ import {
 import { code } from './errors';
 import type { Status } from './events';
 import {
+  candidate,
+  distillRequest,
+  type LibraryPage,
+  type LibraryRequest,
+  libraryPage,
+  libraryRequest,
+  noteCall,
+  noteResult,
+} from './library';
+import {
   catalogEntry,
   type ModelSnapshot,
   type ModelUsage,
@@ -68,6 +78,7 @@ import { type ProxySettings, proxySettings, proxyTestResult } from './proxy';
 export const preferences = z.strictObject({
   theme: z.enum(['light', 'dark']),
   transcriptDetail: z.literal([1, 2, 3, 4]),
+  agentKnowledge: z.boolean(),
 });
 export type Preferences = z.infer<typeof preferences>;
 export type TranscriptDetail = Preferences['transcriptDetail'];
@@ -78,6 +89,16 @@ export const health = z.strictObject({
 const requestId = z.uuid();
 const projectTarget = z.strictObject({ projectId: z.uuid() });
 export const command = z.discriminatedUnion('op', [
+  z.strictObject({
+    requestId,
+    op: z.literal('library.distill'),
+    params: distillRequest,
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('library.run'),
+    params: libraryRequest,
+  }),
   z.strictObject({ requestId, op: z.literal('proxy.get') }),
   z.strictObject({
     requestId,
@@ -95,7 +116,7 @@ export const command = z.discriminatedUnion('op', [
     op: z.literal('settings.update'),
     params: preferences
       .partial()
-      .refine((p) => p.theme !== undefined || p.transcriptDetail !== undefined),
+      .refine((p) => Object.values(p).some((value) => value !== undefined)),
   }),
   z.strictObject({ requestId, op: z.literal('system.health') }),
   z.strictObject({
@@ -226,6 +247,8 @@ export const response = z.discriminatedUnion('ok', [
     ok: z.literal(true),
     value: z.union([
       preferences,
+      libraryPage,
+      candidate,
       proxySettings,
       proxyTestResult,
       health,
@@ -249,6 +272,12 @@ export const response = z.discriminatedUnion('ok', [
   z.strictObject({ requestId, ok: z.literal(false), error: code }),
 ]);
 export interface Bridge {
+  library: {
+    run(request: LibraryRequest): Promise<LibraryPage>;
+    distill(
+      request: z.infer<typeof distillRequest>,
+    ): Promise<z.infer<typeof candidate>>;
+  };
   chat: {
     list(): Promise<SessionList>;
     history(
@@ -313,6 +342,18 @@ export interface Bridge {
   agent: { subscribe(fn: (value: Status) => void): () => void };
 }
 export const workerCommand = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('chat-distill'),
+    requestId,
+    modelId,
+    provider: chatProvider,
+    body: distillRequest.shape.body,
+  }),
+  z.strictObject({
+    type: z.literal('note-result'),
+    requestId,
+    result: noteResult,
+  }),
   z.strictObject({
     type: z.literal('proxy-apply'),
     requestId,
@@ -394,6 +435,12 @@ export const workerCommand = z.discriminatedUnion('type', [
   }),
 ]);
 export const workerReply = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('note-call'),
+    requestId,
+    targetId: z.uuid(),
+    call: noteCall,
+  }),
   z.strictObject({ type: z.literal('ready') }),
   z.strictObject({
     type: z.literal('proxy-applied'),
@@ -422,6 +469,7 @@ export const workerReply = z.discriminatedUnion('type', [
       toolChunk,
       chatImage,
       thinkingCatalog,
+      candidate,
       z.null(),
     ]),
   }),

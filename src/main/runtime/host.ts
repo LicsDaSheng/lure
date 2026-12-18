@@ -10,6 +10,7 @@ import {
   type WorkerReply,
   workerReply,
 } from '../../shared/ipc';
+import type { NoteCall, NoteResult } from '../../shared/library';
 import type { ProxySettings } from '../../shared/proxy';
 import { RunWatchdog } from './run-watchdog';
 
@@ -31,6 +32,7 @@ type ChatRequest = Extract<
       | 'chat-older'
       | 'chat-tool-detail'
       | 'chat-image'
+      | 'chat-distill'
       | 'chat-levels';
   }
 >;
@@ -66,6 +68,7 @@ export class Host {
       reply: (value: ChatReply) => void;
       fail: (reason?: Interruption) => void;
       stopping: () => boolean;
+      notes?: (call: NoteCall) => NoteResult;
     }
   >();
   private codexPending = new Map<
@@ -116,6 +119,24 @@ export class Host {
       if (reply.type === 'ready' && !this.ready) {
         this.ready = true;
         for (const id of this.pending.keys()) this.ping(worker, id);
+      } else if (reply.type === 'note-call') {
+        const chat = this.chats.get(reply.targetId);
+        const result =
+          chat && !chat.stopping() ? chat.notes?.(reply.call) : undefined;
+        try {
+          worker.postMessage({
+            type: 'note-result',
+            requestId: reply.requestId,
+            result: result ?? {
+              status: 'failed',
+              summary: '无权访问',
+              text: '无权访问',
+            },
+          });
+        } catch {
+          this.disconnect(worker);
+          worker.kill();
+        }
       } else if (reply.type === 'proxy-applied') {
         if (this.proxyChange?.id === reply.requestId)
           this.proxyChange.finish(reply.ok);
@@ -233,6 +254,7 @@ export class Host {
     progress?: (frame: ChatProgress) => void,
     onReady?: (requestId: string) => void,
     onIdleTimeout?: () => void,
+    notes?: (call: NoteCall) => NoteResult,
   ) {
     if (
       cmd.type === 'chat-queue' &&
@@ -311,6 +333,7 @@ export class Host {
       if (!running)
         timer = setTimeout(
           cmd.type === 'chat-queue' ||
+            cmd.type === 'chat-distill' ||
             cmd.type === 'chat-tool-detail' ||
             cmd.type === 'chat-image'
             ? () => fail()
@@ -321,6 +344,7 @@ export class Host {
       this.chats.set(requestId, {
         fail,
         stopping: () => !!stopping,
+        notes,
         reply: (frame) => {
           if (
             stopping &&

@@ -66,11 +66,11 @@
 .workspace-projects-footer { padding: 8px; }
 .workspace-loading { place-self: center; }
 .workspace-conversation {
-  grid-template-rows: 46px minmax(0, 1fr); background: var(--content); overflow: hidden;
+  position: relative; grid-template-rows: 46px minmax(0, 1fr); background: var(--content); overflow: hidden;
   border-radius: 14px 0 0 14px; box-shadow: 0 0 0 1px var(--border);
 }
 .workspace-conversation-header {
-  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr);
+  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto;
   padding: 0 15px; app-region: drag; user-select: none;
 }
 .workspace-conversation-header h1 { font-size: 14px; font-weight: 600; color: var(--heading); }

@@ -8,6 +8,7 @@ import { controller } from '../../src/main/ipc/controller';
 import { ModelRepository } from '../../src/main/models/repository';
 import { ModelService } from '../../src/main/models/service';
 import { Projects, Sessions, Settings } from '../../src/main/repositories';
+import { Library } from '../../src/main/repositories/library';
 import { Host } from '../../src/main/runtime/host';
 import { service } from '../../src/main/services';
 import { ChatService } from '../../src/main/services/chat';
@@ -18,6 +19,7 @@ import {
   portLink,
 } from '../../src/shared/conversation-rpc';
 import type { Bridge } from '../../src/shared/ipc';
+import { attachmentText, excerpt } from '../../src/shared/library';
 import { temp } from '../fixtures/temp';
 
 test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪造凭据和重复提交', async () => {
@@ -76,6 +78,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     host,
     reads.publish,
     reads.finish,
+    new Library(db),
   );
   const handle = controller(
     service(
@@ -324,6 +327,16 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     });
     const [tree] = (await api.projects.workspaces(id)).worktrees;
     if (!tree || !fresh.sessionId) throw Error('缺少 Worktree');
+    const shared = new Library(db);
+    const created = shared.agent(id, first, {
+      key: 'local',
+      input: { action: 'create', title: '跨工作区', body: '不应自动发送' },
+    });
+    const fromTree = shared.agent(id, fresh.sessionId, {
+      key: 'tree',
+      input: { action: 'read', id: JSON.parse(created.text).id },
+    });
+    expect(fromTree.text).toContain('不应自动发送');
     expect(await api.projects.gitStatus(id, fresh.sessionId)).toMatchObject({
       workspace: tree,
       branch: tree.branch,
@@ -356,6 +369,9 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       text: '接着讨论',
     });
     expect(resumed.sessionId).toBe(first);
+    expect(String(request.mock.calls.at(-1)?.[1]?.body)).not.toContain(
+      '不应自动发送',
+    );
     expect((await api.chat.history(id, first)).stopReason).toBeUndefined();
     expect(JSON.stringify(resumed.messages)).not.toContain('第二个话题');
     expect((await api.chat.list()).map((s) => s.id)).toEqual([
@@ -373,12 +389,34 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       sessionId: first,
       runId: crypto.randomUUID(),
     };
-    const guided = api.chat.send({ ...params, ...target, text: '正在处理' });
+    const library = new Library(db);
+    const note = library.run({
+      projectId: id,
+      kind: 'note',
+      input: {
+        action: 'save',
+        title: '快照',
+        body: '旧内容',
+        operation: crypto.randomUUID(),
+      },
+    }).items[0];
+    if (!note) throw Error();
+    const references = [excerpt(note)];
+    const suffix = attachmentText(references);
+    const guided = api.chat.send({
+      ...params,
+      ...target,
+      text: '正在处理',
+      references,
+    });
     const steer = {
       ...target,
       operation: { mode: 'steer' as const, text: '补充说明' },
     };
-    await api.chat.queue(steer);
+    await api.chat.queue({
+      ...steer,
+      operation: { ...steer.operation, references },
+    });
     await expect(
       api.chat.queue({ ...steer, projectId: other }),
     ).rejects.toThrow('invalid');
@@ -392,7 +430,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       expect((await api.chat.history(id, first)).active).toMatchObject({
         id: target.runId,
         partial: '正在输出',
-        queued: [steer.operation],
+        queued: [{ ...steer.operation, text: steer.operation.text + suffix }],
       });
     });
     // 运行中仍能独立翻页，不能通过会话 ID 跨项目读取。
@@ -419,21 +457,30 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         queued: [],
         records: [
           { role: 'assistant', text: '正在输出' },
-          { role: 'user', text: steer.operation.text },
+          { role: 'user', text: steer.operation.text + suffix },
         ],
       });
     });
     expect(
       JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body)).messages.at(-1),
-    ).toMatchObject({ role: 'user', content: steer.operation.text });
+    ).toMatchObject({ role: 'user', content: steer.operation.text + suffix });
     const followUp = (text: string) =>
-      api.chat.queue({ ...target, operation: { mode: 'followUp', text } });
+      api.chat.queue({
+        ...target,
+        operation: { mode: 'followUp', text, references },
+      });
     await followUp('下一问');
     await followUp('不再需要');
+    library.run({
+      projectId: id,
+      kind: 'note',
+      input: { action: 'remove', id: note.id, version: 1 },
+    });
+    await expect(followUp('已删除')).rejects.toThrow('missing');
     await vi.waitFor(async () => {
       expect((await api.chat.history(id, first)).active?.queued).toMatchObject([
-        { mode: 'followUp', text: '下一问' },
-        { mode: 'followUp', text: '不再需要' },
+        { mode: 'followUp', text: `下一问${suffix}` },
+        { mode: 'followUp', text: `不再需要${suffix}` },
       ]);
     });
     const items = (await api.chat.history(id, first)).active?.queued;
@@ -453,9 +500,9 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         queued: [],
         records: [
           { role: 'assistant' },
-          { role: 'user', text: steer.operation.text },
+          { role: 'user', text: steer.operation.text + suffix },
           { role: 'assistant' },
-          { role: 'user', text: '下一问' },
+          { role: 'user', text: `下一问${suffix}` },
         ],
       });
     });
@@ -464,11 +511,11 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     const result = await guided;
     expect(result.state).toBe('idle');
     expect(result.messages.slice(-6).map((m) => m.text)).toEqual([
-      '正在处理',
+      `正在处理${suffix}`,
       '正在输出',
-      steer.operation.text,
+      steer.operation.text + suffix,
       '正在输出',
-      '下一问',
+      `下一问${suffix}`,
       '正在输出',
     ]);
     await expect(api.chat.queue(steer)).rejects.toThrow('invalid');

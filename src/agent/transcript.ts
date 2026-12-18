@@ -205,9 +205,19 @@ export function projectEntries(
           )
         )
           continue;
-        record.status = message.isError ? 'failed' : 'success';
         const diagnostics = entry.data?.diagnostics ?? [];
         const details = message.details;
+        if (
+          record.name.startsWith('notes_') &&
+          details &&
+          typeof details === 'object' &&
+          'status' in details &&
+          details.status === 'unknown'
+        ) {
+          record.text = '结果待核对，请先查看项目笔记';
+          continue;
+        }
+        record.status = message.isError ? 'failed' : 'success';
         const legacy =
           details &&
           typeof details === 'object' &&

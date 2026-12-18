@@ -17,11 +17,16 @@ class Repository {
 }
 export class Settings extends Repository {
   get() {
-    return preferences.parse(
-      this.db
-        .prepare('SELECT theme,transcriptDetail FROM settings WHERE id=1')
-        .get(),
-    );
+    const row = this.db
+      .prepare(
+        'SELECT theme,transcriptDetail,agentKnowledge FROM settings WHERE id=1',
+      )
+      .get();
+    if (!row) throw Error('缺少设置');
+    return preferences.parse({
+      ...row,
+      agentKnowledge: row.agentKnowledge === 1,
+    });
   }
   proxy(): ProxySettings {
     const row = this.db
@@ -46,9 +51,13 @@ export class Settings extends Repository {
   update(value: Partial<Preferences>) {
     this.db
       .prepare(
-        'UPDATE settings SET theme=coalesce(?,theme),transcriptDetail=coalesce(?,transcriptDetail) WHERE id=1',
+        'UPDATE settings SET theme=coalesce(?,theme),transcriptDetail=coalesce(?,transcriptDetail),agentKnowledge=coalesce(?,agentKnowledge) WHERE id=1',
       )
-      .run(value.theme ?? null, value.transcriptDetail ?? null);
+      .run(
+        value.theme ?? null,
+        value.transcriptDetail ?? null,
+        value.agentKnowledge === undefined ? null : +value.agentKnowledge,
+      );
     return this.get();
   }
 }

@@ -8,7 +8,11 @@ import {
   sendChat,
 } from '../../src/agent/chat';
 import { openHarness } from '../../src/agent/sessions';
+import { openApp } from '../../src/main/database';
+import { Projects } from '../../src/main/repositories';
+import { Library } from '../../src/main/repositories/library';
 import { type ChatProgress, chatSnapshot } from '../../src/shared/chat';
+import { excerpt } from '../../src/shared/library';
 import { temp } from '../fixtures/temp';
 
 const provider = {
@@ -100,6 +104,57 @@ function fixture() {
   const compact = (stop = signal) => compactChat(dir, choice, provider, stop);
   return { dir, requests, prompts, frames, options, send, compact };
 }
+
+test('2E 压缩与切换模型后不重读笔记，不注入未选资料，历史仍有完整引用', async () => {
+  const { dir, send, compact, prompts } = fixture();
+  const db = openApp(temp());
+  const projectId = crypto.randomUUID();
+  try {
+    new Projects(db).add(projectId, temp(), '项目');
+    const library = new Library(db);
+    const save = (body: string) =>
+      library.run({
+        projectId,
+        kind: 'note',
+        input: {
+          action: 'save',
+          operation: crypto.randomUUID(),
+          title: '测试资料',
+          body,
+        },
+      }).items[0];
+    const item = save('当时引用的原文');
+    if (!item) throw Error();
+    save('从未选择的资料');
+    const text = library.submit(projectId, old, [excerpt(item)]);
+    await send(text);
+    library.run({
+      projectId,
+      kind: 'note',
+      input: {
+        action: 'save',
+        operation: crypto.randomUUID(),
+        base: { id: item.id, version: 1 },
+        title: item.title,
+        body: '不应回填的新正文',
+      },
+    });
+    await send(recent);
+    expect((await compact()).compactResult).toBe('done');
+    await sendChat(
+      dir,
+      { provider, modelId: 'changed', thinking: 'off', text: '继续任务' },
+      signal,
+      vi.fn(),
+      true,
+    );
+    expect(prompts.at(-1)).toContain('保留目标');
+    expect(prompts.join('')).not.toMatch(/不应回填的新正文|从未选择的资料/);
+    expect((await readChat(dir)).messages[0]?.text).toBe(text);
+  } finally {
+    db.close();
+  }
+});
 
 test('手动压缩：无可压缩内容时不发请求；成功只追加摘要，原始历史与用量可重开', async () => {
   const { dir, send, compact, requests, prompts } = fixture();

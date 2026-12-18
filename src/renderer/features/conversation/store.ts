@@ -12,6 +12,7 @@ import type {
   ThinkingCatalog,
 } from '../../../shared/chat';
 import { interruption, sessionTitle } from '../../../shared/chat';
+import { attachmentText, type Reference } from '../../../shared/library';
 import type { WorkspaceChoice } from '../../../shared/projects';
 import {
   ConversationModel,
@@ -29,6 +30,12 @@ export const stopMessages: Record<
   stop_timeout: '停止请求未获确认，任务可能仍在执行，请核查。',
 };
 
+function referenceError(error: unknown) {
+  if (!(error instanceof Error)) return;
+  if (error.message === 'budget') return '引用超出预算，请缩小范围或移除。';
+  if (error.message === 'conflict' || error.message === 'missing')
+    return '引用已变更或不可用，未发送。请重新预览、更新或移除引用。';
+}
 function interruptionReason(error: unknown) {
   return interruption.safeParse(
     error && typeof error === 'object' && 'message' in error
@@ -40,7 +47,13 @@ function interruptionReason(error: unknown) {
 export type Attachment = { id: string; file?: File; image?: ChatImage };
 type Draft = Pick<
   Thread,
-  'draft' | 'attachments' | 'choice' | 'error' | 'unsaved' | 'workspace'
+  | 'draft'
+  | 'references'
+  | 'attachments'
+  | 'choice'
+  | 'error'
+  | 'unsaved'
+  | 'workspace'
 >;
 function readyImages(attachments: Attachment[]) {
   return attachments.flatMap(({ image }) => (image ? [image] : []));
@@ -54,6 +67,7 @@ type Thread = {
   snapshot?: ChatSnapshot;
   choice?: ChatChoice;
   draft: string;
+  references?: Reference[];
   attachments: Attachment[];
   imageError?: string;
   error?: string;
@@ -262,6 +276,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       drafts.set(thread.sessionId ?? blank, {
         draft: thread.draft,
         attachments: thread.attachments,
+        references: thread.references,
         error: thread.error,
         unsaved: thread.unsaved,
         workspace: thread.workspace,
@@ -282,6 +297,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       workspace: saved?.workspace,
       draft: saved?.draft ?? '',
       attachments: saved?.attachments ?? [],
+      references: saved?.references,
       imageError: undefined,
       choice: saved?.choice ?? (sessionId === null ? thread.choice : undefined),
       error: saved?.error,
@@ -458,6 +474,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
           ...choice,
           ...options,
           text: continuing ? '继续执行' : draft,
+          ...(!continuing &&
+            before.references?.length && { references: before.references }),
           ...(images.length && { images }),
         });
     }
@@ -482,13 +500,17 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       choice: choice ?? snapshot.choice,
       draft: action || continuing ? draft : '',
       attachments: action || continuing ? attachments : [],
+      references: action || continuing ? before.references : undefined,
       imageError: undefined,
       error: undefined,
       run: {
         id: runId,
         sequence: 0,
         action,
-        text: action || continuing ? '' : draft,
+        text:
+          action || continuing
+            ? ''
+            : draft + attachmentText(before.references ?? []),
         ...(images.length && { imageCount: images.length }),
         partial: '',
         stopping: false,
@@ -534,6 +556,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       const restore =
         !currentDraft?.draft &&
         !currentDraft?.attachments.length &&
+        !currentDraft?.references?.length &&
         history?.state !== 'recovery';
       update(runId, {
         run: undefined,
@@ -542,9 +565,14 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         snapshot: history,
         olderStatus: undefined,
         ...(restore &&
-          before && { draft: before.draft, attachments: before.attachments }),
+          before && {
+            draft: before.draft,
+            attachments: before.attachments,
+            references: before.references,
+          }),
         error:
-          error &&
+          referenceError(error) ??
+          (error &&
           typeof error === 'object' &&
           'message' in error &&
           error.message === 'workspace'
@@ -553,7 +581,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
               ? history?.stopReason === reason
                 ? undefined
                 : stopMessages[reason]
-              : '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。',
+              : '操作未确认，请核对历史、文件和命令执行结果，检查模型配置与连接后再试。'),
       });
     } finally {
       const finished = jobs.get(runId)?.thread;
@@ -561,6 +589,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         drafts.set(id, {
           draft: finished.draft,
           attachments: finished.attachments,
+          references: finished.references,
           choice: finished.choice,
           error: finished.error,
           unsaved: finished.unsaved,
@@ -584,6 +613,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       sessionId,
       draft,
       attachments,
+      references,
       queueing,
     } = current(projectId);
     if (
@@ -606,7 +636,11 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         images.length !== attachments.length
       )
         return;
-      if (images.length) request = { ...operation, images };
+      request = {
+        ...operation,
+        ...(images.length && { images }),
+        ...(references?.length && { references }),
+      };
     }
     const runId = run.id;
     update(runId, { queueing: true, error: undefined });
@@ -623,19 +657,23 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         ...(operation.mode !== 'withdraw' &&
           latest && {
             ...(latest.draft === draft && { draft: '' }),
+            references: latest.references?.filter(
+              (item) => !references?.includes(item),
+            ),
             attachments: latest.attachments.filter(
               (item) => !attachments.includes(item),
             ),
             imageError: undefined,
           }),
       });
-    } catch {
+    } catch (error) {
       update(runId, {
         queueing: false,
         error:
-          operation.mode === 'withdraw'
+          referenceError(error) ??
+          (operation.mode === 'withdraw'
             ? '撤回未确认，消息可能已开始处理，请核对对话。'
-            : `${operation.mode === 'steer' ? '补充' : '后续'}消息未确认，请核对对话后再试。`,
+            : `${operation.mode === 'steer' ? '补充' : '后续'}消息未确认，请核对对话后再试。`),
       });
     }
   }

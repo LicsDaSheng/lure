@@ -23,6 +23,7 @@ import {
 import { ModelFailure } from '../models/discovery';
 import type { ModelService } from '../models/service';
 import type { Projects, Sessions } from '../repositories';
+import type { Library } from '../repositories/library';
 import {
   ChatInterrupted,
   type Host,
@@ -31,7 +32,7 @@ import {
 import { WorkspaceService } from './workspaces';
 
 type Operation =
-  | (SendInput & { runId: string })
+  | (SendInput & { runId: string; title: string })
   | RecoveryInput
   | (CompactInput & { action: 'compact' });
 type Job = {
@@ -55,6 +56,7 @@ export class ChatService {
     private host: Host,
     private notify: (frame: z.infer<typeof chatEvent>) => void,
     private finish?: (runId: string) => void,
+    private library?: Library,
   ) {
     this.workspaces = new WorkspaceService(root, projects, sessions);
   }
@@ -147,8 +149,24 @@ export class ChatService {
       }),
     );
   }
+  private freeze<
+    T extends { text: string; references?: SendInput['references'] },
+  >(projectId: string, input: T) {
+    if (!input.references) return input;
+    if (!this.library) throw new ModelFailure('invalid');
+    return {
+      ...input,
+      references: undefined,
+      text: this.library.submit(projectId, input.text, input.references),
+    };
+  }
   send(params: SendInput & { runId: string }) {
-    return this.start(params.projectId, params.sessionId, params);
+    if (params.continueId && params.references)
+      throw new ModelFailure('invalid');
+    return this.start(params.projectId, params.sessionId, {
+      ...this.freeze(params.projectId, params),
+      title: sessionTitle(params.text),
+    });
   }
   compact(params: CompactInput) {
     return this.start(params.projectId, params.sessionId, {
@@ -168,6 +186,10 @@ export class ChatService {
     )
       throw new ModelFailure('invalid');
     // 首条消息可能还在准备模型或打开会话；只等待这一次运行就绪。
+    const frozen =
+      operation.mode === 'withdraw'
+        ? operation
+        : this.freeze(projectId, operation);
     const targetId = await job.ready;
     if (
       !targetId ||
@@ -180,7 +202,7 @@ export class ChatService {
         type: 'chat-queue',
         requestId: crypto.randomUUID(),
         targetId,
-        operation,
+        operation: frozen,
       });
     } catch {
       throw new ModelFailure('unavailable');
@@ -372,8 +394,12 @@ export class ChatService {
     const choice = snapshot.choice;
     const resume = action === 'resume';
     if (resume && !choice) throw new ModelFailure('invalid');
+    const tools = resume
+      ? this.library?.forRun(projectId, sessionId)
+      : undefined;
     const project = resume
       ? {
+          agentKnowledge: tools?.agentKnowledge,
           projectRoot: (await this.workspaces.resolve(projectId, sessionId))
             .path,
         }
@@ -396,6 +422,7 @@ export class ChatService {
       progress,
       markReady,
       onIdleTimeout,
+      tools?.access,
     );
     return { ...chatSnapshot.parse(result), sessionId };
   }
@@ -508,11 +535,15 @@ export class ChatService {
       : await this.workspaces.createSession(
           projectId,
           id,
-          sessionTitle(text),
+          params.title,
           signal,
           params.workspace,
         );
-    const project = { projectRoot: workspace.path };
+    const tools = this.library?.forRun(projectId, id);
+    const project = {
+      projectRoot: workspace.path,
+      agentKnowledge: tools?.agentKnowledge,
+    };
     try {
       signal.throwIfAborted();
       const value = await this.host.chat(
@@ -536,6 +567,7 @@ export class ChatService {
         progress,
         markReady,
         onIdleTimeout,
+        tools?.access,
       );
       const snapshot = chatSnapshot.parse(value);
       if (!this.closed) this.sessions.mark(id, 'ready');
