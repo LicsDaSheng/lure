@@ -193,6 +193,7 @@
   background: var(--chat-user-bg); color: var(--chat-user-text);
   white-space: pre-wrap; font-size: 14px; line-height: 23px;
 }
+.chat-answer[data-source] { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 8px; }
 .chat-answer { min-width: 0; margin: 16px 0; }
 .chat-user-message:has(+ :is(.chat-answer, .chat-thought, .work-entry, .work-activity)) { margin-bottom: 60px; }
 .chat-turn[data-highlighted] .chat-user-bubble { box-shadow: 0 0 0 2px var(--ring); }

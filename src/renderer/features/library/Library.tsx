@@ -10,24 +10,28 @@ import {
   useState,
 } from 'react';
 import { useStore } from 'zustand';
-import { Markdown } from '../../../../plugins/markdown/web';
 import {
   type LibraryAction,
-  type LibraryPage,
   type Material,
-  pageSize,
+  normalizeBody,
   type Source,
 } from '../../../shared/library';
 import type { ModelSnapshot } from '../../../shared/models';
 import type { ChatStore } from '../conversation/store';
-import { type Draft, Editor } from './Editor';
-import { Revisions, SourceLink } from './Organization';
-import { Cite, LibraryContext } from './References';
+import { Catalog } from './Catalog';
+import { Detail } from './Detail';
+import { Editor } from './Editor';
+
+import { LibraryContext } from './References';
+import { type Draft, notebook } from './store';
 import './library.css';
 
-const drafts = new Map<string, Draft>();
 export function SaveAnswer({ body, id }: { body: string; id: string }) {
   const library = useContext(LibraryContext);
+  const [raw, toggle] = useState(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [missing, warn] = useState(false);
+
   if (!library?.save) return null;
   return (
     <div className="model-actions">
@@ -59,6 +63,48 @@ export function SaveAnswer({ body, id }: { body: string; id: string }) {
       >
         提炼为全局知识
       </button>
+      <button
+        type="button"
+        className="library-link"
+        aria-expanded={raw}
+        onClick={() => {
+          toggle(!raw);
+          warn(false);
+        }}
+      >
+        选取 Markdown
+      </button>
+      {raw && (
+        <div className="model-form library-selection">
+          <textarea
+            readOnly
+            aria-label="回答原文"
+            rows={6}
+            ref={area}
+            value={normalizeBody(body)}
+          />
+          {missing && <p role="alert">请先选中要保存的原文。</p>}
+          <button
+            className="model-button"
+            type="button"
+            onClick={() => {
+              const input = area.current;
+              const text = input?.value.slice(
+                input.selectionStart,
+                input.selectionEnd,
+              );
+              if (!text?.trim()) {
+                warn(true);
+                return;
+              }
+              toggle(false);
+              library.save?.(text, id);
+            }}
+          >
+            保存选段
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -92,30 +138,97 @@ export function LibraryWorkspace({
   chat: ChatStore;
 }) {
   const [kind, choose] = useState<Material['kind']>('note');
-  const [draft, setDraft] = useState(() => drafts.get(`${projectId}:note`));
+  const book = notebook(projectId, kind);
+  const state = useStore(book.store);
+  const { view, active, drafts, revision } = state;
+  const entry = drafts.find((e) => e.draft.operation === active);
+  const draft = entry?.draft;
   const global = kind === 'knowledge';
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = working || !!entry?.pending;
   const [error, setError] = useState('');
-  const [view, setView] = useState<Material>();
   const [removed, trash] = useState(false);
   const [notice, notify] = useState('');
-  const [query, search] = useState({ text: '' });
-  const [page, setPage] = useState(0);
-  const [result, setResult] = useState<LibraryPage>();
+  const [tags, setTags] = useState<string[]>([]);
+  const serial = useRef(0);
+  useEffect(
+    () => () => {
+      serial.current++;
+    },
+    [],
+  );
+  const clear = useCallback(() => {
+    serial.current++;
+    setError('');
+    notify('');
+  }, []);
   const navigate = useCallback(
     (next: Material['kind'], item?: Material) => {
+      clear();
       choose(next);
-      setDraft(drafts.get(`${projectId}:${next}`));
       trash(false);
-      setView(item);
-      setPage(0);
-      setResult(undefined);
-      search({ text: '' });
-      setError('');
-      notify('');
+      if (item) notebook(projectId, next).select(undefined, item);
     },
-    [projectId],
+    [projectId, clear],
   );
+  const read = useCallback(
+    async (id: string, target = kind, expected?: number) => {
+      clear();
+      const ticket = serial.current;
+      const dest = notebook(projectId, target);
+      dest.select();
+      notify('正在读取…');
+      try {
+        const item = (
+          await window.lure.library.run({
+            projectId,
+            kind: target,
+            input: { action: 'read', id },
+          })
+        ).items[0];
+        if (ticket !== serial.current) return;
+        if (!item || (item.removed && expected)) throw Error('missing');
+        dest.select(undefined, item);
+        notify(
+          expected && expected !== item.version
+            ? '版本已变更，请核对后更新引用。'
+            : '',
+        );
+      } catch (e) {
+        if (ticket === serial.current) {
+          notify('');
+          setError(failure(e));
+        }
+      }
+    },
+    [clear, kind, projectId],
+  );
+  useEffect(() => window.lure.library?.subscribe?.(book.refresh), [book]);
+  const id = draft?.base?.id ?? view?.id;
+  useEffect(() => {
+    if (!visible || !id) return;
+    let current = true;
+    void window.lure.library
+      .run({ projectId, kind, input: { action: 'read', id } })
+      .then(({ items: [item] }) => {
+        if (!current || !item || revision !== book.store.getState().revision)
+          return;
+        book.store.setState((s) =>
+          s.view?.id === id && s.view.version > item.version
+            ? s
+            : { view: item },
+        );
+      })
+      .catch((e) => {
+        if (current && revision === book.store.getState().revision) {
+          setError(failure(e));
+          book.store.setState({ view: undefined });
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [visible, projectId, kind, book, id, revision]);
   const [traceSession, selectTrace] = useState<string>();
   const loaded = useStore(
     chat.store,
@@ -138,9 +251,9 @@ export function LibraryWorkspace({
     show(true);
   }, [visible, show]);
   const openNotes = useCallback(() => {
-    if (global && !busy) navigate('note');
+    if (global) navigate('note');
     open();
-  }, [open, navigate, global, busy]);
+  }, [open, navigate, global]);
   const close = useCallback(() => show(false), [show]);
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -164,7 +277,25 @@ export function LibraryWorkspace({
   }, [visible]);
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.key === 'Escape' && visible) close();
+      if (event.isComposing || event.defaultPrevented) return;
+      if (event.key === 'Escape' && visible) {
+        const details =
+          event.target instanceof Element
+            ? event.target.closest('details[open]')
+            : null;
+        if (details instanceof HTMLDetailsElement) {
+          details.open = false;
+          details.querySelector('summary')?.focus();
+          return;
+        }
+        if (
+          event.target instanceof HTMLInputElement &&
+          event.target.type === 'search' &&
+          event.target.value
+        )
+          return;
+        close();
+      }
       if (
         (event.ctrlKey || event.metaKey) &&
         event.shiftKey &&
@@ -178,86 +309,82 @@ export function LibraryWorkspace({
     return () => window.removeEventListener('keydown', key);
   }, [visible, close, openNotes]);
   function change(value?: Draft) {
-    if (value) drafts.set(`${projectId}:${value.kind}`, value);
-    else drafts.delete(`${projectId}:${kind}`);
-    setDraft(value);
-    setError('');
-  }
-  function create(body = '', source?: Source, next: Material['kind'] = kind) {
-    open();
-    if (busy) return;
-    if (drafts.has(`${projectId}:${next}`)) {
-      if (next !== kind) navigate(next);
-      setError('请先处理当前草稿，再新建资料。');
+    clear();
+    if (!value) {
+      if (draft) book.finish(draft);
       return;
     }
+    if (!draft && value.base) {
+      const existing = drafts.find((e) => e.draft.base?.id === value.base?.id);
+      if (existing) return book.select(existing.draft.operation, view);
+    }
+    book.update(value, draft);
+  }
+  function create(text = '', source?: Source, next: Material['kind'] = kind) {
+    open();
     navigate(next);
-    change({
+    const body = normalizeBody(text);
+    const title = (body.trim().split('\n')[0] ?? '')
+      .replace(/^#{1,6}\s+/, '')
+      .slice(0, 80)
+      .replace(/[\uD800-\uDBFF]$/, '');
+    notebook(projectId, next).update({
       kind: next,
       body,
-      title: body.trim().split('\n')[0]?.slice(0, 80) ?? '',
+      title,
       source,
       operation: crypto.randomUUID(),
     });
   }
-  function run(input: LibraryAction) {
-    return window.lure.library.run({ projectId, kind, input });
-  }
   async function mutate(input: LibraryAction) {
-    setBusy(true);
-    setError('');
+    const saving =
+      draft && (input.action === 'save' || input.action === 'publish')
+        ? draft
+        : undefined;
+    if (saving) {
+      if (
+        book.store
+          .getState()
+          .drafts.some(
+            (e) => e.draft.operation === saving.operation && e.pending,
+          )
+      )
+        return;
+      book.status(saving, true);
+    } else setBusy(true);
+    clear();
+    const ticket = serial.current;
     try {
-      const item = (await run(input)).items[0];
+      const item = (await window.lure.library.run({ projectId, kind, input }))
+        .items[0];
+      if (saving) {
+        if (!item) throw Error();
+        book.finish(saving, item);
+        if (ticket === serial.current) trash(false);
+        return;
+      }
+      book.refresh();
+      if (ticket !== serial.current) return;
       if (input.action === 'export') {
         notify(item ? '已导出 Markdown' : '已取消导出');
         return;
       }
-      if (!item) throw Error();
-      if (draft === drafts.get(`${projectId}:${kind}`)) change();
-      trash(false);
-      setPage(0);
-      setView(item.removed ? undefined : item);
-      setResult(undefined);
+      if (!item && input.action !== 'purge') throw Error();
+      if (input.action === 'restore') trash(false);
+      book.select(undefined, item?.removed ? undefined : item);
     } catch (e) {
-      setError(failure(e));
+      if (saving) book.status(saving, false, failure(e));
+      else if (ticket === serial.current) {
+        setError(failure(e));
+        book.refresh();
+      }
     } finally {
-      setBusy(false);
+      if (!saving) setBusy(false);
     }
   }
-  const revision = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (!visible || draft || view) return;
-    let current = true;
-    setResult(undefined);
-    const timer = setTimeout(() => {
-      void window.lure.library
-        .run({
-          projectId,
-          kind,
-          input: { action: 'search', query: query.text, page, removed },
-        })
-        .then((data) => {
-          if (!current) return;
-          if (page && revision.current !== data.revision) {
-            notify('资料已变更，已从第一页重新加载。');
-            setPage(0);
-            return;
-          }
-          revision.current = data.revision;
-          setResult(data);
-        })
-        .catch((e) => {
-          if (current) setError(failure(e));
-        });
-    }, 100);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [projectId, visible, draft, view, query, page, removed, kind]);
   useImperativeHandle(ref, () => ({
     openKnowledge() {
-      if (!busy && !global) navigate('knowledge');
+      if (!global) navigate('knowledge');
       open();
     },
   }));
@@ -270,36 +397,15 @@ export function LibraryWorkspace({
       value={{
         tracing,
         open: () => {
-          if (!draft) setView(undefined);
+          navigate('note');
+          notebook(projectId, 'note').select();
           open();
         },
         save,
         review: (ref) => {
           open();
-          if (drafts.has(`${projectId}:${ref.kind}`) || busy) {
-            if (!busy && kind !== ref.kind) navigate(ref.kind);
-            setError('请先处理草稿。');
-            return;
-          }
           navigate(ref.kind);
-          setBusy(true);
-          void window.lure.library
-            .run({
-              projectId,
-              kind: ref.kind,
-              input: { action: 'read', id: ref.id },
-            })
-            .then(({ items: [item] }) => {
-              if (!item || item.removed) {
-                setError('引用不可用，请移除。');
-                return;
-              }
-              setView(item);
-              if (item.version !== ref.version)
-                setError('版本已变更，请核对后更新引用。');
-            })
-            .catch((e) => setError(failure(e)))
-            .finally(() => setBusy(false));
+          void read(ref.id, ref.kind, ref.version);
         },
       }}
     >
@@ -415,264 +521,87 @@ export function LibraryWorkspace({
               <p>跨项目共享 · 当前对话：{title}</p>
             </div>
           )}
-          {error && <p role="alert">{error}</p>}
-          {notice && <p role="status">{notice}</p>}
-          {draft ? (
-            <Editor
+          <div className="library-columns">
+            <Catalog
               key={kind}
-              draft={draft}
-              change={change}
-              busy={busy}
-              mutate={mutate}
               projectId={projectId}
-              chat={chat}
-              models={models}
+              kind={kind}
+              visible={visible}
+              create={() => create()}
+              read={(id) => void read(id)}
+              resume={(d) => {
+                clear();
+                book.refresh();
+                book.select(
+                  d.operation,
+                  view?.id === d.base?.id ? view : d.base,
+                );
+              }}
+              reset={() => {
+                clear();
+                book.select();
+              }}
+              tagsChanged={setTags}
+              removed={removed}
+              trash={trash}
             />
-          ) : view ? (
-            <>
-              <div className="model-actions">
-                <button
-                  className="library-link"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setView(undefined);
-                    setError('');
-                  }}
-                >
-                  返回列表
-                </button>
-                {view.removed ? (
-                  <button
-                    type="button"
-                    className="model-button"
-                    disabled={busy}
-                    onClick={() =>
-                      void mutate({
-                        action: 'restore',
-                        id: view.id,
-                        version: view.version,
-                      })
-                    }
-                  >
-                    恢复笔记
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="model-button"
-                      disabled={busy}
-                      onClick={() =>
-                        change({
-                          ...view,
-                          base: view,
-                          operation: crypto.randomUUID(),
-                        })
-                      }
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="model-button model-danger"
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            global
-                              ? '确定将此知识标记失效？所有项目均不再检索和引用。'
-                              : '确定将这条笔记移入回收站？',
-                          )
-                        )
-                          void mutate({
-                            action: 'remove',
-                            id: view.id,
-                            version: view.version,
-                          });
-                      }}
-                    >
-                      {global ? '标记失效' : '删除'}
-                    </button>
-                  </>
-                )}
-                {!global && (
-                  <>
-                    <button
-                      className="library-link"
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void mutate({
-                          action: 'export',
-                          id: view.id,
-                          version: view.version,
-                        })
-                      }
-                    >
-                      导出 Markdown
-                    </button>
-                    {!view.removed && (
-                      <button
-                        type="button"
-                        className="library-link"
-                        onClick={() =>
-                          create(
-                            view.body,
-                            { id: view.id, version: view.version },
-                            'knowledge',
-                          )
-                        }
-                      >
-                        提炼为全局知识
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-              <h2>{view.title}</h2>
-              <p>
-                {view.author === 'agent' ? 'Agent' : '用户'} · v{view.version} ·
-                创建于 {new Date(view.created).toLocaleString()} · 更新于{' '}
-                {new Date(view.updated).toLocaleString()}
-              </p>
-              {global && view.abstract && <p>摘要：{view.abstract}</p>}
-              {global && (
-                <p>
-                  适用条件：{view.applicability} · 最后验证：
-                  {new Date(view.updated).toLocaleString()}
-                </p>
+            <div className="library-detail" key={active ?? view?.id ?? 'empty'}>
+              {state.warning && <p role="alert">{state.warning}</p>}
+              {error && <p role="alert">{error}</p>}
+              {(notice || state.notice) && (
+                <p role="status">{notice || state.notice}</p>
               )}
-              {view.protectedSource && <p>来源仅原项目可核对</p>}
-              {view.tags && <p>标签：{view.tags}</p>}
-              {view.source && (
-                <SourceLink
-                  key={view.id}
-                  source={view.source}
-                  chat={chat}
-                  projectId={projectId}
-                  close={close}
-                  showNote={(item) => navigate('note', item)}
-                />
-              )}
-              {!global && (
-                <Revisions
-                  key={`${view.id}:${view.version}`}
-                  item={view}
-                  projectId={projectId}
-                  mutate={mutate}
+              {draft ? (
+                <Editor
+                  failed={entry?.error}
+                  latest={view}
+                  tags={tags}
+                  visible={visible}
+                  draft={draft}
+                  change={change}
                   busy={busy}
-                />
-              )}
-              {!view.removed && (
-                <Cite
-                  key={`${view.id}:${view.version}`}
-                  item={view}
-                  chat={chat}
+                  mutate={mutate}
                   projectId={projectId}
+                  chat={chat}
+                  models={models}
+                />
+              ) : view ? (
+                <Detail
+                  view={view}
+                  busy={busy}
+                  projectId={projectId}
+                  chat={chat}
                   close={close}
-                />
-              )}
-              <Markdown text={view.body} />
-            </>
-          ) : (
-            <>
-              <div className="model-actions">
-                <button
-                  className="model-button model-primary"
-                  type="button"
-                  onClick={() => create()}
-                >
-                  {global ? '新建知识' : '新建笔记'}
-                </button>
-                {!global && (
-                  <button
-                    className="model-button"
-                    aria-pressed={removed}
-                    type="button"
-                    onClick={() => {
-                      trash(!removed);
-                      search({ text: '' });
-                      setPage(0);
-                    }}
-                  >
-                    回收站
-                  </button>
-                )}
-                <button
-                  className="library-link"
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    search({ ...query });
+                  back={() => {
+                    clear();
+                    book.select();
                   }}
-                >
-                  刷新
-                </button>
-              </div>
-              <div className="model-form">
-                <input
-                  type="search"
-                  aria-label="搜索资料"
-                  placeholder={
-                    global
-                      ? '搜索标题、摘要、正文或适用条件'
-                      : '搜索标题、正文或标签'
+                  edit={() =>
+                    change({
+                      ...view,
+                      base: view,
+                      operation: crypto.randomUUID(),
+                    })
                   }
-                  maxLength={256}
-                  value={query.text}
-                  onChange={(e) => {
-                    search({ text: e.target.value });
-                    setPage(0);
-                  }}
+                  distill={() =>
+                    create(
+                      view.body,
+                      { id: view.id, version: view.version },
+                      'knowledge',
+                    )
+                  }
+                  showNote={(item) => navigate('note', item)}
+                  mutate={mutate}
                 />
-              </div>
-              {result && (
-                <>
-                  <p>
-                    {result.total ? `共 ${result.total} 条` : '没有匹配的资料'}
+              ) : (
+                !notice && (
+                  <p className="library-placeholder">
+                    从目录选择资料，或新建{global ? '知识' : '笔记'}。
                   </p>
-                  {result.items.map((item) => (
-                    <button
-                      key={item.id}
-                      className="library-item"
-                      type="button"
-                      onClick={() => {
-                        setView(item);
-                        notify('');
-                      }}
-                    >
-                      {item.pinned ? '置顶 · ' : ''}
-                      {item.title}
-                      <small>
-                        v{item.version} ·{' '}
-                        {new Date(item.updated).toLocaleString()}
-                      </small>
-                    </button>
-                  ))}
-                  {result.total > pageSize && (
-                    <div className="model-actions">
-                      <button
-                        type="button"
-                        disabled={!page}
-                        onClick={() => setPage(page - 1)}
-                      >
-                        上一页
-                      </button>
-                      {page + 1}
-                      <button
-                        type="button"
-                        disabled={(page + 1) * pageSize >= result.total}
-                        onClick={() => setPage(page + 1)}
-                      >
-                        下一页
-                      </button>
-                    </div>
-                  )}
-                </>
+                )
               )}
-            </>
-          )}
+            </div>
+          </div>
         </div>
       </section>
     </LibraryContext.Provider>

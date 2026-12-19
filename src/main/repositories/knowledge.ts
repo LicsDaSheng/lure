@@ -5,6 +5,7 @@ import {
   material,
   type NoteCall,
   type NoteResult,
+  textChunk,
 } from '../../shared/library';
 import { sensitiveKnowledge } from './relevance';
 
@@ -49,7 +50,9 @@ export class KnowledgeAccess {
         .iterate({ ':query': input.query });
       const items = [];
       for (const row of rows) {
-        const item = fields.parse(row);
+        const parsed = fields.safeParse(row);
+        if (!parsed.success) continue;
+        const item = parsed.data;
         if (sensitiveKnowledge(item)) continue;
         const { id, version, title, applicability, updated } = item;
         items.push({
@@ -88,20 +91,15 @@ export class KnowledgeAccess {
     if (offset >= body.length || /[\uDC00-\uDFFF]/.test(body.charAt(offset)))
       return failed('正文偏移量无效。');
     for (let size = knowledgeChunk; size > 0; size = Math.floor(size / 2)) {
-      const part = body
-        .slice(offset, offset + size)
-        .replace(/[\uD800-\uDBFF]$/, '');
-      if (!part) break;
-      const end = offset + part.length;
+      const chunk = textChunk(body, offset, size);
+      if (!chunk) break;
+      const end = offset + chunk.body.length;
       const text = JSON.stringify({
         id,
         version,
         title,
         applicability,
-        offset,
-        length: body.length,
-        body: part,
-        next: end < body.length ? end : undefined,
+        ...chunk,
       });
       if (text.length <= previewLimit)
         return {

@@ -5,6 +5,7 @@ import {
   excerpt,
   type LibraryPage,
   type Material,
+  normalizeBody,
   type Reference,
   referenceBudget,
 } from '../../../shared/library';
@@ -142,6 +143,20 @@ export function ReferenceChips({
     </div>
   );
 }
+type Range = [number, number];
+function recover(item: Material, prior?: Reference): Range {
+  const body = item.body;
+  if (!prior) return [0, body.length];
+  const selected = normalizeBody(prior.body);
+  if (
+    item.version === prior.version &&
+    body.slice(prior.offset, prior.offset + selected.length) === selected
+  )
+    return [prior.offset, prior.offset + selected.length];
+  const start = body.indexOf(selected);
+  if (start < 0 || start !== body.lastIndexOf(selected)) return [0, 0];
+  return [start, start + selected.length];
+}
 export function Cite({
   chat,
   projectId,
@@ -151,8 +166,23 @@ export function Cite({
   const refs =
     useStore(chat.store, (s) => s.threads[projectId]?.references) ?? [];
   const draft = useStore(chat.store, (s) => s.threads[projectId]?.draft) ?? '';
-  const [range, set] = useState<[number, number]>([0, item.body.length]);
-  const ref = excerpt(item, ...range);
+  const body = normalizeBody(item.body);
+  const prior = refs.find((r) => r.id === item.id);
+  const [selection, set] = useState<{
+    prior?: Reference;
+    ref: Reference;
+  }>();
+  const selected =
+    selection && selection.prior === prior ? selection.ref : prior;
+  const range = recover({ ...item, body }, selected);
+  const select = ([start, end]: Range) =>
+    set({ prior, ref: excerpt({ ...item, body }, start, end) });
+  const ref = excerpt({ ...item, body }, ...range);
+  const expanded =
+    ((prior && prior.body.length < prior.length) ||
+      (selected && selected.body.length < selected.length)) &&
+    ref.body.length === body.length;
+
   const other = refs.filter((r) => r.id !== item.id);
   const references = [...other, ref];
   const length = attachmentText(references).length;
@@ -163,28 +193,32 @@ export function Cite({
   return (
     <details className="library-cite">
       <summary>引用到对话</summary>
-      <p>将发送下方范围给所选模型。默认全文，在正文中选取可缩小范围。</p>
+      <p>仅发送下方预览范围。可在正文中重新选取。</p>
       <textarea
         aria-label="选取正文范围"
         rows={5}
         readOnly
-        value={item.body}
+        value={body}
         onSelect={(e) => {
           const { selectionStart: start, selectionEnd: end } = e.currentTarget;
-          if (start !== end) set([start, end]);
+          if (start !== end) select([start, end]);
         }}
       />
       <button
         className="library-link"
         type="button"
-        onClick={() => set([0, item.body.length])}
+        onClick={() => select([0, body.length])}
       >
         选择全文
       </button>
-      <pre>{attachmentText([ref])}</pre>
+      {!ref.body && (
+        <p role="alert">无法唯一定位原引用，请重新选取正文范围。</p>
+      )}
+      {expanded && <p role="alert">原引用仅含部分正文，本次将发送全文。</p>}
+      {ref.body && <pre>{attachmentText([ref])}</pre>}
       <p>
-        省略 {item.body.length - ref.body.length} · 合计 {length}/
-        {referenceBudget} · {references.length}/4 条
+        省略 {body.length - ref.body.length} · 合计 {length}/{referenceBudget} ·{' '}
+        {references.length}/4 条
       </p>
       {over && (
         <p role="alert">
@@ -196,6 +230,7 @@ export function Cite({
         type="button"
         disabled={over || !ref.body.trim()}
         onClick={() => {
+          if (expanded && !window.confirm('将原局部引用改为全文？')) return;
           chat.patch(projectId, { references, error: undefined });
           close();
         }}

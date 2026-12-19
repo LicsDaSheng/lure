@@ -11,6 +11,7 @@ import { workspaces } from './migrations/007';
 import { materials } from './migrations/008';
 import { agentKnowledge } from './migrations/009';
 import { globalKnowledge } from './migrations/010';
+import { notebook } from './migrations/011';
 export function transaction<T>(db: DatabaseSync, work: () => T) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -22,21 +23,20 @@ export function transaction<T>(db: DatabaseSync, work: () => T) {
     throw error;
   }
 }
-export function migrate(
-  db: DatabaseSync,
-  steps = [
-    initial,
-    modelManagement,
-    networkProxy,
-    projectArchive,
-    sessionStopReason,
-    transcriptDetail,
-    workspaces,
-    materials,
-    agentKnowledge,
-    globalKnowledge,
-  ],
-) {
+export const migrations = [
+  initial,
+  modelManagement,
+  networkProxy,
+  projectArchive,
+  sessionStopReason,
+  transcriptDetail,
+  workspaces,
+  materials,
+  agentKnowledge,
+  globalKnowledge,
+  notebook,
+];
+export function migrate(db: DatabaseSync, steps = migrations) {
   transaction(db, () => {
     db.exec(
       'CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied INTEGER NOT NULL) STRICT',
@@ -51,7 +51,8 @@ export function migrate(
       throw Error('不支持的数据库版本');
     steps.forEach((sql, i) => {
       if (i < versions.length) return;
-      db.exec(sql);
+      if (typeof sql === 'string') db.exec(sql);
+      else sql(db);
       db.prepare('INSERT INTO schema_migrations VALUES(?,?)').run(
         i + 1,
         Date.now(),

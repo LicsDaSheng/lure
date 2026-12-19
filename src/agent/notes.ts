@@ -115,8 +115,8 @@ export function noteTools(access: NoteAccess, knowledge = false) {
     ),
     tool(
       'read',
-      '按 ID 读取，每次最多 8000 字，offset 从 0 开始。',
-      { id: string, offset: integer },
+      '按 ID 读取，每段最多 8000 个 UTF-16 码元。续读必须传首次返回的 version 和 next 作为 offset。冲突时从头重读。',
+      { id: string, version: { type: 'integer', minimum: 1 }, offset: integer },
       ['id'],
     ),
     tool(

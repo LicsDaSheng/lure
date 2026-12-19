@@ -273,6 +273,7 @@ export const response = z.discriminatedUnion('ok', [
 ]);
 export interface Bridge {
   library: {
+    subscribe?(listener: () => void): () => void;
     run(request: LibraryRequest): Promise<LibraryPage>;
     distill(
       request: z.infer<typeof distillRequest>,

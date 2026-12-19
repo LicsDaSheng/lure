@@ -113,6 +113,9 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
       if (!project) throw Error();
       return project.id;
     }, `http://127.0.0.1:${port.port}/v1`);
+    await page.addInitScript(() => {
+      window.confirm = () => true;
+    });
     await page.reload();
     const notesTab = page.getByRole('tab', { name: '笔记' });
     const chatTab = page.getByRole('tab', { name: '对话' });
@@ -188,6 +191,7 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await button('核对来源').click();
     await button('跳转来源会话').click();
     await expect(page.locator('.chat-user-bubble')).toHaveText('如何发布？');
+    await expect(page.locator('.chat-answer[data-source]')).toBeInViewport();
     const paragraph = page.locator('.chat-answer .chat-markdown p');
     await paragraph.evaluate((el) => {
       const range = document.createRange();
@@ -237,6 +241,7 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await notesTab.click();
     await expect(editor).toHaveValue('用户的修改');
     await button('放弃草稿').click();
+    await page.getByText('更多操作').click();
     await page
       .locator('.library-panel')
       .getByRole('button', { name: '提炼为全局知识' })
@@ -408,7 +413,7 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     await expect(body).toHaveValue('/private/companyX');
     await button('新增项目').click();
     await notesTab.click();
-    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await expect(page.getByText('还没有笔记')).toBeVisible();
     await expect(title).toHaveCount(0);
     const switchProject = async (path: string) => {
       await page
@@ -420,7 +425,15 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     };
     await switchProject(folder);
     await expect(body).toHaveValue('/private/companyX');
+    await page.reload();
+    await page.evaluate(() => {
+      window.confirm = () => true;
+    });
+    await button('稍后配置').click();
+    await switchProject(folder);
+    await expect(body).toHaveValue('/private/companyX');
     await button('保存笔记').click();
+    await page.getByText('更多操作').click();
     await button('导出 Markdown').click();
     await expect(page.getByText('已取消导出')).toBeVisible();
     await button('导出 Markdown').click();
@@ -428,9 +441,10 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     expect(readFileSync(file, 'utf-8')).toContain('/private/companyX');
     await button('提炼为全局知识').click();
     await button('取消发布').click();
-    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await expect(page.getByText('暂无全局知识')).toBeVisible();
     await button('项目笔记').click();
     await page.locator('.library-item').click();
+    await page.getByText('更多操作').click();
     await button('提炼为全局知识').click();
     await title.fill('构建建议');
     await body.fill('先检查依赖');
@@ -440,8 +454,9 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     await expect(button('标记失效')).toBeVisible();
     await button('项目笔记').click();
     await page.locator('.library-item').click();
+    await page.getByText('更多操作').click();
     await button('删除').click();
-    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await expect(page.getByText('还没有笔记')).toBeVisible();
     await button('全局知识').click();
     await page.locator('.library-item').click();
     await button('核对来源').click();
@@ -452,7 +467,7 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     await button('恢复笔记').click();
     await expect(button('编辑')).toBeVisible();
     await switchProject(other);
-    await expect(page.getByText('没有匹配的资料')).toBeVisible();
+    await expect(page.getByText('还没有笔记')).toBeVisible();
     await button('全局知识').click();
     await page.locator('.library-item').click();
     await expect(page.getByText('来源仅原项目可核对')).toBeVisible();

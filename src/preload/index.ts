@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { chatSnapshot, sessionList, thinkingCatalog } from '../shared/chat';
-import { channel, modelEvents } from '../shared/constants';
+import { channel, libraryEvents, modelEvents } from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
 import { subscribe } from '../shared/events';
 import {
@@ -53,6 +53,11 @@ if (typeof window !== 'undefined')
   });
 const api: Bridge = {
   library: {
+    subscribe(fn) {
+      const listener = () => fn();
+      ipcRenderer.on(libraryEvents, listener);
+      return () => ipcRenderer.removeListener(libraryEvents, listener);
+    },
     distill: async (params) =>
       candidate.parse(await invoke('library.distill', params)),
     run: async (params) =>

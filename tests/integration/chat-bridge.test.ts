@@ -500,6 +500,19 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         { mode: 'followUp', text: `不再需要${suffix}` },
       ]);
     });
+    const logPage = library.run({
+      projectId: id,
+      kind: 'note',
+      input: { action: 'citations', id: note.id, page: 0 },
+    });
+    expect(logPage.citations).toHaveLength(3);
+    expect(logPage.citations?.[0]).toMatchObject({
+      sessionId: first,
+      offset: 0,
+      size: 3,
+      version: 1,
+      queued: true,
+    });
     const items = (await api.chat.history(id, first)).active?.queued;
     const withdraw = (index: number) =>
       api.chat.queue({
