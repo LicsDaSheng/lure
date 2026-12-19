@@ -178,6 +178,15 @@ export class ChatService {
     return this.start(params.projectId, params.sessionId, {
       ...this.freeze(params.projectId, params),
       title: sessionTitle(params.text),
+    }).then((result) => {
+      if (params.references && result.sessionId)
+        this.library?.recordCitations(
+          params.projectId,
+          result.sessionId,
+          params.references,
+          false,
+        );
+      return result;
     });
   }
   compact(params: CompactInput) {
@@ -216,6 +225,13 @@ export class ChatService {
         targetId,
         operation: frozen,
       });
+      if (operation.mode !== 'withdraw' && operation.references)
+        this.library?.recordCitations(
+          projectId,
+          sessionId,
+          operation.references,
+          true,
+        );
     } catch {
       throw new ModelFailure('unavailable');
     }

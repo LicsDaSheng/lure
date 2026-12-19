@@ -36,7 +36,7 @@ export function service(
       }
       case 'library.run': {
         if (!library) throw new ProjectFailure('unavailable');
-        const page = library.run(cmd.params);
+        const page = await library.user(cmd.params, chat?.older.bind(chat));
         if (cmd.params.input.action === 'export') {
           const item = page.items[0];
           if (!item || !exportMarkdown) throw new ProjectFailure('unavailable');

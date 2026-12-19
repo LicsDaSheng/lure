@@ -64,6 +64,7 @@ type Thread = {
   workspace?: WorkspaceChoice;
   unsaved?: boolean;
   focusRequest?: number;
+  sourceMessage?: string;
   snapshot?: ChatSnapshot;
   choice?: ChatChoice;
   draft: string;
@@ -325,6 +326,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     drafts.delete(sessionId ?? blank);
     patch(projectId, {
       sessionId,
+      sourceMessage: undefined,
       focusRequest:
         sessionId === null ? (thread.focusRequest ?? 0) + 1 : undefined,
       model: active?.model ?? new ConversationModel(),

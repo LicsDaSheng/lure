@@ -11,7 +11,12 @@ import {
   session,
   utilityProcess,
 } from 'electron';
-import { channel, events, modelEvents } from '../shared/constants';
+import {
+  channel,
+  events,
+  libraryEvents,
+  modelEvents,
+} from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
 import { openApp } from './database';
 import { controller } from './ipc/controller';
@@ -39,7 +44,9 @@ async function start() {
   let win: BrowserWindow | undefined;
   let quitting = false;
   const settings = new Settings(db);
-  const library = new Library(db);
+  const library = new Library(db, () => {
+    if (win && !win.isDestroyed()) win.webContents.send(libraryEvents);
+  });
   const host = new Host(
     () =>
       utilityProcess.fork(

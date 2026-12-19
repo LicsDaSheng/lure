@@ -217,6 +217,28 @@ export function Conversation({
     if (box.firstElementChild) observer.observe(box.firstElementChild);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    const id = thread.sourceMessage;
+    if (!id) return;
+    const answer = Array.from(
+      log.current?.querySelectorAll<HTMLElement>('.chat-answer') ?? [],
+    ).find((el) => el.dataset.messageId === id);
+    if (!answer) return;
+    follow.current = false;
+    const frame = requestAnimationFrame(() => {
+      answer.scrollIntoView({ block: 'center' });
+      answer.dataset.source = 'true';
+    });
+    const timeout = window.setTimeout(
+      () => chat.patch(projectId, { sourceMessage: undefined }),
+      3000,
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timeout);
+      delete answer.dataset.source;
+    };
+  }, [thread.sourceMessage, chat, projectId]);
   const groups = useMemo(() => modelGroups(models, catalog), [models, catalog]);
   const selected = groups
     .find((group) => group.id === choice?.providerId)

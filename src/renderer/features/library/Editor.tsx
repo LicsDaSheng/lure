@@ -1,23 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import type { LibraryAction, Material, Source } from '../../../shared/library';
+import { Markdown } from '../../../../plugins/markdown/web';
+import type { LibraryAction, Material } from '../../../shared/library';
 import type { ModelSnapshot } from '../../../shared/models';
 import type { ChatStore } from '../conversation/store';
+import type { Draft } from './store';
 
-export type Draft = {
-  kind: Material['kind'];
-  tags?: string;
-  pinned?: boolean;
-  title: string;
-  body: string;
-  applicability?: string;
-  abstract?: string;
-  merge?: Material;
-  source?: Source;
-  base?: Material;
-  operation: string;
-};
 type Props = {
+  latest?: Material;
+  tags?: string[];
+  visible: boolean;
+  failed?: string;
   draft: Draft;
   change: (draft?: Draft) => void;
   projectId: string;
@@ -29,7 +22,7 @@ type Props = {
 function target(item?: Material) {
   return item && { id: item.id, version: item.version };
 }
-function useSimilar(draft: Draft, projectId: string) {
+function useSimilar(draft: Draft, projectId: string, check: boolean) {
   const [result, set] = useState<{
     title: string;
     body: string;
@@ -39,18 +32,12 @@ function useSimilar(draft: Draft, projectId: string) {
   const { title, body, base, kind } = draft;
   const exclude = base?.id;
   useEffect(() => {
-    if (
-      kind !== 'knowledge' ||
-      !title.trim() ||
-      !body.trim() ||
-      body.length > 128000
-    )
-      return;
+    if (!check || !title.trim() || !body.trim() || body.length > 128000) return;
     let current = true;
     const timer = setTimeout(() => {
       void window.lure.library
         .run({
-          kind: 'knowledge',
+          kind,
           projectId,
           input: { action: 'similar', title, body, exclude },
         })
@@ -65,7 +52,7 @@ function useSimilar(draft: Draft, projectId: string) {
       current = false;
       clearTimeout(timer);
     };
-  }, [projectId, title, body, exclude, kind]);
+  }, [projectId, title, body, exclude, kind, check]);
   return result?.title === title &&
     result.body === body &&
     result.exclude === exclude
@@ -99,15 +86,17 @@ function Similar({
               {item.title} · v{item.version}
             </summary>
             {item.abstract && <p>摘要：{item.abstract}</p>}
-            <p>适用：{item.applicability}</p>
+            {item.applicability && <p>适用：{item.applicability}</p>}
             <pre>{item.body}</pre>
-            <button
-              type="button"
-              className="model-button"
-              onClick={() => change({ ...draft, merge: item })}
-            >
-              选择合并此条
-            </button>
+            {draft.kind === 'knowledge' && (
+              <button
+                type="button"
+                className="model-button"
+                onClick={() => change({ ...draft, merge: item })}
+              >
+                选择合并此条
+              </button>
+            )}
           </details>
         ))}
       {draft.merge && (
@@ -202,8 +191,40 @@ function Assist({
 export function Editor(props: Props) {
   const { draft, change, busy, mutate } = props;
   const { title, body, source, operation, applicability = '', base } = draft;
+  const [preview, show] = useState(false);
+  const submit = useRef<HTMLButtonElement>(null);
+  const titleField = useRef<HTMLInputElement>(null);
+  const [copied, copy] = useState('');
+  const latest =
+    base && props.latest && props.latest.version !== base.version
+      ? props.latest
+      : undefined;
+  useEffect(() => {
+    if (!base) titleField.current?.focus();
+  }, [base]);
+  useEffect(() => {
+    if (!props.visible) return;
+    function key(e: KeyboardEvent) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.isComposing &&
+        e.key.toLowerCase() === 's'
+      ) {
+        e.preventDefault();
+        if (!e.repeat) submit.current?.click();
+      }
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [props.visible]);
   const global = draft.kind === 'knowledge';
-  const similar = useSimilar(draft, props.projectId);
+  const [checking, check] = useState(false);
+  const similar = useSimilar(
+    draft,
+    props.projectId,
+    props.visible && (global || checking),
+  );
+
   function save() {
     const fields = { title, body, source, operation, base: target(base) };
     if (!global)
@@ -231,9 +252,67 @@ export function Editor(props: Props) {
   return (
     <fieldset className="model-form" disabled={busy}>
       <h3>
-        {global ? '全局知识候选 · 待审核' : '未保存草稿'}{' '}
+        {busy ? '保存中…' : global ? '全局知识候选 · 待审核' : '未保存草稿'}{' '}
         {base && `· 基于 v${base.version}`}
       </h3>
+      {props.failed && !latest && <p role="alert">保存失败 · {props.failed}</p>}
+      {latest && (
+        <section className="model-card">
+          <p role="alert">
+            版本冲突 · {latest.author === 'agent' ? 'Agent' : '用户'}已
+            {latest.removed ? '删除' : '更新至'} v{latest.version}，草稿已保留。
+          </p>
+          <div className="library-comparison">
+            <div>
+              <strong>我的草稿 · {title}</strong>
+              <pre>{body}</pre>
+              <p>{draft.tags || draft.applicability}</p>
+            </div>
+            <div>
+              <strong>最新版 · {latest.title}</strong>
+              <pre>{latest.body}</pre>
+              <p>{latest.tags || latest.applicability}</p>
+            </div>
+          </div>
+          <div className="model-actions">
+            <button
+              type="button"
+              className="library-link"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(body);
+                  copy('已复制');
+                } catch {
+                  copy('复制失败');
+                }
+              }}
+            >
+              {copied || '复制草稿正文'}
+            </button>
+            {!latest.removed && (
+              <button
+                className="library-link"
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      '保留当前草稿内容，以最新版为基础继续编辑？请先手动合并需要保留的变更，保存后将生成新版本。',
+                    )
+                  )
+                    change({
+                      ...draft,
+                      base: latest,
+                      operation: crypto.randomUUID(),
+                    });
+                }}
+              >
+                已手动合并，基于最新版继续
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {global && (
         <>
           <p>
@@ -253,20 +332,36 @@ export function Editor(props: Props) {
         </>
       )}
       <input
+        ref={titleField}
         aria-label="资料标题"
         placeholder="标题"
         maxLength={160}
         value={title}
         onChange={(e) => change({ ...draft, title: e.target.value })}
       />
-      <textarea
-        aria-label="Markdown 正文"
-        placeholder="Markdown 正文"
-        rows={12}
-        maxLength={128000}
-        value={body}
-        onChange={(e) => change({ ...draft, body: e.target.value })}
-      />
+      <div className="model-actions">
+        <button
+          type="button"
+          className="library-link"
+          onClick={() => show(!preview)}
+        >
+          {preview ? '继续编辑' : '预览'}
+        </button>
+        <small>{body.length} / 128000</small>
+      </div>
+      {preview ? (
+        <Markdown text={body} />
+      ) : (
+        <textarea
+          className="library-body"
+          aria-label="Markdown 正文"
+          placeholder="Markdown 正文"
+          rows={12}
+          maxLength={128000}
+          value={body}
+          onChange={(e) => change({ ...draft, body: e.target.value })}
+        />
+      )}
       {body.length > 128000 && (
         <p role="alert">正文超过 128000 字，请缩小范围。</p>
       )}
@@ -293,7 +388,13 @@ export function Editor(props: Props) {
         </>
       ) : (
         <>
+          <datalist id="library-tags">
+            {props.tags?.map((tag) => (
+              <option key={tag} value={tag} />
+            ))}
+          </datalist>
           <input
+            list="library-tags"
             aria-label="标签"
             placeholder="标签（逗号分隔）"
             maxLength={256}
@@ -308,6 +409,25 @@ export function Editor(props: Props) {
           >
             置顶
           </button>
+          <button
+            type="button"
+            className="library-link"
+            aria-expanded={checking}
+            disabled={!title.trim() || !body.trim() || body.length > 128000}
+            onClick={() => check(!checking)}
+          >
+            {checking ? '收起相似笔记' : '查找相似笔记'}
+          </button>
+          {checking &&
+            title.trim() &&
+            body.trim() &&
+            (!similar ? (
+              <p>正在查找…</p>
+            ) : similar.items?.length === 0 ? (
+              <p>没有相似笔记</p>
+            ) : (
+              <Similar {...props} result={similar} />
+            ))}
         </>
       )}
       <div className="model-actions">
@@ -320,11 +440,13 @@ export function Editor(props: Props) {
             body.length > 128000 ||
             (global && (!applicability.trim() || !similar))
           }
+          ref={submit}
+          title="⌘ / Ctrl + S"
           onClick={save}
         >
           {global ? '审核并确认发布' : '保存笔记'}
         </button>
-        {base && (
+        {(base || props.failed) && (
           <button
             type="button"
             className="model-button"
@@ -341,7 +463,26 @@ export function Editor(props: Props) {
             {global ? '转为新候选' : '转为新笔记'}
           </button>
         )}
-        <button type="button" className="model-button" onClick={() => change()}>
+        <button
+          type="button"
+          className="model-button"
+          onClick={() => {
+            const dirty = base
+              ? title !== base.title ||
+                body !== base.body ||
+                draft.tags !== base.tags ||
+                draft.pinned !== base.pinned ||
+                draft.abstract !== base.abstract ||
+                applicability !== base.applicability ||
+                draft.merge
+              : title || body || draft.tags || draft.abstract || applicability;
+            if (
+              !dirty ||
+              window.confirm('确定放弃这份草稿？未保存的内容将丢失。')
+            )
+              change();
+          }}
+        >
           {global ? '取消发布' : '放弃草稿'}
         </button>
       </div>
