@@ -201,6 +201,17 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       threads: { ...state.threads, [id]: thread },
     }));
   }
+  // 从资料预览返回时只更新指定的草稿字段，等对话重新可见再聚焦输入框。
+  function compose(
+    projectId: string,
+    changes: Pick<Patch, 'draft' | 'references'>,
+  ) {
+    patch(projectId, {
+      ...changes,
+      focusRequest: (current(projectId).focusRequest ?? 0) + 1,
+      ...(changes.references && { error: undefined }),
+    });
+  }
   async function load(projectId: string) {
     const thread = current(projectId);
     if (thread.loading || thread.model.run || thread.snapshot) return;
@@ -757,6 +768,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     source,
     readImage,
     patch,
+    compose,
     load,
     loadOlder,
     subscribe,

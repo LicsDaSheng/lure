@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Bridge } from '../../../shared/ipc';
@@ -15,9 +16,10 @@ import {
   type Material,
 } from '../../../shared/library';
 import { createChatStore } from '../conversation/store';
+import { Cite } from './Cite';
 import { LibraryWorkspace, SaveAnswer } from './Library';
 import { Revisions, SourceLink } from './Organization';
-import { Cite, LibraryContext, ReferenceChips } from './References';
+import { LibraryContext, ReferenceChips } from './References';
 import { createNotebook } from './store';
 
 const note: Material = {
@@ -37,6 +39,7 @@ const note: Material = {
 };
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -206,7 +209,7 @@ test('核对时明确确认才能从选段改为全文', () => {
 test('按原始 Markdown 保存包含格式的选段', () => {
   const save = vi.fn();
   render(
-    <LibraryContext.Provider value={{ save, review: vi.fn(), open: vi.fn() }}>
+    <LibraryContext.Provider value={{ save, open: vi.fn() }}>
       <SaveAnswer id="1:0" body={'## 小节\r\n- **第一**\r\n- 第二'} />
     </LibraryContext.Provider>,
   );
@@ -390,34 +393,142 @@ test('历史预览标明 Agent 会话和正文差异，恢复操作绑定当前�
     expect.objectContaining({ from: 1, version: 2, action: 'restore' }),
   );
 });
-test('草稿不会挡住从对话添加、核对及移除引用', async () => {
+// jsdom 不支持原生 popoverTarget，模拟打开和关闭后的 toggle 事件。
+function openReferences(trigger: HTMLElement) {
+  fireEvent.click(trigger);
+  const box = screen.getByLabelText('引用资料');
+  const toggle = (newState: string) =>
+    fireEvent(box, Object.assign(new Event('toggle'), { newState }));
+  box.style.display = 'block';
+  box.hidePopover = () => toggle('closed');
+  toggle('open');
+  return within(box);
+}
+test('在输入框核对、更新和移除选段不会打断笔记编辑或覆盖消息草稿', async () => {
   const { props, run } = setup();
   const { chat, projectId } = props;
+  const thread = () => chat.store.getState().threads[projectId];
   chat.patch(projectId, {
     draft: '部署',
     references: [excerpt({ ...note, body: 'first\nsecond\nprivate' }, 6, 12)],
   });
-  render(
-    <LibraryWorkspace {...props} visible show={vi.fn()} title="项目">
+  const workspace = (visible: boolean) => (
+    <LibraryWorkspace {...props} visible={visible} show={vi.fn()} title="项目">
       <ReferenceChips {...props} />
-    </LibraryWorkspace>,
+    </LibraryWorkspace>
   );
+  const view = render(workspace(true));
   click('新建笔记');
   edit('资料标题', '保留我');
-  click('引用资料');
-  expect(screen.queryByLabelText('资料标题')).toBeNull();
+  view.rerender(workspace(false));
+  run.mockResolvedValue({
+    items: [{ ...note, version: 2, body: 'pre second post' }],
+    total: 1,
+  });
+  const picker = openReferences(screen.getByTitle('查看项目笔记：目录项'));
+  expect(picker.getByText(/second/).textContent).not.toContain('private');
   click('核对最新版');
-  await screen.findByRole('heading', { name: note.title });
-  click('移除引用');
-  expect(chat.store.getState().threads[projectId]?.references).toEqual([]);
-  run.mockResolvedValue({ items: [note], total: 1, reasons: ['部署'] });
-  click('推荐知识');
-  fireEvent.click(await screen.findByText(/匹配 部署/));
-  expect(chat.store.getState().threads[projectId]?.references).toEqual([]);
-  click('保留我');
+  await picker.findByText(/版本已变更/);
+  expect(thread()?.references?.[0]?.version).toBe(1);
+  click('更新引用');
+  expect(thread()?.references).toMatchObject([
+    { body: 'second', offset: 4, version: 2 },
+  ]);
+  fireEvent.click(screen.getByLabelText('移除引用：目录项'));
+  expect(thread()).toMatchObject({ draft: '部署', references: [] });
+  view.rerender(workspace(true));
   expect((screen.getByLabelText('资料标题') as HTMLInputElement).value).toBe(
     '保留我',
   );
+});
+
+test('引用选择器按来源搜索和分页，摘要须重新读取全文，超出预算可以改选片段', async () => {
+  const { props, run } = setup();
+  const { chat, projectId } = props;
+  const item = {
+    ...note,
+    kind: 'knowledge' as const,
+    applicability: '测试环境',
+  };
+  run.mockImplementation(async ({ input }) =>
+    input.action === 'read'
+      ? { items: [{ ...item, body: '正文'.repeat(4100) }], total: 1 }
+      : { items: [{ ...item, body: '搜索摘要' }], total: 13 },
+  );
+  render(
+    <LibraryContext.Provider value={{ open: vi.fn() }}>
+      <ReferenceChips {...props} />
+    </LibraryContext.Provider>,
+  );
+  const picker = openReferences(screen.getByText('引用资料'));
+  click('按消息推荐');
+  expect(picker.getByText(/先在消息框描述任务/)).toBeTruthy();
+  click('全局知识');
+  edit('搜索资料', '正文');
+  await picker.findByText('下一页');
+  click('下一页');
+  fireEvent.click(await picker.findByText('搜索摘要'));
+  expect(run).toHaveBeenCalledWith({
+    projectId,
+    kind: 'knowledge',
+    input: { action: 'search', compact: true, query: '正文', page: 1 },
+  });
+  const area = (await picker.findByLabelText(
+    '选取正文范围',
+  )) as HTMLTextAreaElement;
+  expect(area.value).toHaveLength(8200);
+  expect(picker.getByText('添加引用').hasAttribute('disabled')).toBe(true);
+  area.focus();
+  area.setSelectionRange(2, 4);
+  fireEvent.select(area);
+  click('添加引用');
+  expect(chat.store.getState().threads[projectId]?.references).toMatchObject([
+    { kind: 'knowledge', offset: 2, length: 8200, body: '正文' },
+  ]);
+});
+
+test('只按停顿后的当前草稿匹配，迟到的结果、空白和超长消息不产生推荐', async () => {
+  const { props, run } = setup();
+  const { chat, projectId } = props;
+  vi.useFakeTimers();
+  const change = (draft: string) => act(() => chat.patch(projectId, { draft }));
+  const tick = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(501);
+    });
+  let resolve!: (page: LibraryPage) => void;
+  run.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  render(
+    <LibraryContext.Provider value={{ open: vi.fn() }}>
+      <ReferenceChips {...props} />
+    </LibraryContext.Provider>,
+  );
+  change('旧');
+  change('旧问题');
+  await tick();
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledWith({
+    projectId,
+    kind: 'knowledge',
+    input: { action: 'recommend', query: '旧问题' },
+  });
+  change('新问题');
+  await act(async () => resolve({ items: [note], total: 1 }));
+  expect(screen.queryByText(/条相关知识/)).toBeNull();
+  await tick();
+  expect(screen.getByText(/查看 1 条相关知识/)).toBeTruthy();
+  change(' ');
+  await tick();
+  change('a'.repeat(2001));
+  await tick();
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/条相关知识/)).toBeNull();
+  expect(chat.store.getState().threads[projectId]?.references).toBeUndefined();
 });
 test('目录选中笔记可导出、提炼、核对相似知识和审核发布', async () => {
   const { mount, run } = setup();

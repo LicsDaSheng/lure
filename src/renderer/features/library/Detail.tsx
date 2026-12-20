@@ -1,8 +1,8 @@
 import { Markdown } from '../../../../plugins/markdown/web';
 import type { LibraryAction, Material } from '../../../shared/library';
 import type { ChatStore } from '../conversation/store';
+import { Cite } from './Cite';
 import { Revisions, SourceLink } from './Organization';
-import { Cite } from './References';
 export function Detail({
   view,
   busy,
@@ -141,6 +141,9 @@ export function Detail({
       )}
       {view.protectedSource && <p>来源仅原项目可核对</p>}
       {view.tags && <p>标签：{view.tags}</p>}
+      {!view.removed && (
+        <Cite item={view} chat={chat} projectId={projectId} close={close} />
+      )}
       <Markdown text={view.body} />
       {view.source && (
         <SourceLink
@@ -169,15 +172,6 @@ export function Detail({
             busy={busy}
           />
         </>
-      )}
-      {!view.removed && (
-        <Cite
-          key={['cite', view.id].join(':')}
-          item={view}
-          chat={chat}
-          projectId={projectId}
-          close={close}
-        />
       )}
     </>
   );

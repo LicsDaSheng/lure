@@ -276,11 +276,11 @@
   box-shadow: var(--shadow);
 }
 .chat-composer:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring), var(--shadow); }
-.chat-composer textarea {
+.chat-composer > textarea {
   anchor-name: --message-input; display: block; resize: none; width: 100%; height: 58px;
   padding: 12px 12px 0; outline: none; font-size: 14px; line-height: 23px;
 }
-.chat-composer textarea::placeholder { color: var(--placeholder); }
+.chat-composer > textarea::placeholder { color: var(--placeholder); }
 .chat-controls { justify-content: flex-end; gap: 2px; padding: 0 8px 8px; }
 .chat-picker { min-width: 0; border-radius: 8px; }
 .chat-model {
@@ -366,6 +366,7 @@
   .workspace-projects-header { padding-bottom: 6px; }
   .chat-user-message:has(+ :is(.chat-answer, .chat-thought, .work-entry, .work-activity)) { margin-bottom: 24px; }
   .chat-compose-area { max-height: 55vh; overflow-y: auto; }
+  .chat-compose-area:has(.reference-list) { max-height: 70vh; }
   .chat-transcript { padding-block: 8px; }
   .conversation-empty { padding: 4px; }
   .conversation-empty svg { margin-bottom: 4px; }

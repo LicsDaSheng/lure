@@ -172,28 +172,23 @@ export function LibraryWorkspace({
     [projectId, clear],
   );
   const read = useCallback(
-    async (id: string, target = kind, expected?: number) => {
+    async (id: string) => {
       clear();
       const ticket = serial.current;
-      const dest = notebook(projectId, target);
-      dest.select();
+      book.select();
       notify('正在读取…');
       try {
         const item = (
           await window.lure.library.run({
             projectId,
-            kind: target,
+            kind,
             input: { action: 'read', id },
           })
         ).items[0];
         if (ticket !== serial.current) return;
-        if (!item || (item.removed && expected)) throw Error('missing');
-        dest.select(undefined, item);
-        notify(
-          expected && expected !== item.version
-            ? '版本已变更，请核对后更新引用。'
-            : '',
-        );
+        if (!item) throw Error('missing');
+        book.select(undefined, item);
+        notify('');
       } catch (e) {
         if (ticket === serial.current) {
           notify('');
@@ -201,7 +196,7 @@ export function LibraryWorkspace({
         }
       }
     },
-    [clear, kind, projectId],
+    [clear, kind, projectId, book],
   );
   useEffect(() => window.lure.library?.subscribe?.(book.refresh), [book]);
   const id = draft?.base?.id ?? view?.id;
@@ -396,17 +391,12 @@ export function LibraryWorkspace({
     <LibraryContext.Provider
       value={{
         tracing,
-        open: () => {
-          navigate('note');
-          notebook(projectId, 'note').select();
+        visible,
+        open: (next) => {
+          navigate(next);
           open();
         },
         save,
-        review: (ref) => {
-          open();
-          navigate(ref.kind);
-          void read(ref.id, ref.kind, ref.version);
-        },
       }}
     >
       <header className="workspace-conversation-header">

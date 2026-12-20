@@ -189,9 +189,8 @@ export function Conversation({
     if (entry) box.scrollTop += entry.offsetTop - saved.top;
   }, [snapshot]);
   useEffect(() => {
-    if (thread.focusRequest && thread.sessionId === null)
-      input.current?.focus();
-  }, [thread.focusRequest, thread.sessionId]);
+    if (thread.focusRequest) input.current?.focus();
+  }, [thread.focusRequest]);
   useLayoutEffect(() => {
     if (sessionId !== undefined) {
       follow.current = true;
@@ -559,6 +558,7 @@ export function Conversation({
           }}
         >
           <ReferenceChips
+            key={sessionId}
             chat={chat}
             projectId={projectId}
             model={selected?.label}
@@ -574,9 +574,11 @@ export function Conversation({
               run.action !== 'discard' &&
               run.action !== 'compact'
                 ? `Enter 补充当前任务，${shortcut} 后续执行`
-                : isBlank
-                  ? '随心输入'
-                  : '和 Lure 一起工作'
+                : thread.references?.length
+                  ? '你想让 Lure 根据引用的资料做什么？'
+                  : isBlank
+                    ? '随心输入'
+                    : '和 Lure 一起工作'
             }
             rows={2}
             maxLength={64000}
