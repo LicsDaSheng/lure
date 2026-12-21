@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
-import { migrate, openApp } from '../../src/main/database';
+import { migrate, migrations, openApp } from '../../src/main/database';
 import { materials } from '../../src/main/database/migrations/008';
 import { agentKnowledge } from '../../src/main/database/migrations/009';
 import { Projects, Sessions, Settings } from '../../src/main/repositories';
@@ -47,7 +47,7 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
     );
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(10);
+    ).toHaveLength(12);
   } finally {
     reopened.close();
   }
@@ -63,16 +63,14 @@ test('迁移失败回滚', () => {
     db.close();
   }
 });
-test('007 存量库升级中断回滚，重开恢复到 010 且保留会话和工作区', () => {
+test('007 存量库升级中断回滚，重开恢复到 011 且保留会话和工作区', () => {
   const root = temp();
-  const db = openApp(root);
+  const db = new DatabaseSync(join(root, 'app.sqlite'));
+  migrate(db, migrations.slice(0, 7));
   try {
     const projects = new Projects(db);
     projects.add('project', root, '旧项目');
     new Sessions(db).create('chat', 'project', '原会话');
-    db.exec(
-      'ALTER TABLE settings DROP COLUMN agentKnowledge;DROP VIEW current_materials;DROP TABLE materials;DELETE FROM schema_migrations WHERE version>=8',
-    );
     expect(() =>
       migrate(db, [...Array<string>(7).fill(''), `${materials} invalid;`]),
     ).toThrow();
@@ -103,28 +101,16 @@ test('007 存量库升级中断回滚，重开恢复到 010 且保留会话和�
   }
 });
 
-test('008 升级失败回滚，重开 010 默认启用全局检索，不从旧正文生成摘要', () => {
+test('008 升级失败回滚，重开 011 默认启用全局检索，不从旧正文生成摘要', () => {
   const root = temp(),
-    db = openApp(root),
+    db = new DatabaseSync(join(root, 'app.sqlite')),
     projectId = crypto.randomUUID();
   try {
+    migrate(db, migrations.slice(0, 8));
     new Projects(db).add(projectId, root, '旧项目');
-    const library = new Library(db);
-    library.run({
-      projectId,
-      kind: 'knowledge',
-      input: {
-        action: 'publish',
-        approved: true,
-        operation: crypto.randomUUID(),
-        title: '原结论',
-        body: '旧正文',
-        applicability: '旧条件',
-      },
-    });
-    db.exec(
-      'ALTER TABLE settings DROP COLUMN agentKnowledge; ALTER TABLE materials DROP COLUMN abstract; DELETE FROM schema_migrations WHERE version>=9',
-    );
+    db.prepare(
+      "INSERT INTO materials(id,version,title,body,applicability,tags,pinned,removed,author,created,updated) VALUES(?,1,'原结论','旧正文','旧条件','',0,0,'user',1,1)",
+    ).run(crypto.randomUUID());
     expect(() =>
       migrate(db, [...Array<string>(8).fill(''), `${agentKnowledge} invalid;`]),
     ).toThrow();
@@ -161,7 +147,7 @@ test('008 升级失败回滚，重开 010 默认启用全局检索，不从旧�
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(11,0)');
+  db.exec('INSERT INTO schema_migrations VALUES(13,0)');
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });
@@ -192,9 +178,16 @@ test('从初版库原地升级，旧会话绑定项目本地工作区', async ()
         .all()
         .map((row) => row.name),
     ).toEqual([
+      'machines',
+      'material_heads',
+      'material_operations',
+      'material_scopes',
+      'material_tags',
       'materials',
       'model_provider_credentials',
       'model_providers',
+      'note_access',
+      'note_citations',
       'projects',
       'provider_models',
       'schema_migrations',
@@ -214,6 +207,33 @@ test('从初版库原地升级，旧会话绑定项目本地工作区', async ()
     expect(new Sessions(db).summaries()).toEqual([
       { id: 'session', projectId: 'old', title: '旧对话', updated: 1 },
     ]);
+  } finally {
+    db.close();
+  }
+});
+
+test('010 升级可读出 NUL 后的旧正文，搜索只命中当前版本', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrate(db, migrations.slice(0, 10));
+    const projectId = crypto.randomUUID(),
+      id = crypto.randomUUID();
+    new Projects(db).add(projectId, '/a', '旧项目');
+    const insert = db.prepare(
+      "INSERT INTO materials(id,version,scope,origin,title,body,applicability,tags,pinned,removed,author,created,updated) VALUES(?,?,?,?,'原结论',?,'','旧标签',0,0,'user',1,1)",
+    );
+    insert.run(id, 1, projectId, projectId, 'old');
+    insert.run(id, 2, projectId, projectId, '\0left\0right\r\nend');
+    migrate(db);
+    const run = (query: string) =>
+      new Library(db).run({
+        projectId,
+        kind: 'note',
+        input: { action: 'search', page: 0, query },
+      });
+    expect(run('old').total).toBe(0);
+    expect(run('right').items[0]?.body).toBe('�left�right\nend');
+    expect(run('right').tags).toEqual(['旧标签']);
   } finally {
     db.close();
   }

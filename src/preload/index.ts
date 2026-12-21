@@ -1,8 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { chatSnapshot, sessionList, thinkingCatalog } from '../shared/chat';
-import { channel, modelEvents } from '../shared/constants';
+import {
+  channel,
+  fileEvents,
+  libraryEvents,
+  modelEvents,
+} from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
+import { environmentResult } from '../shared/environment';
 import { subscribe } from '../shared/events';
+import { fileContent, fileListing } from '../shared/files';
 import {
   type Bridge,
   command,
@@ -52,7 +59,46 @@ if (typeof window !== 'undefined')
     once: true,
   });
 const api: Bridge = {
+  files: {
+    list: async (scope, path) =>
+      fileListing.parse(
+        await invoke('files.run', { ...scope, action: 'list', path }),
+      ),
+    search: async (scope, query) =>
+      fileListing.parse(
+        await invoke('files.run', { ...scope, action: 'search', query }),
+      ),
+    read: async (scope, path) =>
+      fileContent.parse(
+        await invoke('files.run', { ...scope, action: 'read', path }),
+      ),
+    watch(scope, refresh, failed) {
+      const token = crypto.randomUUID();
+      let active = true;
+      const listener = (_: unknown, value: unknown) => {
+        if (active && value === token) refresh();
+      };
+      ipcRenderer.on(fileEvents, listener);
+      void invoke('files.run', { ...scope, action: 'watch', token }).catch(
+        () => {
+          if (active) failed();
+        },
+      );
+      return () => {
+        active = false;
+        ipcRenderer.removeListener(fileEvents, listener);
+        void invoke('files.run', { action: 'stop', token }).catch(() => {});
+      };
+    },
+  },
+  environment: async (params) =>
+    environmentResult.parse(await invoke('environment.run', params)),
   library: {
+    subscribe(fn) {
+      const listener = () => fn();
+      ipcRenderer.on(libraryEvents, listener);
+      return () => ipcRenderer.removeListener(libraryEvents, listener);
+    },
     distill: async (params) =>
       candidate.parse(await invoke('library.distill', params)),
     run: async (params) =>
@@ -74,6 +120,10 @@ const api: Bridge = {
   chat: {
     list: async () => sessionList.parse(await invoke('chat.list')),
     ...client.reads,
+    manage: async (projectId, sessionId, change) =>
+      chatSnapshot.parse(
+        await invoke('chat.manage', { projectId, sessionId, change }),
+      ),
     recover: async (input) =>
       chatSnapshot.parse(await invoke('chat.recover', input)),
     compact: async (input) =>

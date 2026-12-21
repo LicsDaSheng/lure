@@ -6,6 +6,7 @@ export const project = z.strictObject({
   id: z.string().min(1),
   path: z.string().min(1),
   name: z.string().min(1),
+  machine: z.strictObject({ id: z.uuid(), name: z.string().min(1) }).optional(),
 });
 export const projectList = z.strictObject({ projects: z.array(project) });
 export const projectSelection = z.strictObject({ project: project.nullable() });

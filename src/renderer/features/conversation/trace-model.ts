@@ -1,3 +1,5 @@
+import { nestedStatus } from '../../../../plugins/tools/coding-words';
+import type { ContextRef } from '../../../../plugins/tools/contract';
 import type { ChatSnapshot, ModelCall, ToolRecord } from '../../../shared/chat';
 
 type Message = ChatSnapshot['messages'][number];
@@ -19,6 +21,7 @@ export type TraceEntry = {
   modelId?: string;
   durationMs?: number;
   imageCount?: number;
+  contextRef?: ContextRef;
   tool?: ToolRecord;
   result?: string;
 };
@@ -56,8 +59,8 @@ function addPrompt(
   };
   if (initial) entries.unshift(system);
   else entries.push(system);
-  for (const [label, count] of [
-    ['工具与全局指令', prompt.contextChars],
+  for (const [label, count, ref] of [
+    ['工具与全局指令', prompt.contextChars, prompt.contextRef],
     ['项目指令', prompt.projectChars],
   ] as const) {
     if (count !== undefined)
@@ -65,8 +68,9 @@ function addPrompt(
         id: `${label}:${id}`,
         kind: 'context',
         text: count
-          ? `${label} · ${count} 字符（不展示指令正文）`
+          ? `${label} · ${count} 字符${ref ? '' : '（不展示指令正文）'}`
           : `${label}已移除`,
+        contextRef: count ? ref : undefined,
       });
   }
 }
@@ -162,6 +166,11 @@ export function matchesTrace(entry: TraceEntry, query: string) {
     !query ||
     [traceLabels[entry.kind], entry.text, entry.modelId, entry.result].some(
       (field) => field?.toLowerCase().includes(query),
+    ) ||
+    !!entry.tool?.codemode?.calls.some((call) =>
+      [call.name, call.target, nestedStatus[call.status]].some((value) =>
+        value?.toLowerCase().includes(query),
+      ),
     )
   );
 }

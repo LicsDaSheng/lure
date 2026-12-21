@@ -24,6 +24,12 @@ function scopeOf(file) {
   const [root, folder, name] = file.split(/[\\/]/);
   if (root === 'src') return folder;
   if (root === 'plugins' && folder === 'markdown') return 'renderer';
+  if (root === 'plugins' && folder === 'subagents') {
+    if (/^contract(\.ts)?$/.test(name)) return 'shared';
+    return /^web(\.tsx)?$/.test(name) || name.endsWith('.css')
+      ? 'renderer'
+      : 'agent';
+  }
   if (root === 'plugins' && folder === 'tools') {
     if (/^contract(\.ts)?$/.test(name)) return 'shared';
     if (/^worker(\.ts)?$/.test(name)) return 'agent';
@@ -69,7 +75,15 @@ for (const file of files) {
       const valid = id.startsWith('.')
         ? [scope, 'shared'].includes(dest) ||
           (scope === 'renderer' && id.endsWith('/assets/logo.svg'))
-        : conversationRpc ||
+        : (file === 'src/renderer/features/environment/Terminal.tsx' &&
+            [
+              '@xterm/xterm',
+              '@xterm/addon-fit',
+              '@xterm/xterm/css/xterm.css',
+            ].includes(id)) ||
+          conversationRpc ||
+          (scope === 'renderer' && id === '@tanstack/react-virtual') ||
+          (scope === 'main' && id === '@parcel/watcher') ||
           allowed[scope].includes(id.split('/')[0]) ||
           (['main', 'agent'].includes(scope) && isBuiltin(id));
       if (!valid) throw Error(`${file} 禁止依赖 ${id}`);

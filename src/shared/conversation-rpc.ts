@@ -15,11 +15,11 @@ import {
 
 export const conversationChannel = 'lure:conversation-port';
 export const Desktop = hostKind('desktop');
-const session = { projectId: str(), sessionId: str() };
+const session = { projectId: str(), sessionId: str(), agentId: opt(int()) };
 // Only the isolated preload holds this reference. Payloads also pass through the same
 // strict Zod schemas as the original desktop controller; there is no arbitrary invoke method.
 export const ConversationReads = remote('lure.conversations', {
-  version: 1,
+  version: 2,
   params: {},
   hostAddress: () => Desktop(),
   state: { active: map(unknown()) },

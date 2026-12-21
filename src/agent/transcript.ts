@@ -7,6 +7,7 @@ import {
   type ToolDiagnostic,
   ToolResultEntry,
 } from '@earendil-works/pi-durable';
+import { sender } from '../../plugins/subagents/contract';
 import {
   appliedChanges,
   proposedChanges,
@@ -18,6 +19,12 @@ import {
   type ModelCall,
   type ToolRecord,
 } from '../shared/chat';
+import {
+  finishScript,
+  liveScript,
+  scriptRecord,
+  scriptText,
+} from './codemode-record';
 import { userSummary } from './images';
 
 function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
@@ -129,18 +136,36 @@ export function projectEntries(
     }
     if (entry.kind === 'lure.input' || entry.kind === 'lure.followUp')
       choice = chatChoice.safeParse(entry.data).data;
-    for (const message of entry.model ?? []) {
+    for (const [messageIndex, message] of (entry.model ?? []).entries()) {
       const id = String(entry.id);
       if (message.role === 'system') {
-        // 只记录会话内实际出现的系统变更，不重读磁盘或透传系统指令。
+        // 引用实际变更所在的系统消息，详情不重读当前的指令文件。
+        const context = message.sections?.lure_context;
         prompt = {
-          contextChars: message.sections?.lure_context?.length,
+          contextChars: context?.length,
+          contextRef: context
+            ? { kind: 'context', entryId: entry.id, messageIndex }
+            : undefined,
           projectChars: message.sections?.lure_project?.length,
           toolsAdded: message.toolsAdded?.length ?? 0,
         };
       } else if (message.role === 'user') {
         overflow = false;
-        messages.push({ id, role: 'user', ...userSummary(message.content) });
+        const author =
+          entry.kind === 'lure.agentMessage' ||
+          entry.kind === 'lure.agentReport'
+            ? sender.safeParse(entry.data).data
+            : undefined;
+        if (author) {
+          const { text } = userSummary(message.content);
+          messages.push({
+            id,
+            role: 'assistant',
+            sender: author,
+            text: text.replace(/^\[子代理 .*?\]\n/, ''),
+          });
+        } else
+          messages.push({ id, role: 'user', ...userSummary(message.content) });
       } else if (message.role === 'assistant') {
         overflow = message.stopReason === 'error' && isContextOverflow(message);
         const thought = thoughtOf(message);
@@ -188,6 +213,8 @@ export function projectEntries(
             status: 'unconfirmed',
             text: '结果未确认',
           };
+          if (name === 'codemode')
+            record.codemode = scriptRecord(ref, part.arguments.code);
           if (name === 'read') {
             record.offset = positive(part.arguments.offset);
             record.limit = positive(part.arguments.limit);
@@ -218,6 +245,11 @@ export function projectEntries(
         const record = calls.get(message.toolCallId);
         if (!record || record.name !== message.toolName) continue;
         calls.delete(message.toolCallId);
+        if (record.codemode)
+          finishScript(record, message.details, {
+            entryId: entry.id,
+            callId: message.toolCallId,
+          });
         // 会话被取消或打断时，工具结果未确认；区别于 Shell 返回的 Command aborted 错误。
         if (
           entry.data?.diagnostics.some(
@@ -230,6 +262,13 @@ export function projectEntries(
           continue;
         const diagnostics = entry.data?.diagnostics ?? [];
         const details = message.details;
+        if (record.name === 'subagent') {
+          const agent = sender.safeParse(details).data;
+          if (agent) {
+            record.agent = agent;
+            record.path = agent.name;
+          }
+        }
         if (
           record.name.startsWith('notes_') &&
           details &&
@@ -257,6 +296,21 @@ export function projectEntries(
             !!diagnostics.length,
             record.name === 'bash' ? legacy : undefined,
           );
+        if (record.codemode) {
+          record.text = message.isError ? '脚本失败' : '脚本完成';
+          const text = output();
+          const fallback = diagnostics.find(
+            (d) => d.severity === 'error',
+          )?.message;
+          record.preview = (text || fallback || '')
+            .slice(0, 4096)
+            .replace(/[\uD800-\uDBFF]$/, '');
+          if (text.length > 4096)
+            record.detailRef = { ...ref, kind: 'codemode-output' };
+          if (text.length > 4096 || record.outputLimited)
+            record.truncated = true;
+          continue;
+        }
         if (record.name === 'bash') {
           const text = output();
           commandResult(record, text, diagnostics, legacy);
@@ -321,6 +375,7 @@ export function projectEntries(
             : record.name === 'write'
               ? '正在写入'
               : '正在执行';
+    if (record.codemode && live) liveScript(record, live, slot);
     if (record.name === 'bash') {
       const output = slot.output ?? '';
       record.preview = outputTail(output);
@@ -337,5 +392,7 @@ export function projectEntries(
     const changes = proposed();
     if (changes) record.changes = changes;
   }
+  for (const message of messages)
+    if (message.role === 'tool' && message.codemode) scriptText(message);
   return { messages, choice, overflow };
 }

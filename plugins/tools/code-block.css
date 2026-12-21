@@ -69,32 +69,31 @@
 .diff-line[data-diff="remove"] .diff-head {
   color: var(--diff-remove);
 }
-:is(.tool-code, .chat-code-block)
-  :is(.hljs-keyword, .hljs-selector-tag, .hljs-name) {
+/* 工具、Markdown 和文件预览都由 CodeLines 输出分词。 */
+.tool-code-page :is(.hljs-keyword, .hljs-selector-tag, .hljs-name) {
   color: var(--syntax-keyword);
 }
-:is(.tool-code, .chat-code-block) :is(.hljs-string, .hljs-regexp) {
+.tool-code-page :is(.hljs-string, .hljs-regexp) {
   color: var(--syntax-string);
 }
-:is(.tool-code, .chat-code-block) :is(.hljs-title, .hljs-function) {
+.tool-code-page :is(.hljs-title, .hljs-function) {
   color: var(--syntax-function);
 }
-:is(.tool-code, .chat-code-block) .hljs-number {
+.tool-code-page .hljs-number {
   color: var(--syntax-number);
 }
-:is(.tool-code, .chat-code-block) :is(.hljs-type, .hljs-built_in, .hljs-attr) {
+.tool-code-page :is(.hljs-type, .hljs-built_in, .hljs-attr) {
   color: var(--syntax-type);
 }
-:is(.tool-code, .chat-code-block) .hljs-comment {
+.tool-code-page .hljs-comment {
   color: var(--syntax-comment);
 }
-:is(.tool-code, .chat-code-block) :is(.hljs-variable, .hljs-params) {
+.tool-code-page :is(.hljs-variable, .hljs-params) {
   color: var(--syntax-variable);
 }
-:is(.tool-code, .chat-code-block)
-  :is(.hljs-literal, .hljs-symbol, .hljs-variable.constant_) {
+.tool-code-page :is(.hljs-literal, .hljs-symbol, .hljs-variable.constant_) {
   color: var(--syntax-constant);
 }
-:is(.tool-code, .chat-code-block) .hljs-operator {
+.tool-code-page .hljs-operator {
   color: var(--syntax-operator);
 }

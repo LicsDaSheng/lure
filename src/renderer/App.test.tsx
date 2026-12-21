@@ -16,6 +16,7 @@ import { App } from './App';
 afterEach(() => {
   cleanup();
   localStorage.removeItem('lure.sidebar.v1');
+  localStorage.removeItem('lure.tools');
 });
 
 function settingsBridge(): Bridge['settings'] {
@@ -58,6 +59,7 @@ const chatBridge = (): Bridge['chat'] => ({
   image: vi.fn(),
   recover: vi.fn(),
   compact: vi.fn(),
+  manage: vi.fn(),
   send: vi.fn(),
   queue: vi.fn(),
   levels: async () => ({ levels: [] }),
@@ -94,6 +96,13 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
 it('进程离线仍可切换主题，卸载释放监听', async () => {
   const off = vi.fn();
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -121,6 +130,13 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
 it('断线提示可重试，保存失败不更改主题', async () => {
   let offline = () => {};
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -175,6 +191,13 @@ it('断线提示可重试，保存失败不更改主题', async () => {
 
 it('无提供商直接进入模型设置；返回工作区后可从右侧菜单再进入', async () => {
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -232,6 +255,13 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
     path: '/tmp/example',
   });
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -279,6 +309,13 @@ it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢�
     })
     .mockRejectedValueOnce(Error('busy'));
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: { ...chatBridge(), list: async () => (archived ? [] : [session]) },
@@ -350,6 +387,13 @@ it('侧栏区分生成和未读状态，查看完成的对话后不再提示', a
     };
   };
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
@@ -404,6 +448,13 @@ async function renderTwoProjects(
     truncated: false,
   }));
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
@@ -583,6 +634,13 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
     truncated: false,
   });
   window.lure = {
+    files: {
+      list: async () => ({ entries: [], truncated: false }),
+      search: vi.fn(),
+      read: vi.fn(),
+      watch: () => () => {},
+    },
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
@@ -615,4 +673,69 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
   fireEvent.click(sidebar.getByRole('button', { name: '空白对话' }));
   expect(input().value).toBe('空白对话草稿');
   expect(chat.send).not.toHaveBeenCalled();
+});
+
+it('右栏打开时对话可继续编辑，切换面板后记住宽度并可收起', async () => {
+  await renderTwoProjects();
+  const input = screen.getByLabelText('消息');
+  fireEvent.change(input, { target: { value: '草稿' } });
+  expect(
+    screen.queryByRole('complementary', { name: '工作区工具' }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
+  const aside = screen.getByRole('complementary', { name: '工作区工具' });
+  const tools = within(aside);
+  expect(
+    tools.getByRole('tab', { name: '文件', selected: true }),
+  ).toBeDefined();
+  fireEvent.click(tools.getByRole('tab', { name: '轨迹' }));
+  expect(tools.getByRole('region', { name: '轨迹记录' })).toBeDefined();
+  expect(screen.getByRole('log')).toBeDefined();
+  fireEvent.keyDown(tools.getByRole('button', { name: '调整右侧栏宽度' }), {
+    key: 'ArrowLeft',
+  });
+  fireEvent.click(tools.getByRole('button', { name: '收起右侧栏' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
+  expect(
+    tools.getByRole('tab', { name: '轨迹', selected: true }),
+  ).toBeDefined();
+  expect(JSON.parse(localStorage.getItem('lure.tools') ?? '{}').width).toBe(
+    330,
+  );
+  expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe(
+    '草稿',
+  );
+});
+
+it('对话按项目开标签；关闭只移除标签并回到最近使用的对话', async () => {
+  const { sidebar } = await renderTwoProjects([
+    { id: 'next', projectId: 'a', title: '接续', updated: 3 },
+  ]);
+  const tabs = within(screen.getByRole('tablist', { name: '已打开的标签' }));
+  expect(
+    tabs.getByRole('tab', { name: '对话甲', selected: true }),
+  ).toBeDefined();
+  fireEvent.change(screen.getByLabelText('消息'), {
+    target: { value: '保留文字' },
+  });
+  fireEvent.click(sidebar.getByRole('button', { name: '接续' }));
+  await waitFor(() =>
+    expect(
+      tabs.getByRole('tab', { name: '接续', selected: true }),
+    ).toBeDefined(),
+  );
+  fireEvent.click(tabs.getByRole('tab', { name: '对话甲' }));
+  await waitFor(() =>
+    expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe(
+      '保留文字',
+    ),
+  );
+  fireEvent.keyDown(window, { key: 'w', metaKey: true });
+  await waitFor(() =>
+    expect(
+      tabs.getByRole('tab', { name: '接续', selected: true }),
+    ).toBeDefined(),
+  );
+  expect(tabs.queryByRole('tab', { name: '对话甲' })).toBeNull();
+  expect(sidebar.getByRole('button', { name: '对话甲' })).toBeDefined();
 });

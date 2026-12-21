@@ -26,16 +26,44 @@ const source = z.union([
   target,
 ]);
 export type Source = z.infer<typeof source>;
+const safeText = z
+  .string()
+  .refine(
+    (t) => !t.includes('\0') && !/[\uD800-\uDFFF]/u.test(t),
+    '包含无法保存的字符',
+  );
+export const normalizeBody = (value: string) => value.replace(/\r\n?/g, '\n');
+export function textChunk(body: string, offset: number, size: number) {
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset >= body.length ||
+    /[\uDC00-\uDFFF]/.test(body.charAt(offset))
+  )
+    return;
+  const part = body
+    .slice(offset, offset + size)
+    .replace(/[\uD800-\uDBFF]$/, '');
+  if (!part) return;
+  const end = offset + part.length;
+  return {
+    body: part,
+    offset,
+    length: body.length,
+    next: end < body.length ? end : undefined,
+  };
+}
 export const content = z.strictObject({
-  title: z.string().trim().min(1).max(160),
-  body: z
-    .string()
+  title: safeText.trim().min(1).max(160),
+  body: safeText
     .max(128000)
-    .refine((t) => !!t.trim()),
+    .refine((t) => !!t.trim())
+    .transform(normalizeBody),
 });
 export const material = content.extend({
   ...target.shape,
   kind,
+  agentSession: z.uuid().optional(),
   author: z.enum(['user', 'agent']),
   created: z.int(),
   updated: z.int(),
@@ -43,9 +71,9 @@ export const material = content.extend({
   protectedSource: z.boolean().optional(),
   removed: z.boolean(),
   pinned: z.boolean(),
-  tags: z.string(),
-  abstract: z.string().max(160).default(''),
-  applicability: z.string(),
+  tags: safeText,
+  abstract: safeText.max(160).default(''),
+  applicability: safeText,
 });
 export type Material = z.infer<typeof material>;
 export const reference = material
@@ -105,11 +133,14 @@ export const noteAction = z.discriminatedUnion('action', [
     query: z.string().min(1).max(256),
     page: z.int().nonnegative().optional(),
   }),
-  z.strictObject({
-    action: z.literal('read'),
-    id: z.uuid(),
-    offset: z.int().nonnegative().optional(),
-  }),
+  z
+    .strictObject({
+      action: z.literal('read'),
+      id: z.uuid(),
+      version: version.optional(),
+      offset: z.int().nonnegative().max(128000).optional(),
+    })
+    .refine((input) => !input.offset || !!input.version, '续读必须指定版本'),
   content.extend({ action: z.literal('create') }),
   content.extend({ ...target.shape, action: z.literal('update') }),
 ]);
@@ -124,9 +155,12 @@ export const noteResult = z.strictObject({
 });
 export type NoteCall = z.infer<typeof noteCall>;
 export type NoteResult = z.infer<typeof noteResult>;
+export const noteAccess = z.enum(['off', 'read', 'create', 'write']);
 export const libraryAction = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('search'),
+    compact: z.boolean().optional(),
+    tag: safeText.max(256).optional(),
     removed: z.boolean().optional(),
     query: z.string().max(256),
     page: z.int().nonnegative().max(1_000_000),
@@ -138,21 +172,35 @@ export const libraryAction = z.discriminatedUnion('action', [
     source: source.optional(),
     operation: z.uuid(),
     pinned: z.boolean().optional(),
-    tags: z.string().trim().max(256).optional(),
+    tags: safeText.trim().max(256).optional(),
   }),
   z.strictObject({
     action: z.literal('history'),
     id: z.uuid(),
     page: z.int().nonnegative(),
   }),
-  target.extend({ action: z.literal('restore'), from: version.optional() }),
+  z.strictObject({
+    action: z.literal('citations'),
+    id: z.uuid(),
+    page: z.int().nonnegative(),
+  }),
+  z.strictObject({ action: z.literal('access'), mode: noteAccess }),
+  target.extend({ action: z.literal('purge') }),
+  target.extend({
+    action: z.literal('restore'),
+    operation: z.uuid().optional(),
+    from: version.optional(),
+  }),
   target.extend({ action: z.literal('export') }),
-  target.extend({ action: z.literal('remove') }),
+  target.extend({
+    action: z.literal('remove'),
+    operation: z.uuid().optional(),
+  }),
   content.extend({
     action: z.literal('publish'),
     approved: z.literal(true),
-    abstract: z.string().trim().max(160).optional(),
-    applicability: z.string().trim().min(1).max(512),
+    abstract: safeText.trim().max(160).optional(),
+    applicability: safeText.trim().min(1).max(512),
     operation: z.uuid(),
     base: target.optional(),
     merge: target.optional(),
@@ -177,6 +225,23 @@ export const libraryRequest = z.strictObject({
 });
 export type LibraryRequest = z.infer<typeof libraryRequest>;
 export const libraryPage = z.strictObject({
+  citations: z
+    .array(
+      z.strictObject({
+        version,
+        sessionId: z.uuid(),
+        offset: z.int().nonnegative(),
+        size: z.int().positive(),
+        created: z.int(),
+        queued: z.boolean(),
+      }),
+    )
+    .max(pageSize)
+    .optional(),
+  tags: z.array(z.string()).optional(),
+  access: noteAccess.optional(),
+  bytes: z.int().nonnegative().optional(),
+  skipped: z.int().nonnegative().optional(),
   revision: z.int().nonnegative().optional(),
   reasons: z.array(z.string()).max(suggestionLimit).optional(),
   items: z.array(material).max(pageSize),

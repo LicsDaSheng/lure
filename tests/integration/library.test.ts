@@ -36,6 +36,7 @@ function setup() {
     );
   return {
     run,
+    db,
     projects,
     library: () => new Library(db),
     settings: () => new Settings(db),
@@ -407,6 +408,193 @@ test('4C 合并双版本约束、失效退出、引用快照不改写', () => {
     expect(() => global({ action: 'read', id: first.id })).toThrow('missing');
     expect(() => library().submit(a, '任务', [ref])).toThrow('missing');
     expect(frozen).toContain('合并');
+  } finally {
+    close();
+  }
+});
+
+test('拒绝无法无损存储的字段，换行在写入和引用时保持一致', () => {
+  const { run, close } = setup();
+  try {
+    for (const key of ['body', 'title', 'tags'])
+      for (const bad of ['a\0b', 'a\ud800b'])
+        expect(() => run({ ...save('ok'), [key]: bad })).toThrow();
+    for (const key of ['abstract', 'applicability'])
+      expect(
+        libraryRequest.safeParse({
+          projectId: a,
+          kind: 'knowledge',
+          input: { ...publish('ok'), [key]: 'a\0b' },
+        }).success,
+      ).toBe(false);
+    const body = 'first\r\nsecond\rprivate';
+    const item = run({ ...save('ok'), body }).items[0];
+    expect(item?.body).toBe('first\nsecond\nprivate');
+    expect(run(search()).items[0]).toEqual(item);
+  } finally {
+    close();
+  }
+});
+test('Agent 续读绑定版本，不拆分代理对，不接受越界和跨版本续读', () => {
+  const { run, library, session, close } = setup();
+  try {
+    const sid = crypto.randomUUID();
+    session(sid);
+    const body = `${'x'.repeat(7999)}🍎 old`;
+    const item = run({ ...save('one'), body }).items[0];
+    if (!item) throw Error();
+    const id = item.id;
+    const read = (offset = 0, version?: number) =>
+      library().agent(a, sid, {
+        key: 'read',
+        input: { action: 'read', id, offset, version },
+      });
+    const first = JSON.parse(read().text);
+    expect(first.next).toBe(7999);
+    expect(first.body + JSON.parse(read(first.next, 1).text).body).toBe(body);
+    expect(read(8000, 1).status).toBe('failed');
+    expect(read(body.length, 1).status).toBe('failed');
+    expect(read(7999).status).not.toBe('ok');
+    expect(
+      noteCall.safeParse({ key: 'x', input: { action: 'read', id, offset: 1 } })
+        .success,
+    ).toBe(false);
+    run({ ...save('two'), base: { id, version: 1 } });
+    expect(read(7999, 1).status).toBe('conflict');
+  } finally {
+    close();
+  }
+});
+test('来源会话有效仍须有可核对的助手消息', () => {
+  const { run, session, close } = setup();
+  try {
+    const sessionId = crypto.randomUUID();
+    session(sessionId);
+    expect(() =>
+      run({ ...save('one'), source: { sessionId, messageId: '424242:0' } }),
+    ).toThrow('missing');
+  } finally {
+    close();
+  }
+});
+test('目录只含当前版本摘要，标签独立筛选，回收恢复可安全重试，清理后不能重放创建', () => {
+  const { run, close } = setup();
+  try {
+    const input = {
+      ...save('one'),
+      body: `${'x'.repeat(2000)}needle`,
+      tags: 'a，ab, b',
+    };
+    const item = run(input).items[0];
+    if (!item) throw Error();
+    const { id } = item;
+    const page = run({ ...search('needle'), compact: true, tag: 'b' });
+    expect(page.items[0]?.body).toContain('needle');
+    expect(page.items[0]?.body.length).toBeLessThan(200);
+    expect(page.tags).toEqual(['a', 'ab', 'b']);
+    expect(run({ ...search(), tag: 'z' }).total).toBe(0);
+    run({ ...save('two'), base: { id, version: 1 } });
+    expect(run(search('needle')).total).toBe(0);
+    const remove = {
+      action: 'remove' as const,
+      id,
+      version: 2,
+      operation: crypto.randomUUID(),
+    };
+    expect(run(remove)).toEqual(run(remove));
+    const restore = {
+      action: 'restore' as const,
+      id,
+      version: 3,
+      operation: crypto.randomUUID(),
+    };
+    expect(run(restore)).toEqual(run(restore));
+    expect(() => run({ ...remove, version: 4 })).toThrow('conflict');
+    run({ ...remove, version: 4, operation: crypto.randomUUID() });
+    run({ action: 'purge', id, version: 5 });
+    expect(() => run(input)).toThrow();
+    expect(run({ ...search(), removed: true }).total).toBe(0);
+  } finally {
+    close();
+  }
+});
+test('项目笔记权限对运行中的 Agent 立即生效，历史记录标明会话', () => {
+  const { run, session, library, close } = setup();
+  try {
+    const sid = crypto.randomUUID();
+    session(sid);
+    const { access } = library().forRun(a, sid);
+    const create = {
+      key: 'x',
+      input: { action: 'create' as const, title: 'one', body: 'test' },
+    };
+    run({ action: 'access', mode: 'off' });
+    expect(access({ key: 'r', input: { action: 'list' } }).status).toBe(
+      'failed',
+    );
+    run({ action: 'access', mode: 'read' });
+    expect(access(create).status).toBe('failed');
+    expect(access({ key: 'r', input: { action: 'list' } }).status).toBe('ok');
+    run({ action: 'access', mode: 'create' });
+    const { id } = JSON.parse(access(create).text);
+    expect(
+      access({
+        key: 'u',
+        input: { ...create.input, action: 'update', id, version: 1 },
+      }).status,
+    ).toBe('failed');
+    expect(run({ action: 'history', id, page: 0 }).items[0]?.agentSession).toBe(
+      sid,
+    );
+    expect(run(search()).access).toBe('create');
+    expect(run(search(), b).access).toBe('write');
+  } finally {
+    close();
+  }
+});
+
+test('相似笔记只来自本项目，异常快照不影响同页其他笔记', () => {
+  const { run, db, close } = setup();
+  try {
+    const item = run(save('重复标题')).items[0];
+    if (!item) throw Error();
+    run(save('重复标题'), b);
+    run({ ...save('无关'), body: '孤立段落' });
+    const candidates = run({
+      action: 'similar',
+      title: '重复标题',
+      body: 'abc',
+    });
+    expect(candidates.items).toEqual([item]);
+    db.prepare("UPDATE materials SET source='{' WHERE id=?").run(item.id);
+    expect(run(search())).toMatchObject({
+      items: [{ title: '无关' }],
+      skipped: 1,
+    });
+  } finally {
+    close();
+  }
+});
+test('核对来源必须精确匹配助手消息，重试已提交操作不依赖来源仍存在', async () => {
+  const { library, session, close } = setup();
+  try {
+    const sessionId = crypto.randomUUID(),
+      messageId = '42:0';
+    session(sessionId);
+    const request = libraryRequest.parse({
+      projectId: a,
+      kind: 'note',
+      input: { ...save('source'), source: { sessionId, messageId } },
+    });
+    await expect(
+      library().user(request, async () => ({
+        messages: [{ role: 'user', id: messageId }],
+      })),
+    ).rejects.toThrow('missing');
+    const first = await library().user(request, async () => ({
+      messages: [{ role: 'assistant', id: messageId }],
+    }));
+    expect(await library().user(request)).toEqual(first);
   } finally {
     close();
   }

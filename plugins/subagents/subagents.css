@@ -1,0 +1,75 @@
+.agent-bar,
+.agent-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+}
+.agent-bar {
+  border: 0;
+  min-width: 0;
+  margin-inline: 0;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.agent-heading {
+  flex-wrap: wrap;
+}
+.agent-heading strong {
+  color: var(--heading);
+  margin-right: auto;
+}
+.agent-pill,
+.agent-stop-main,
+.agent-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  min-height: 28px;
+  border-radius: 8px;
+  padding: 3px 8px;
+}
+.agent-pill {
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding-inline: 10px;
+}
+.agent-pill strong {
+  max-width: 18ch;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.agent-pill[data-state="working"] span,
+.agent-link {
+  color: var(--primary);
+}
+.agent-pill[data-state="failed"] span {
+  color: var(--error);
+}
+:is(.agent-pill, .agent-stop-main, .agent-link):not(:disabled):hover {
+  background: var(--hover);
+}
+:is(.agent-pill, .agent-stop-main, .agent-link):focus-visible {
+  outline: 2px solid var(--ring);
+}
+.agent-link {
+  font-weight: 500;
+  padding-inline: 4px;
+  overflow-wrap: anywhere;
+}
+.agent-stop-main:disabled {
+  color: var(--disabled-foreground);
+  opacity: 0.65;
+}
+.agent-report {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 12px;
+}

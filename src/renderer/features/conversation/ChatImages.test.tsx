@@ -7,17 +7,16 @@ import {
   within,
 } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
-import { models, providerId, setup } from './Conversation.test.setup';
+import {
+  models,
+  selectModel as select,
+  setup,
+} from './Conversation.test.setup';
 
 const png = new File(['png'], 'image.png', { type: 'image/png' });
 const jpg = new File(['jpg'], 'photo.jpg', { type: 'image/jpeg' });
 const image = { mimeType: 'image/png' as const, data: btoa('png') };
 const photo = { mimeType: 'image/jpeg' as const, data: btoa('jpg') };
-function select(id: string) {
-  fireEvent.change(screen.getByLabelText('模型'), {
-    target: { value: JSON.stringify([providerId, id]) },
-  });
-}
 async function start() {
   const view = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });

@@ -193,7 +193,9 @@ test('成功刷新只把缺失的远程模型标为缺失，保留手填模型�
       .mockResolvedValueOnce([]);
     const id = service.save({ ...compatible, modelIds: ['local'] });
     await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual(['local', 'removed']);
     service.setModelEnabled(id, 'removed', false);
+    expect(service.enabledModelIds(id)).toEqual(['local']);
     await service.refresh(id);
     expect(service.snapshot().providers[0]?.models).toMatchObject([
       { id: 'local', manual: true },

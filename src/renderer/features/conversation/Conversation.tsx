@@ -3,31 +3,36 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useSyncExternalStore,
 } from 'react';
 import { useStore } from 'zustand';
+import { AgentBar } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
+import { Expansion } from '../../../../plugins/tools/expansion';
 import {
   type ChatChoice,
   type ChatSnapshot,
   type ImageRef,
-  levelsFor,
   type QueuedMessage,
   supportsImages,
-  type Thinking,
 } from '../../../shared/chat';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import { WorkspaceTools } from '../environment/WorkspaceTools';
 import { ReferenceChips } from '../library/References';
+import type { Position } from '../workbench/tabs';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
 import { ConversationViews } from './ConversationViews';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
+import { ModelPicker, modelGroups } from './ModelPicker';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
+import { SubagentView } from './SubagentView';
 import { type ChatStore, emptyThread, stopMessages } from './store';
 import { Timeline } from './Timeline';
 import { atBottom } from './useConversationNavigator';
@@ -48,15 +53,6 @@ function failureMessage({ failure, turns }: ChatSnapshot) {
     nothing_to_answer: '当前对话没有待回复的内容。',
   }[failure];
 }
-const labels: Record<Thinking, string> = {
-  off: '关闭',
-  minimal: '最低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
-  max: '最高',
-};
 function choiceKey(choice: Pick<ChatChoice, 'providerId' | 'modelId'>) {
   return JSON.stringify([choice.providerId, choice.modelId]);
 }
@@ -81,8 +77,10 @@ export function Conversation({
   models,
   ready,
   configure,
+  position,
   ...welcome
 }: ProjectWelcomeProps & {
+  position?: Position;
   chat: ChatStore;
   detail: TranscriptDetail;
   models?: ModelSnapshot;
@@ -98,6 +96,13 @@ export function Conversation({
   const { draft, attachments, model, snapshot, error, choice, sessionId } =
     thread;
   const { run } = model;
+  const agents = run?.agents ?? snapshot?.agents ?? [];
+  const selectedAgent = agents.find((a) => a.id === thread.agentId);
+  const openAgent = useCallback(
+    (id: number) =>
+      chat.patch(projectId, { agentId: id === 1 ? undefined : id }),
+    [projectId, chat],
+  );
   const loadImage = useCallback(
     async (ref: ImageRef) => {
       if (!sessionId) throw Error('会话不存在');
@@ -120,6 +125,12 @@ export function Conversation({
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const autoTop = useRef<number | undefined>(undefined);
+  const followBottom = useCallback((box: HTMLElement) => {
+    box.scrollTop = box.scrollHeight;
+    // 记录浏览器实际停留的位置。下一帧内容可能早于本次 scroll 事件到达。
+    autoTop.current = box.scrollTop;
+  }, []);
   const jumping = useRef(false);
   const highlight = useRef<() => void>(undefined);
   const anchor = useRef<{ id: string; top: number } | null>(null);
@@ -179,15 +190,24 @@ export function Conversation({
       : null;
     void chat.loadOlder(projectId);
   }
+  const restored = useRef<Position | undefined>(undefined);
   useLayoutEffect(() => {
     const box = log.current;
     const saved = anchor.current;
     anchor.current = null;
     if (!box || !snapshot) return;
+    if (position && restored.current !== position) {
+      restored.current = position;
+      if (position.top !== undefined) {
+        follow.current = false;
+        box.scrollTop = position.top;
+        return;
+      }
+    }
     if (!saved) {
       // A committed answer can add an entire action row before ResizeObserver
       // runs. Follow it before the previous scroll event observes the new gap.
-      if (follow.current) box.scrollTop = box.scrollHeight;
+      if (follow.current) followBottom(box);
       return;
     }
     // 只补偿原首条消息上方新增的高度，不计入加载期间底部流式输出的增长。
@@ -196,59 +216,71 @@ export function Conversation({
       box.querySelectorAll<HTMLElement>('.chat-turn > article'),
     ).find((item) => item.dataset.messageId === saved.id);
     if (entry) box.scrollTop += entry.offsetTop - saved.top;
-  }, [snapshot]);
+  }, [snapshot, position, followBottom]);
   useEffect(() => {
-    if (thread.focusRequest && thread.sessionId === null)
-      input.current?.focus();
-  }, [thread.focusRequest, thread.sessionId]);
+    if (thread.focusRequest) input.current?.focus();
+  }, [thread.focusRequest]);
   useLayoutEffect(() => {
     if (sessionId !== undefined) {
-      follow.current = true;
+      follow.current = position?.top === undefined;
       const box = log.current;
-      if (box) box.scrollTop = box.scrollHeight;
+      if (box) {
+        if (position?.top !== undefined) box.scrollTop = position.top;
+        else followBottom(box);
+      }
     }
     return () => {
       anchor.current = null;
+      autoTop.current = undefined;
       jumping.current = false;
       highlight.current?.();
     };
-  }, [sessionId]);
+  }, [sessionId, position, followBottom]);
   useEffect(() => {
     void chat.load(projectId);
   }, [chat, projectId]);
   useEffect(() => {
     const box = log.current;
-    if (!box || typeof ResizeObserver === 'undefined') return;
+    if (selectedAgent?.id || !box || typeof ResizeObserver === 'undefined')
+      return;
     const observer = new ResizeObserver(() => {
-      if (follow.current) box.scrollTop = box.scrollHeight;
+      if (follow.current) followBottom(box);
     });
     observer.observe(box);
     if (box.firstElementChild) observer.observe(box.firstElementChild);
     return () => observer.disconnect();
-  }, []);
-  const options = (models?.providers ?? []).flatMap((provider) => {
-    if (
-      !provider.enabled ||
-      !['saved', 'expired'].includes(provider.credential)
-    )
-      return [];
-    return provider.models
-      .filter((m) => m.enabled && (m.manual || !m.missing))
-      .map((m) => ({
-        providerId: provider.id,
-        modelId: m.id,
-        kind: provider.kind,
-        label: `${provider.name} · ${m.id}`,
-      }));
-  });
-  const selected = choice
-    ? options.find((o) => choiceKey(o) === choiceKey(choice))
-    : undefined;
-  const levels =
-    selected && catalog
-      ? levelsFor(catalog, selected.kind, selected.modelId)
-      : [];
-  const active = !!choice && levels.includes(choice.thinking);
+  }, [selectedAgent?.id, followBottom]);
+  useLayoutEffect(() => {
+    const id = thread.sourceMessage;
+    if (!id) return;
+    const answer = Array.from(
+      log.current?.querySelectorAll<HTMLElement>('.chat-answer') ?? [],
+    ).find((el) => el.dataset.messageId === id);
+    if (!answer) return;
+    follow.current = false;
+    const frame = requestAnimationFrame(() => {
+      answer.scrollIntoView({ block: 'center' });
+      answer.dataset.source = 'true';
+    });
+    const timeout = window.setTimeout(
+      () => chat.patch(projectId, { sourceMessage: undefined }),
+      3000,
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timeout);
+      delete answer.dataset.source;
+    };
+  }, [thread.sourceMessage, chat, projectId]);
+  const groups = useMemo(() => modelGroups(models, catalog), [models, catalog]);
+  const selected = groups
+    .find((group) => group.id === choice?.providerId)
+    ?.models.find((model) => model.modelId === choice?.modelId);
+  const active =
+    !!choice &&
+    !!selected &&
+    selected.levels.includes(choice.thinking) &&
+    (!choice.fastMode || selected.fast);
   const shortcut = navigator.platform.startsWith('Mac')
     ? '⌥ Enter'
     : 'Alt + Enter';
@@ -282,8 +314,23 @@ export function Conversation({
       : thread.olderStatus === 'failed'
         ? '加载失败，点击重试'
         : '加载更早的消息';
+  if (selectedAgent && sessionId)
+    return (
+      <SubagentView
+        key={`${sessionId}:${selectedAgent.id}`}
+        agent={selectedAgent}
+        chat={chat}
+        sessionId={sessionId}
+        projectId={projectId}
+        detail={detail}
+        ready={ready}
+        open={openAgent}
+      />
+    );
+  const collaborative = !!run && agents.some((row) => row.state === 'working');
   return (
     <ConversationViews
+      openAgent={openAgent}
       model={model}
       loadDetail={loadDetail}
       loadImage={loadImage}
@@ -320,10 +367,15 @@ export function Conversation({
         onScroll={(event) => {
           if (jumping.current) return;
           const box = event.currentTarget;
+          const automatic = autoTop.current === box.scrollTop;
+          autoTop.current = undefined;
           follow.current =
             atBottom(box) ||
             (follow.current &&
-              box.scrollHeight - box.clientHeight - box.scrollTop < 60);
+              (automatic ||
+                box.scrollHeight - box.clientHeight - box.scrollTop < 60));
+          if (position && snapshot)
+            position.top = follow.current ? undefined : box.scrollTop;
           if (box.scrollTop <= 100 && !follow.current && !thread.olderStatus)
             loadOlder();
         }}
@@ -347,13 +399,15 @@ export function Conversation({
             </button>
           )}
           <LoadImage.Provider value={loadImage}>
-            <Timeline
-              key={sessionId}
-              loadDetail={loadDetail}
-              detail={detail}
-              model={model}
-              modelId={choice?.modelId}
-            />
+            <Expansion.Provider value={position?.expanded}>
+              <Timeline
+                key={sessionId}
+                loadDetail={loadDetail}
+                detail={detail}
+                model={model}
+                modelId={choice?.modelId}
+              />
+            </Expansion.Provider>
           </LoadImage.Provider>
         </div>
       </div>
@@ -448,7 +502,8 @@ export function Conversation({
               disabled={!snapshot.choice || !snapshot.recoveryId}
               onClick={() => void chat.recover(projectId, 'resume')}
             >
-              恢复任务{snapshot.choice ? `（${snapshot.choice.modelId}）` : ''}
+              恢复任务
+              {snapshot.choice ? `（${snapshot.choice.modelId}）` : ''}
             </button>
             <button
               type="button"
@@ -460,7 +515,7 @@ export function Conversation({
             </button>
           </div>
         )}
-        {!options.length ? (
+        {!groups.length ? (
           <button className="chat-configure" type="button" onClick={configure}>
             暂无可用模型，前往模型设置
           </button>
@@ -476,6 +531,11 @@ export function Conversation({
               发送后，本次对话的上下文也会提供给新选的模型服务商。
             </p>
           )}
+        {selected?.fast && choice?.fastMode && (
+          <p className="chat-hint" role="status">
+            快速模式会消耗更多额度，实际速度取决于模型和账号权限。
+          </p>
+        )}
         {selected?.kind === 'openai_compatible' && (
           <p className="chat-hint">
             兼容网关的思考档位取决于模型支持；关闭时不发送强度参数。
@@ -507,6 +567,15 @@ export function Conversation({
           running={!!run}
           provider={selected}
         >
+          <WorkspaceTools
+            key={`${sessionId}:${thread.workspace?.kind === 'existing' ? thread.workspace.id : thread.workspace?.kind}`}
+            project={welcome.project}
+            sessionId={thread.unsaved ? null : sessionId}
+            workspace={thread.workspace}
+            input={input}
+            draft={draft}
+            change={(draft) => chat.patch(projectId, { draft })}
+          />
           {selected && snapshot && (
             <ContextStatus
               key={sessionId}
@@ -547,6 +616,12 @@ export function Conversation({
               : '当前模型不支持图片输入，请切换至支持视觉的模型。'}
           </p>
         )}
+        {collaborative && run.mainIdle && !run.stopping && (
+          <p className="chat-hint" role="status">
+            子代理在后台运行，可继续向主对话发送消息。
+          </p>
+        )}
+        {!!agents.length && <AgentBar agents={agents} open={openAgent} />}
         <form
           className="chat-composer"
           onSubmit={(event) => {
@@ -555,6 +630,7 @@ export function Conversation({
           }}
         >
           <ReferenceChips
+            key={sessionId}
             chat={chat}
             projectId={projectId}
             model={selected?.label}
@@ -569,10 +645,14 @@ export function Conversation({
               !run.stopping &&
               run.action !== 'discard' &&
               run.action !== 'compact'
-                ? `Enter 补充当前任务，${shortcut} 后续执行`
-                : isBlank
-                  ? '随心输入'
-                  : '和 Lure 一起工作'
+                ? run.mainIdle
+                  ? '继续主对话'
+                  : `Enter 补充当前任务，${shortcut} 后续执行`
+                : thread.references?.length
+                  ? '你想让 Lure 根据引用的资料做什么？'
+                  : isBlank
+                    ? '随心输入'
+                    : '和 Lure 一起工作'
             }
             rows={2}
             maxLength={64000}
@@ -585,6 +665,7 @@ export function Conversation({
             }
             onKeyDown={(event) => {
               if (
+                !event.defaultPrevented &&
                 event.key === 'Enter' &&
                 !event.shiftKey &&
                 !event.nativeEvent.isComposing &&
@@ -596,85 +677,50 @@ export function Conversation({
             }}
           />
           <div className="chat-controls">
-            <div className="chat-picker chat-model">
-              <select
-                aria-label="模型"
-                disabled={!!run || !catalog || !snapshot || !options.length}
-                value={selected ? choiceKey(selected) : ''}
-                onChange={(event) => {
-                  const model = options.find(
-                    (option) => choiceKey(option) === event.target.value,
-                  );
-                  if (!model || !catalog) return;
-                  const supported = levelsFor(
-                    catalog,
-                    model.kind,
-                    model.modelId,
-                  );
-                  const thinking =
-                    choice && supported.includes(choice.thinking)
-                      ? choice.thinking
-                      : (supported[0] ?? 'off');
-                  chat.patch(projectId, {
-                    choice: {
-                      providerId: model.providerId,
-                      modelId: model.modelId,
-                      thinking,
-                    },
-                    error: undefined,
-                  });
-                }}
-              >
-                <option value="" disabled>
-                  选择模型
-                </option>
-                {options.map((option) => (
-                  <option key={choiceKey(option)} value={choiceKey(option)}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="chat-picker chat-thinking">
-              <select
-                aria-label="思考强度"
-                title="思考强度"
-                disabled={
-                  !!run ||
-                  !choice ||
-                  !levels.length ||
-                  (levels.length === 1 && active)
+            <ModelPicker
+              key={sessionId}
+              groups={groups}
+              selected={selected}
+              choice={choice}
+              recovery={snapshot?.state === 'recovery'}
+              disabled={!!run || !catalog || !snapshot || !groups.length}
+              change={(choice) =>
+                chat.patch(projectId, {
+                  choice,
+                  error: undefined,
+                })
+              }
+            />
+            {collaborative && !run.mainIdle && (
+              <button
+                type="button"
+                className="agent-stop-main"
+                disabled={run.stopping || thread.managing}
+                onClick={() =>
+                  void chat.agent(projectId, {
+                    mode: 'agent',
+                    action: 'stopMain',
+                  })
                 }
-                value={active ? choice?.thinking : ''}
-                onChange={(event) => {
-                  const level = levels.find(
-                    (value) => value === event.target.value,
-                  );
-                  if (level && choice)
-                    chat.patch(projectId, {
-                      choice: { ...choice, thinking: level },
-                    });
-                }}
               >
-                {!active && (
-                  <option value="" disabled>
-                    思考强度
-                  </option>
-                )}
-                {levels.map((level) => (
-                  <option key={level} value={level}>
-                    {labels[level]}
-                  </option>
-                ))}
-              </select>
-            </div>
+                停止主代理
+              </button>
+            )}
             {run && (
               <button
-                aria-label={run.action === 'compact' ? '停止压缩' : '停止生成'}
+                aria-label={
+                  collaborative
+                    ? '停止全部'
+                    : run.action === 'compact'
+                      ? '停止压缩'
+                      : '停止生成'
+                }
                 title={
                   run.action === 'compact'
                     ? '停止压缩上下文'
-                    : '停止当前任务并撤回待处理消息'
+                    : collaborative
+                      ? '停止全部代理并撤回待处理消息'
+                      : '停止当前任务并撤回待处理消息'
                 }
                 className="chat-submit chat-stop"
                 type="button"
@@ -684,7 +730,7 @@ export function Conversation({
                 <Square size={13} fill="currentColor" aria-hidden="true" />
               </button>
             )}
-            {run && run.action !== 'compact' && (
+            {run && !run.mainIdle && run.action !== 'compact' && (
               <button
                 aria-label="后续执行"
                 aria-keyshortcuts="Alt+Enter"
@@ -698,8 +744,10 @@ export function Conversation({
               </button>
             )}
             <button
-              aria-label={run ? '发送补充消息' : '发送消息'}
-              title={run ? '补充当前任务（Enter）' : '发送消息'}
+              aria-label={run && !run.mainIdle ? '发送补充消息' : '发送消息'}
+              title={
+                run && !run.mainIdle ? '补充当前任务（Enter）' : '发送消息'
+              }
               className="chat-submit"
               type="submit"
               disabled={!canSend}

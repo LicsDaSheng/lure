@@ -1,4 +1,5 @@
 import { createStore } from 'zustand/vanilla';
+import type { AgentControl } from '../../../../plugins/subagents/contract';
 import type {
   ActiveRun,
   ChatChoice,
@@ -48,6 +49,7 @@ export type Attachment = { id: string; file?: File; image?: ChatImage };
 type Draft = Pick<
   Thread,
   | 'draft'
+  | 'agentDrafts'
   | 'references'
   | 'attachments'
   | 'choice'
@@ -59,11 +61,15 @@ function readyImages(attachments: Attachment[]) {
   return attachments.flatMap(({ image }) => (image ? [image] : []));
 }
 type Thread = {
+  agentId?: number;
+  agentDrafts?: Record<number, string>;
+  managing?: boolean;
   sessionId?: string | null;
   hasBlank?: boolean;
   workspace?: WorkspaceChoice;
   unsaved?: boolean;
   focusRequest?: number;
+  sourceMessage?: string;
   snapshot?: ChatSnapshot;
   choice?: ChatChoice;
   draft: string;
@@ -200,15 +206,28 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       threads: { ...state.threads, [id]: thread },
     }));
   }
+  // 从资料预览返回时只更新指定的草稿字段，等对话重新可见再聚焦输入框。
+  function compose(
+    projectId: string,
+    changes: Pick<Patch, 'draft' | 'references'>,
+  ) {
+    patch(projectId, {
+      ...changes,
+      focusRequest: (current(projectId).focusRequest ?? 0) + 1,
+      ...(changes.references && { error: undefined }),
+    });
+  }
   async function load(projectId: string) {
     const thread = current(projectId);
     if (thread.loading || thread.model.run || thread.snapshot) return;
     patch(projectId, { loading: true, error: undefined });
+    const pending = current(projectId).model;
     try {
       const [snapshot, catalog] = await Promise.all([
         source.history(projectId, thread.sessionId),
         store.getState().catalog ?? window.lure.chat.levels(),
       ]);
+      if (current(projectId).model !== pending) return;
       store.setState({ catalog });
       const { active, ...history } = snapshot;
       patch(projectId, {
@@ -245,6 +264,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         );
       }
     } catch (error) {
+      if (current(projectId).model !== pending) return;
       const reason = interruptionReason(error);
       patch(projectId, {
         loading: false,
@@ -285,7 +305,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   }
   async function selectSession(projectId: string, sessionId: string | null) {
     let thread = current(projectId);
-    if (thread.loading) return;
+    if (thread.loading && thread.sessionId === sessionId) return;
     // 从未打开过的项目直接点加号时，先取回其最近使用的模型和权限。
     if (
       sessionId === null &&
@@ -307,6 +327,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     if (!thread.model.run && thread.sessionId !== undefined)
       drafts.set(thread.sessionId ?? blank, {
         draft: thread.draft,
+        agentDrafts: thread.agentDrafts,
         attachments: thread.attachments,
         references: thread.references,
         error: thread.error,
@@ -318,9 +339,18 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       (j) => j.projectId === projectId && j.thread.sessionId === sessionId,
     )?.thread;
     const saved = drafts.get(sessionId ?? blank);
+    // 新对话沿用模型和思考强度，但不自动开启额外消耗额度的快速模式。
+    const initialChoice = thread.choice?.fastMode
+      ? { ...thread.choice, fastMode: false }
+      : thread.choice;
     drafts.delete(sessionId ?? blank);
     patch(projectId, {
       sessionId,
+      sourceMessage: undefined,
+      loading: false,
+      agentId: undefined,
+      agentDrafts: saved?.agentDrafts,
+      managing: false,
       focusRequest:
         sessionId === null ? (thread.focusRequest ?? 0) + 1 : undefined,
       model: active?.model ?? new ConversationModel(),
@@ -331,7 +361,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       attachments: saved?.attachments ?? [],
       references: saved?.references,
       imageError: undefined,
-      choice: saved?.choice ?? (sessionId === null ? thread.choice : undefined),
+      choice: saved?.choice ?? (sessionId === null ? initialChoice : undefined),
       error: saved?.error,
       snapshot:
         (sessionId === null || saved?.unsaved) && store.getState().catalog
@@ -353,7 +383,9 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     if (
       changes.run &&
       Object.keys(changes).length === 1 &&
-      before?.stopping === changes.run.stopping
+      before?.stopping === changes.run.stopping &&
+      before?.mainIdle === changes.run.mainIdle &&
+      before?.agents === changes.run.agents
     )
       return;
     if (visible)
@@ -391,6 +423,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         thought,
         records,
         replacements,
+        agents,
+        mainIdle,
         context,
         queued,
         stopping,
@@ -425,6 +459,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
               partial,
               thought: thought === undefined ? run.thought : thought,
               records: next,
+              agents: agents ?? run.agents,
+              mainIdle: mainIdle ?? run.mainIdle,
               queued: queued ?? run.queued,
               context: context ?? run.context,
             },
@@ -445,8 +481,11 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     options: ExecutionOptions = {},
   ) {
     const before = current(projectId);
-    const { draft, attachments, sessionId, snapshot } = before;
-    if (!snapshot || before.model.run) return;
+    const { sessionId, snapshot } = before;
+    const target = options.target;
+    const draft = target ? (before.agentDrafts?.[target] ?? '') : before.draft;
+    const attachments = target ? [] : before.attachments;
+    if (!snapshot || before.model.run || before.managing) return;
     const continuing = !!options.continueId;
     if (
       continuing &&
@@ -506,7 +545,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
           ...choice,
           ...options,
           text: continuing ? '继续执行' : draft,
-          ...(!continuing &&
+          ...(!target &&
+            !continuing &&
             before.references?.length && { references: before.references }),
           ...(images.length && { images }),
         });
@@ -530,10 +570,12 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       sessionId: id,
       unsaved: false,
       hasBlank: sessionId === null ? false : before.hasBlank,
-      choice: choice ?? snapshot.choice,
-      draft: action || continuing ? draft : '',
-      attachments: action || continuing ? attachments : [],
-      references: action || continuing ? before.references : undefined,
+      choice: target ? before.choice : (choice ?? snapshot.choice),
+      draft: action || continuing || target ? before.draft : '',
+      attachments: action || continuing || target ? before.attachments : [],
+      references:
+        action || continuing || target ? before.references : undefined,
+      ...(target && { agentDrafts: { ...before.agentDrafts, [target]: '' } }),
       imageError: undefined,
       error: undefined,
       run: {
@@ -541,7 +583,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         sequence: 0,
         action,
         text:
-          action || continuing
+          action || continuing || target
             ? ''
             : draft + attachmentText(before.references ?? []),
         ...(images.length && { imageCount: images.length }),
@@ -609,6 +651,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         ...(restore &&
           before && {
             draft: before.draft,
+            agentDrafts: before.agentDrafts,
             attachments: before.attachments,
             references: before.references,
           }),
@@ -630,6 +673,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       if (finished && current(projectId).sessionId !== id)
         drafts.set(id, {
           draft: finished.draft,
+          agentDrafts: finished.agentDrafts,
           attachments: finished.attachments,
           references: finished.references,
           choice: finished.choice,
@@ -730,6 +774,64 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       });
     }
   }
+  async function agent(projectId: string, operation: AgentControl) {
+    const thread = current(projectId);
+    const { sessionId, model, snapshot } = thread;
+    if (
+      !sessionId ||
+      !snapshot ||
+      thread.managing ||
+      (!model.run && snapshot.state === 'recovery')
+    )
+      return;
+    const run = model.run;
+    if (!run && operation.action === 'send') {
+      const info = snapshot.agents?.find((a) => a.id === operation.id);
+      if (!info || !snapshot.choice) return;
+      return execute(projectId, snapshot.choice, undefined, {
+        target: operation.id,
+      });
+    }
+    const active = () =>
+      current(projectId).sessionId === sessionId &&
+      current(projectId).model === model;
+    patch(projectId, { managing: true, error: undefined });
+    try {
+      if (run) {
+        await window.lure.chat.queue({
+          projectId,
+          sessionId,
+          runId: run.id,
+          operation,
+        });
+        if (operation.action === 'send' && active()) {
+          const drafts = current(projectId).agentDrafts;
+          if (drafts?.[operation.id] === operation.text)
+            patch(projectId, {
+              agentDrafts: { ...drafts, [operation.id]: '' },
+            });
+        }
+      } else if (
+        operation.action === 'archive' ||
+        operation.action === 'restore'
+      ) {
+        const latest = await window.lure.chat.manage(projectId, sessionId, {
+          id: operation.id,
+          action: operation.action,
+        });
+        if (active())
+          patch(projectId, { snapshot: mergeLatest(snapshot, latest) });
+      }
+    } catch {
+      if (active())
+        patch(projectId, {
+          error: '子代理操作未确认，请核对状态、工作区和名称后重试。',
+        });
+    } finally {
+      if (active()) patch(projectId, { managing: false });
+      else if (run) update(run.id, { managing: false });
+    }
+  }
   function recover(projectId: string, action: RecoveryInput['action']) {
     return execute(projectId, undefined, action);
   }
@@ -751,6 +853,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     source,
     readImage,
     patch,
+    compose,
     load,
     loadOlder,
     subscribe,
@@ -760,6 +863,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       execute(projectId, current(projectId).choice, 'compact'),
     queue,
     recover,
+    agent,
     stop,
     selectSession,
     refresh,

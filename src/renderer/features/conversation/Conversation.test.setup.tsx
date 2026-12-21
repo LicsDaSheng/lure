@@ -1,34 +1,37 @@
-import { cleanup, render } from '@testing-library/react';
-import { type PropsWithChildren, useState } from 'react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
+import { type ReactElement, useRef, useState } from 'react';
 import { afterEach, vi } from 'vitest';
-import { useStore } from 'zustand';
+
 import type { Bridge, TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
-import { LibraryWorkspace } from '../library/Library';
+import type { LibraryNavigation } from '../library/Library';
+import { useTools } from '../workbench/RightSidebar';
+import { createTabs } from '../workbench/tabs';
+import { Workbench } from '../workbench/Workbench';
 import { Conversation } from './Conversation';
-import { type ChatStore, createChatStore } from './store';
+import { createChatStore } from './store';
 
 function Tabs({
   children,
-  chat,
-  projectId,
-}: PropsWithChildren<{ chat: ChatStore; projectId: string }>) {
-  const [visible, show] = useState(false);
-  const sessionId = useStore(
-    chat.store,
-    (state) => state.threads[projectId]?.sessionId,
-  );
+}: {
+  children: ReactElement<React.ComponentProps<typeof Conversation>>;
+}) {
+  const [tabs] = useState(createTabs);
+  const tools = useTools();
+  const library = useRef<LibraryNavigation>(null);
   return (
-    <LibraryWorkspace
-      chat={chat}
-      projectId={projectId}
-      sessionId={sessionId}
-      title="示例"
-      visible={visible}
-      show={show}
-    >
-      {children}
-    </LibraryWorkspace>
+    <Workbench
+      {...children.props}
+      tabs={tabs}
+      tools={tools}
+      library={library}
+    />
   );
 }
 
@@ -55,6 +58,31 @@ export const models: ModelSnapshot = {
     },
   ],
 };
+// jsdom 不实现 popoverTarget，模拟原生弹窗发出的 toggle 事件。
+export function openPicker() {
+  if (!window.ResizeObserver) {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
+  const panel = screen.getByLabelText('选择模型');
+  panel.style.display = 'block';
+  fireEvent(panel, Object.assign(new Event('toggle'), { newState: 'open' }));
+  return within(panel);
+}
+
+export function selectModel(id = 'first', provider = 'DeepSeek') {
+  const picker = openPicker();
+  fireEvent.click(picker.getByRole('button', { name: provider }));
+  fireEvent.click(picker.getByRole('button', { name: id }));
+  return picker;
+}
+
 export function setup(
   gitStatus: Bridge['projects']['gitStatus'] = async () => ({
     state: 'not-repository',
@@ -75,6 +103,7 @@ export function setup(
   const bridge: Bridge['chat'] = {
     recover: vi.fn(),
     compact: vi.fn(),
+    manage: vi.fn(),
     list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     older: vi.fn(),
@@ -89,6 +118,13 @@ export function setup(
           vision: true,
         },
         { kind: 'deepseek', modelId: 'second', levels: ['off'], vision: false },
+        {
+          kind: 'openai_codex',
+          modelId: 'first',
+          levels: ['low', 'medium', 'high'],
+          fastMode: true,
+        },
+        { kind: 'openai_codex', modelId: 'second', levels: ['low'] },
       ],
     }),
     send,
@@ -102,6 +138,12 @@ export function setup(
   Object.defineProperty(window, 'lure', {
     value: {
       chat: bridge,
+      files: {
+        list: async () => ({ entries: [], truncated: false }),
+        watch: () => () => {},
+        read: async () => ({ text: '内容' }),
+      },
+      library: { run: async () => ({ items: [], total: 0 }) },
       projects: {
         gitStatus,
         workspaces: async () => ({ branches: ['main'], worktrees: [] }),
@@ -129,9 +171,7 @@ export function setup(
   );
   const renderView = (id: string, level = detail) =>
     withTabs ? (
-      <Tabs key={id} chat={chat} projectId={id}>
-        {renderChat(id, level)}
-      </Tabs>
+      <Tabs key={id}>{renderChat(id, level)}</Tabs>
     ) : (
       renderChat(id, level)
     );
@@ -150,6 +190,7 @@ export function setup(
 }
 afterEach(() => {
   cleanup();
+  localStorage.removeItem('lure.tools');
   vi.useRealTimers();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(window, 'lure');

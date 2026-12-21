@@ -1,5 +1,6 @@
 import { memo, useState, useSyncExternalStore } from 'react';
 import { Markdown } from '../../../../plugins/markdown/web';
+import { AgentLink } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { ToolCard, ToolResult } from '../../../../plugins/tools/web';
 import { SaveAnswer } from '../library/Library';
@@ -56,6 +57,12 @@ export const MessageRow = memo(function MessageRow({
   const message = useSyncExternalStore(row.content.subscribe, row.content.read);
   if (message.role === 'compaction') return <Summary {...message} />;
   if (message.role === 'tool') {
+    if (message.agent && !result)
+      return (
+        <article data-message-id={message.id}>
+          <AgentLink agent={message.agent} card />
+        </article>
+      );
     const Card = result ? ToolResult : ToolCard;
     return <Card message={message} load={load} />;
   }
@@ -74,6 +81,13 @@ export const MessageRow = memo(function MessageRow({
       />
     );
   }
+  if (message.sender)
+    return (
+      <article className="agent-report" data-message-id={message.id}>
+        <AgentLink agent={message.sender} />
+        <Markdown text={message.text} />
+      </article>
+    );
   if (grouped) return <Markdown text={message.text} />;
   const user = message.role === 'user';
   return (

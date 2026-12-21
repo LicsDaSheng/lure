@@ -1,0 +1,288 @@
+.workbench {
+  grid-row: 1 / -1;
+  display: flex;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.workbench-center:not([hidden]) {
+  display: grid;
+  grid-template-rows: 46px minmax(0, 1fr);
+  min-width: 0;
+  flex: 1;
+  container-type: inline-size;
+}
+.workbench-content {
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.workbench-content > * {
+  min-width: 0;
+  min-height: 0;
+  grid-area: 1 / 1;
+}
+.workspace-thread[inert] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.workbench-bar,
+.workbench-tabs,
+.workbench-tab,
+.right-heading,
+.tool-switches {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 46px;
+}
+.workbench-bar,
+.right-heading {
+  border-bottom: 1px solid var(--divider);
+  padding-right: 6px;
+  user-select: none;
+  background: var(--sidebar);
+  app-region: drag;
+}
+.workspace-page[data-collapsed="true"] :is(.workbench-bar, .knowledge-title) {
+  margin-left: calc(var(--toggle-left) + 44px);
+}
+.workbench-bar button,
+.workbench-tabs,
+.right-heading button,
+.tools-resize {
+  app-region: no-drag;
+}
+.workbench-icon,
+.tab-close {
+  justify-content: center;
+  flex: none;
+  color: var(--muted-foreground);
+  width: 32px;
+  border-radius: 7px;
+}
+.workbench-bar > .workbench-icon {
+  margin-left: 4px;
+}
+.workbench-icon:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.window-drag {
+  flex: 1;
+  min-width: 24px;
+  height: 100%;
+}
+.workbench-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.workbench-tab {
+  flex: none;
+  max-width: 230px;
+  position: relative;
+  padding: 0 5px 0 10px;
+  gap: 3px;
+  border-right: 1px solid var(--divider);
+  color: var(--muted-foreground);
+}
+.workbench-tab:hover {
+  background: var(--hover);
+}
+.workbench-tab[data-active="true"] {
+  background: var(--content);
+  color: var(--heading);
+}
+.workbench-tab[data-active="true"]::after,
+.tool-switches button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--primary);
+}
+.workbench-tab [role="tab"] {
+  height: 100%;
+  font-weight: 500;
+  font-size: 13px;
+  min-width: 0;
+  gap: 7px;
+}
+.workbench-tab [role="tab"] span,
+.trace-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workbench-tab [role="tab"] svg,
+.tab-unread {
+  flex: none;
+}
+.workbench-tab [role="tab"][aria-selected="true"] svg {
+  color: var(--primary);
+}
+.workbench-tab [data-preview="true"] span {
+  font-style: italic;
+}
+.tab-close {
+  width: 22px;
+  min-height: 22px;
+  border-radius: 5px;
+}
+.workbench-icon:hover:not(:disabled),
+.tab-close:hover {
+  background: var(--hover);
+  color: var(--heading);
+}
+.tab-unread {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+@media (hover: hover) {
+  .workbench-tab:not(:hover, :focus-within, [data-active="true"]) .tab-close {
+    opacity: 0;
+  }
+}
+.right-sidebar:not([hidden]) {
+  flex: none;
+  display: grid;
+  grid-template: min-content minmax(0, 1fr) / minmax(0, 1fr);
+  position: relative;
+  width: var(--tools-width);
+  min-height: 0;
+  background: var(--sidebar);
+  border-left: 1px solid var(--border);
+}
+.right-sidebar > [role="tabpanel"] {
+  grid-area: 2 / 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.right-heading {
+  padding-inline: 8px;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tool-switches {
+  gap: 4px;
+  flex: 1;
+  max-width: 280px;
+}
+.tool-switches button {
+  position: relative;
+  justify-content: center;
+  flex: 1;
+  height: 100%;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.workbench-bar button:focus-visible,
+.right-heading button:focus-visible,
+.file-row:focus-visible {
+  outline-offset: -3px;
+}
+.tool-switches button:hover {
+  color: var(--heading);
+}
+.tool-switches button[aria-selected="true"] {
+  color: var(--primary);
+  font-weight: 550;
+}
+.tools-resize {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.tools-resize:is(:hover, :focus-visible, :active)::after {
+  content: "";
+  width: 2px;
+  height: 100%;
+  background: var(--primary);
+  margin: auto;
+}
+.workspace-conversation {
+  container-type: inline-size;
+}
+.workbench[data-drawer="true"] .right-sidebar {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  max-width: calc(100% - 32px);
+  z-index: 4;
+  box-shadow: var(--popover-shadow);
+}
+.workbench[data-drawer="true"] .right-heading {
+  app-region: no-drag;
+}
+.workbench[data-global="true"] > #notes-panel {
+  min-width: 0;
+  width: 100%;
+  display: grid;
+  grid-template-rows: 46px minmax(0, 1fr);
+}
+.knowledge-title {
+  line-height: 46px;
+  font-size: 14px;
+  font-weight: 600;
+  padding-left: var(--gutter);
+  app-region: drag;
+}
+.right-sidebar .library-panel {
+  padding: 6px 10px;
+  background: var(--content);
+}
+.right-sidebar .library-columns {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.right-sidebar .library-catalog,
+.right-sidebar .library-detail {
+  padding: 6px;
+  border: 0;
+}
+.right-sidebar .library-columns[data-detail="true"] .library-catalog,
+.right-sidebar
+  .library-columns[data-detail="false"]
+  .library-detail:not(:has([role="alert"], [role="status"])) {
+  display: none;
+}
+.right-sidebar
+  .library-columns[data-detail="false"]:has([role="alert"], [role="status"]) {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.right-sidebar .library-placeholder {
+  display: none;
+}
+.right-sidebar .library-panel :is(input, select, textarea, button) {
+  max-width: 100%;
+  min-width: 0;
+}
+.draft-back {
+  align-self: flex-start;
+}
+.tool-empty {
+  padding: 24px 12px;
+  font-size: 13px;
+  text-align: center;
+}
+@container (max-width: 450px) {
+  .workbench-tab {
+    max-width: 148px;
+  }
+  .window-drag {
+    min-width: 6px;
+  }
+  .workbench-bar > .workbench-icon {
+    margin-left: 0;
+  }
+}

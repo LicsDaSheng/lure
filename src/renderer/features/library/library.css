@@ -1,15 +1,11 @@
 .library-panel {
   height: 100%;
-  padding: 24px max(var(--gutter), (100% - 736px) / 2);
-  overflow: auto;
+  padding: 12px var(--gutter);
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow-wrap: anywhere;
-}
-.library-panel > * {
-  flex: none;
-  min-width: 0;
 }
 .library-panel p:not(.chat-markdown p),
 .library-link {
@@ -27,6 +23,10 @@
   border-radius: 8px;
   app-region: no-drag;
 }
+.library-draft,
+.library-item {
+  width: 100%;
+}
 .library-item {
   flex-direction: column;
   gap: 3px;
@@ -43,51 +43,241 @@
   background: var(--hover);
   color: var(--primary);
 }
-.library-suggestions {
-  min-width: 0;
-}
-.library-suggestions button {
-  text-align: left;
-  overflow-wrap: anywhere;
-}
 .library-panel button:disabled {
   color: var(--disabled-foreground);
   cursor: default;
 }
-.reference-chips {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  padding-inline: 8px;
-  max-height: 160px;
-  overflow-y: auto;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.reference-chips details {
-  background: var(--selected);
-  border-radius: 8px;
-  padding: 4px 8px;
-  min-width: 0;
-}
-.reference-chips summary,
 .library-panel summary {
   cursor: pointer;
   color: var(--primary);
   overflow-wrap: anywhere;
 }
-.reference-chips pre,
-.library-panel pre {
+.library-panel pre,
+.reference-picker pre {
   max-height: 200px;
   white-space: pre-wrap;
   overflow: auto;
   color: var(--foreground);
 }
-.library-cite textarea {
+.citation-form textarea,
+.reference-picker input {
   width: 100%;
-  padding: 6px;
+  padding: 7px 9px;
   background: var(--input);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--foreground);
+}
+.citation-form {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  min-width: 0;
+}
+.citation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.citation-form pre {
+  max-height: 88px;
+  background: var(--code);
+  border-radius: 8px;
+  padding: 6px;
+}
+.citation-form textarea {
+  resize: none;
+  line-height: 1.6;
+}
+.citation-form textarea:focus-visible,
+.reference-picker input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.library-columns {
+  display: grid;
+  grid-template-columns: clamp(214px, 29%, 320px) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.library-catalog,
+.library-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  min-width: 0;
+  padding: 8px 16px 24px 6px;
+}
+.library-catalog {
+  border-right: 1px solid var(--divider);
+  font-size: 14px;
+}
+.library-catalog h3,
+.library-catalog label {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+.library-catalog h3 {
+  margin-bottom: 6px;
+}
+.library-catalog select {
+  width: 100%;
+  padding: 7px;
   border: 1px solid var(--border);
   border-radius: 8px;
+  background: var(--input);
+  color: var(--foreground);
+}
+.library-settings {
+  border-top: 1px solid var(--divider);
+  padding-top: 12px;
+}
+.library-settings label {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.library-detail {
+  padding-inline: max(20px, (100% - 800px) / 2) 8px;
+}
+.library-detail > *,
+.library-catalog > * {
+  flex: none;
+  min-width: 0;
+}
+.library-detail h2 {
+  font-size: 21px;
+}
+.library-detail summary {
+  font-size: 14px;
+}
+.library-catalog mark {
+  background: var(--selected);
+  color: var(--primary);
+  font-weight: 600;
+}
+.library-placeholder {
+  margin: auto;
+  text-align: center;
+}
+
+.library-draft {
+  padding: 4px 8px;
+  text-align: left;
+  border-radius: 8px;
+}
+.library-draft:hover {
+  background: var(--hover);
+}
+.library-catalog [aria-current="true"] {
+  background: var(--selected);
+  color: var(--primary);
+}
+.library-item small,
+.library-item strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.library-item small {
+  font-size: 12px;
+}
+.library-panel button:active:not(:disabled) {
+  opacity: 0.72;
+}
+.library-panel .library-body {
+  height: clamp(240px, 44vh, 800px);
+  line-height: 1.65;
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+}
+.library-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.library-comparison pre {
+  margin: 8px 0;
+}
+.library-cite > summary {
+  width: fit-content;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--selected);
+}
+.library-detail details[open] > summary {
+  margin-bottom: 10px;
+}
+@container (max-width: 560px) {
+  .library-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(128px, 32%) 1fr;
+  }
+  .library-catalog {
+    border-right: 0;
+    border-bottom: 1px solid var(--divider);
+  }
+  .library-detail {
+    padding-inline: 6px;
+  }
+}
+
+.library-answer-actions {
+  anchor-scope: --answer-action;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  margin-top: 6px;
+}
+.library-answer-actions > .library-link {
+  width: 32px;
+  justify-content: center;
+}
+.library-answer-actions > [aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--primary);
+}
+.library-answer-actions > [role="tooltip"] {
+  display: none;
+  position: fixed;
+  position-anchor: --answer-action;
+  position-area: top span-right;
+  position-try-fallbacks: flip-block;
+  justify-self: start;
+  z-index: 2;
+  margin-block: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--heading);
+  color: var(--content);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+.library-answer-actions > .library-link:hover,
+.library-answer-actions:not(:has(> .library-link:hover))
+  > .library-link:focus-visible {
+  anchor-name: --answer-action;
+  & + [role="tooltip"] {
+    display: block;
+  }
+}
+.library-selection {
+  width: 100%;
+}
+
+.library-more[open] {
+  flex-basis: 100%;
+}
+.library-change del {
+  color: var(--error);
+}
+.library-change ins {
+  color: var(--primary);
 }

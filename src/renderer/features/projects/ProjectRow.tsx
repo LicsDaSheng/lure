@@ -20,6 +20,7 @@ export function ProjectRow({
   project,
   chat,
   active,
+  showSelection,
   expanded,
   sidebar,
   running,
@@ -33,13 +34,14 @@ export function ProjectRow({
   project: Project;
   chat: ChatStore;
   active: boolean;
+  showSelection: boolean;
   expanded: boolean;
   sidebar: Sidebar;
   running: Set<string>;
   now: number;
   filtered: boolean;
   allowBlank: boolean;
-  select: (id: string) => void;
+  select: (id: string, sessionId: string | null) => void;
   onArchived: (id: string) => void;
   sessions: SessionList;
 }) {
@@ -70,7 +72,9 @@ export function ProjectRow({
   const hasUnread = sessions.some((s) => unread.has(s.id));
   const compact = sessions.filter(
     (item, index) =>
-      index < 6 || running.has(item.id) || (active && selected === item.id),
+      index < 6 ||
+      running.has(item.id) ||
+      (active && showSelection && selected === item.id),
   );
   const extra = sessions.length - compact.length;
   const all = filtered || sidebar.all[id] === true;
@@ -84,8 +88,7 @@ export function ProjectRow({
     return !!t?.loading;
   });
   function open(sessionId: string | null) {
-    select(id);
-    void chat.selectSession(id, sessionId);
+    select(id, sessionId);
   }
   return (
     <li>
@@ -108,6 +111,9 @@ export function ProjectRow({
           <FolderIcon size={16} aria-hidden="true" />
           <span className="workspace-project-label" title={project.path}>
             {project.name}
+            {project.machine && (
+              <span className="env-machine">{project.machine.name}</span>
+            )}
           </span>
           {!showSessions && hasUnread && (
             <Circle
@@ -185,7 +191,11 @@ export function ProjectRow({
             <li>
               <button
                 type="button"
-                aria-current={active && selected === null ? 'true' : undefined}
+                aria-current={
+                  active && showSelection && selected === null
+                    ? 'true'
+                    : undefined
+                }
                 disabled={busy}
                 onClick={() => open(null)}
               >
@@ -221,7 +231,9 @@ export function ProjectRow({
                     .filter(Boolean)
                     .join('\n')}
                   aria-current={
-                    active && selected === item.id ? 'true' : undefined
+                    active && showSelection && selected === item.id
+                      ? 'true'
+                      : undefined
                   }
                   disabled={busy}
                   onClick={() => open(item.id)}

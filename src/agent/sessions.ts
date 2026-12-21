@@ -6,13 +6,15 @@ import {
   Harness,
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable';
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { CodingTools } from '@earendil-works/pi-durable/tools';
+import { agentTasks } from '../../plugins/subagents/worker';
 import type { ProjectContext } from '../shared/chat';
-import { ProjectEnv, type RunActivity } from './activity';
+import { type RunActivity, trackCommands } from './activity';
+import type { EnvironmentManager } from './environment/manager';
 import { offline } from './models';
-import { type NoteAccess, noteTools } from './notes';
 import { projectContextSections } from './project-context';
+import type { ProjectToolPlan } from './project-tools';
 
 async function storage(dir: string, existing: boolean) {
   const file = join(dir, 'session.sqlite');
@@ -46,24 +48,24 @@ export async function openHarness(
   project?: ProjectContext,
   resuming = false,
   activity?: RunActivity,
-  notes?: NoteAccess,
+  plan?: ProjectToolPlan,
+  environments?: EnvironmentManager,
 ): ReturnType<typeof Harness.open> {
   const db = await storage(dir, existing);
   try {
     const registry = createRegistry();
-    const access = !readOnly && project;
-    if (access) registry.install(CodingTools);
-    if (access && notes)
-      registry.install({
-        name: 'lure.notes',
-        tools: noteTools(notes, access.agentKnowledge),
-      });
+    registry.install(agentTasks);
+    const access = readOnly ? undefined : project;
+    if (access?.machine && !environments) throw Error('缺少远程执行环境');
+    if (access && plan) {
+      for (const extension of plan.extensions) registry.install(extension);
+    }
     if (!readOnly) {
       registry.install({
         name: 'lure.project-context',
         sections: projectContextSections(
           project?.projectRoot,
-          !!notes && project?.agentKnowledge,
+          project?.machine?.name,
         ),
       });
     }
@@ -73,7 +75,27 @@ export async function openHarness(
         models: source.models,
         registry,
         env: access
-          ? () => new ProjectEnv(access.projectRoot, activity)
+          ? ({ cwd }) => {
+              const root = cwd ?? access.projectRoot;
+              if (
+                root !== access.projectRoot &&
+                !access.agentWorktrees?.some((tree) => tree.path === root)
+              )
+                throw Error('工作区不可用');
+              const env = environments
+                ? environments.environment({
+                    cwd: root,
+                    machine: access.machine,
+                  })
+                : new NodeExecutionEnv({
+                    cwd: root,
+                    shellPath:
+                      process.platform === 'win32'
+                        ? undefined
+                        : process.env.SHELL,
+                  });
+              return trackCommands(env, activity);
+            }
           : undefined,
         readOnly,
         settings: {

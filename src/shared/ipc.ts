@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  type ArchiveChange,
+  agentId,
+  archiveChange,
+} from '../../plugins/subagents/contract';
+import {
   type ToolChunk,
   type ToolRequest,
   toolChunk,
@@ -24,7 +29,6 @@ import {
   projectContext,
   type QueueInput,
   queueInput,
-  queueOperation,
   type RecoveryInput,
   recoveryInput,
   type SendInput,
@@ -37,8 +41,21 @@ import {
   thinkingCatalog,
   turn,
 } from './chat';
+import {
+  type EnvironmentRequest,
+  type EnvironmentResult,
+  environmentJob,
+  environmentRequest,
+  environmentResult,
+} from './environment';
 import { code } from './errors';
 import type { Status } from './events';
+import {
+  type FileBridge,
+  fileContent,
+  fileListing,
+  fileRequest,
+} from './files';
 import {
   candidate,
   distillRequest,
@@ -87,8 +104,14 @@ export const health = z.strictObject({
   agent: z.literal(true),
 });
 const requestId = z.uuid();
+
 const projectTarget = z.strictObject({ projectId: z.uuid() });
 export const command = z.discriminatedUnion('op', [
+  z.strictObject({
+    requestId,
+    op: z.literal('environment.run'),
+    params: environmentRequest,
+  }),
   z.strictObject({
     requestId,
     op: z.literal('library.distill'),
@@ -134,17 +157,37 @@ export const command = z.discriminatedUnion('op', [
   z.strictObject({
     requestId,
     op: z.literal('chat.older'),
-    params: projectTarget.extend({ sessionId: z.uuid(), maxEntryId: entryId }),
+    params: projectTarget.extend({
+      agentId: agentId.optional(),
+      sessionId: z.uuid(),
+      maxEntryId: entryId,
+    }),
   }),
   z.strictObject({
     requestId,
     op: z.literal('chat.toolDetail'),
-    params: projectTarget.extend({ sessionId: z.uuid(), request: toolRequest }),
+    params: projectTarget.extend({
+      agentId: agentId.optional(),
+      sessionId: z.uuid(),
+      request: toolRequest,
+    }),
   }),
   z.strictObject({
     requestId,
     op: z.literal('chat.image'),
-    params: projectTarget.extend({ sessionId: z.uuid(), ref: imageRef }),
+    params: projectTarget.extend({
+      agentId: agentId.optional(),
+      sessionId: z.uuid(),
+      ref: imageRef,
+    }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.manage'),
+    params: projectTarget.extend({
+      sessionId: z.uuid(),
+      change: archiveChange,
+    }),
   }),
   z.strictObject({
     requestId,
@@ -184,6 +227,11 @@ export const command = z.discriminatedUnion('op', [
     requestId,
     op: z.literal('projects.setStatus'),
     params: projectTarget.extend({ status: projectStatus }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('files.run'),
+    params: fileRequest,
   }),
   z.strictObject({ requestId, op: z.literal('projects.open') }),
   z.strictObject({
@@ -246,6 +294,7 @@ export const response = z.discriminatedUnion('ok', [
     requestId,
     ok: z.literal(true),
     value: z.union([
+      environmentResult,
       preferences,
       libraryPage,
       candidate,
@@ -256,6 +305,8 @@ export const response = z.discriminatedUnion('ok', [
       modelUsage,
       projectList,
       projectSelection,
+      fileListing,
+      fileContent,
       gitStatus,
       workspaceOptions,
       chatSnapshot,
@@ -272,7 +323,10 @@ export const response = z.discriminatedUnion('ok', [
   z.strictObject({ requestId, ok: z.literal(false), error: code }),
 ]);
 export interface Bridge {
+  files: FileBridge;
+  environment(request: EnvironmentRequest): Promise<EnvironmentResult>;
   library: {
+    subscribe?(listener: () => void): () => void;
     run(request: LibraryRequest): Promise<LibraryPage>;
     distill(
       request: z.infer<typeof distillRequest>,
@@ -285,20 +339,28 @@ export interface Bridge {
       sessionId?: string | null,
       waitFor?: string,
     ): Promise<ChatSnapshot>;
+    manage(
+      projectId: string,
+      sessionId: string,
+      change: ArchiveChange,
+    ): Promise<ChatSnapshot>;
     older(
       projectId: string,
       sessionId: string,
       maxEntryId: number,
+      agentId?: number,
     ): Promise<ChatPage>;
     image(
       projectId: string,
       sessionId: string,
       ref: ImageRef,
+      agentId?: number,
     ): Promise<ChatImage>;
     toolDetail(
       projectId: string,
       sessionId: string,
       request: ToolRequest,
+      agentId?: number,
     ): Promise<ToolChunk>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
     queue(input: QueueInput): Promise<void>;
@@ -343,6 +405,12 @@ export interface Bridge {
 }
 export const workerCommand = z.discriminatedUnion('type', [
   z.strictObject({
+    type: z.literal('environment'),
+    requestId,
+    job: environmentJob,
+  }),
+  z.strictObject({ type: z.literal('environment-cancel'), requestId }),
+  z.strictObject({
     type: z.literal('chat-distill'),
     requestId,
     modelId,
@@ -367,21 +435,30 @@ export const workerCommand = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('chat-older'),
+    agentId: agentId.optional(),
     requestId,
     dir: z.string().min(1),
     maxEntryId: entryId,
   }),
   z.strictObject({
     type: z.literal('chat-tool-detail'),
+    agentId: agentId.optional(),
     requestId,
     dir: z.string().min(1),
     request: toolRequest,
   }),
   z.strictObject({
     type: z.literal('chat-image'),
+    agentId: agentId.optional(),
     requestId,
     dir: z.string().min(1),
     ref: imageRef,
+  }),
+  z.strictObject({
+    type: z.literal('chat-manage'),
+    requestId,
+    dir: z.string().min(1),
+    change: archiveChange,
   }),
   z.strictObject({
     type: z.literal('chat-compact'),
@@ -411,7 +488,7 @@ export const workerCommand = z.discriminatedUnion('type', [
     type: z.literal('chat-queue'),
     requestId,
     targetId: requestId,
-    operation: queueOperation,
+    operation: queueInput.shape.operation,
   }),
   z.strictObject({
     type: z.literal('chat-stop'),
@@ -435,6 +512,11 @@ export const workerCommand = z.discriminatedUnion('type', [
   }),
 ]);
 export const workerReply = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('environment-result'),
+    requestId,
+    value: environmentResult.optional(),
+  }),
   z.strictObject({
     type: z.literal('note-call'),
     requestId,

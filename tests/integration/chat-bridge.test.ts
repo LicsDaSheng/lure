@@ -191,6 +191,10 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         params: { ...params, key: 'injected' },
       }),
     ).toMatchObject({ ok: false, error: 'invalid' });
+    await expect(api.chat.send({ ...params, fastMode: true })).rejects.toThrow(
+      'invalid',
+    );
+    expect(sessions.list(id)).toHaveLength(0);
     models.setModelEnabled(providerId, 'fixture', false);
     await expect(api.chat.send(params)).rejects.toThrow('invalid');
     models.setModelEnabled(providerId, 'fixture', true);
@@ -495,6 +499,19 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         { mode: 'followUp', text: `下一问${suffix}` },
         { mode: 'followUp', text: `不再需要${suffix}` },
       ]);
+    });
+    const logPage = library.run({
+      projectId: id,
+      kind: 'note',
+      input: { action: 'citations', id: note.id, page: 0 },
+    });
+    expect(logPage.citations).toHaveLength(3);
+    expect(logPage.citations?.[0]).toMatchObject({
+      sessionId: first,
+      offset: 0,
+      size: 3,
+      version: 1,
+      queued: true,
     });
     const items = (await api.chat.history(id, first)).active?.queued;
     const withdraw = (index: number) =>

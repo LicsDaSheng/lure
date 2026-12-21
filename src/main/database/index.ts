@@ -11,6 +11,8 @@ import { workspaces } from './migrations/007';
 import { materials } from './migrations/008';
 import { agentKnowledge } from './migrations/009';
 import { globalKnowledge } from './migrations/010';
+import { notebook } from './migrations/011';
+import { machines } from './migrations/012';
 export function transaction<T>(db: DatabaseSync, work: () => T) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -22,42 +24,56 @@ export function transaction<T>(db: DatabaseSync, work: () => T) {
     throw error;
   }
 }
-export function migrate(
-  db: DatabaseSync,
-  steps = [
-    initial,
-    modelManagement,
-    networkProxy,
-    projectArchive,
-    sessionStopReason,
-    transcriptDetail,
-    workspaces,
-    materials,
-    agentKnowledge,
-    globalKnowledge,
-  ],
-) {
-  transaction(db, () => {
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied INTEGER NOT NULL) STRICT',
-    );
-    const versions = db
-      .prepare('SELECT version FROM schema_migrations ORDER BY version')
-      .all();
-    if (
-      versions.length > steps.length ||
-      versions.some((v, i) => v.version !== i + 1)
-    )
-      throw Error('不支持的数据库版本');
-    steps.forEach((sql, i) => {
-      if (i < versions.length) return;
-      db.exec(sql);
-      db.prepare('INSERT INTO schema_migrations VALUES(?,?)').run(
-        i + 1,
-        Date.now(),
+export const migrations = [
+  initial,
+  modelManagement,
+  networkProxy,
+  projectArchive,
+  sessionStopReason,
+  transcriptDetail,
+  workspaces,
+  materials,
+  agentKnowledge,
+  globalKnowledge,
+  notebook,
+  machines,
+];
+export function migrate(db: DatabaseSync, steps = migrations) {
+  // SQLite 变更唯一键需重建父表，禁止中途级联删除；提交前完整检查所有引用。
+  const foreignKeys =
+    db.prepare('PRAGMA foreign_keys').get()?.foreign_keys === 1;
+  if (foreignKeys) db.exec('PRAGMA foreign_keys=OFF');
+  try {
+    transaction(db, () => {
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied INTEGER NOT NULL) STRICT',
       );
+      const versions = db
+        .prepare('SELECT version FROM schema_migrations ORDER BY version')
+        .all();
+      if (
+        versions.length > steps.length ||
+        versions.some((v, i) => v.version !== i + 1)
+      )
+        throw Error('不支持的数据库版本');
+      steps.forEach((sql, i) => {
+        if (i < versions.length) return;
+        if (typeof sql === 'string') db.exec(sql);
+        else sql(db);
+        db.prepare('INSERT INTO schema_migrations VALUES(?,?)').run(
+          i + 1,
+          Date.now(),
+        );
+      });
+      if (
+        versions.length < steps.length &&
+        db.prepare('PRAGMA foreign_key_check').get()
+      )
+        throw Error('迁移后外键不完整');
     });
-  });
+  } finally {
+    if (foreignKeys) db.exec('PRAGMA foreign_keys=ON');
+  }
 }
 export function openApp(root: string) {
   for (const dir of ['sessions', 'logs', 'cache'])

@@ -1,9 +1,9 @@
 import type { LiveState } from '@earendil-works/pi-durable';
-import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
+import type { ExecutionEnv } from '@earendil-works/pi-durable/env';
 
 // 每次发送/恢复独立跟踪；不把 inbox、心跳、重复快照当作执行进展。
 export class RunActivity {
-  private previous = '';
+  private previous = new Map<number, string>();
   private sequence = 0;
   private shells = new Set<{ deadline: number }>();
 
@@ -11,13 +11,23 @@ export class RunActivity {
     private publish: (sequence: number, toolWaitMs: number) => void,
   ) {}
 
-  observe(live: LiveState) {
+  observe(live: LiveState, id = 1) {
     const key = JSON.stringify([
       live.run?.taskId,
       live.run?.turns,
       live.generation?.attempt,
       live.compactions?.map(({ taskId, attempt }) => [taskId, attempt]),
       live.generation?.message?.content,
+      live.nestedTools?.map((tool) => [
+        tool.parentTaskId,
+        tool.taskId,
+        tool.status,
+        tool.summary?.isError,
+        tool.output?.length,
+        tool.output?.slice(-256),
+        tool.droppedBytes,
+        tool.droppedLines,
+      ]),
       live.tools?.map((tool) => [
         tool.taskId,
         tool.callId,
@@ -27,8 +37,8 @@ export class RunActivity {
         tool.droppedLines,
       ]),
     ]);
-    if (this.previous === key) return;
-    this.previous = key;
+    if (this.previous.get(id) === key) return;
+    this.previous.set(id, key);
     this.advance();
   }
 
@@ -52,23 +62,17 @@ export class RunActivity {
   }
 }
 
-export class ProjectEnv extends NodeExecutionEnv {
-  constructor(
-    cwd: string,
-    private activity?: RunActivity,
-  ) {
-    super({
-      cwd,
-      shellPath: process.platform === 'win32' ? undefined : process.env.SHELL,
-    });
-  }
-
-  override async exec(...args: Parameters<NodeExecutionEnv['exec']>) {
-    const done = this.activity?.shell(args[1]?.timeout);
+// 仅装饰本次运行持有的实例；不能更改共享连接或另一个会话的时钟。
+export function trackCommands(env: ExecutionEnv, activity?: RunActivity) {
+  if (!activity) return env;
+  const execute = env.exec.bind(env);
+  env.exec = async (...args) => {
+    const done = activity.shell(args[1]?.timeout);
     try {
-      return await super.exec(...args);
+      return await execute(...args);
     } finally {
-      done?.();
+      done();
     }
-  }
+  };
+  return env;
 }

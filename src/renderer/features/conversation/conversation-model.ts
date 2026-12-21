@@ -125,17 +125,19 @@ export class ConversationModel {
     this.current = run;
     this.queue.set(run?.queued, dirty);
     this.context.set(run?.context, dirty);
+    const changedHistory = this.history !== messages;
     let rebuild =
-      this.history !== messages ||
+      changedHistory ||
       previous?.id !== run?.id ||
       previous?.text !== run?.text ||
       previous?.imageCount !== run?.imageCount ||
       previous?.action !== run?.action ||
       previous?.stopping !== run?.stopping ||
+      previous?.mainIdle !== run?.mainIdle ||
       !!previous?.partial !== !!run?.partial ||
       previous?.thought?.id !== run?.thought?.id ||
       previous?.thought?.streaming !== run?.thought?.streaming;
-    if (this.history !== messages) this.commit(messages, dirty);
+    if (changedHistory) this.commit(messages, dirty);
     if (previous?.records !== run?.records) {
       const before = previous?.records ?? empty;
       const next = run?.records ?? empty;
@@ -168,10 +170,16 @@ export class ConversationModel {
       const turns = this.committed.slice();
       const next = new Map<string, Row>();
       const add = (message: Message) => {
-        const found = this.live.get(message.id);
+        const existing =
+          run?.action === 'resume' && message.role === 'tool'
+            ? this.committedById.get(message.id)
+            : undefined;
+        const found = existing ?? this.live.get(message.id);
         const row = found?.role === message.role ? found : rowOf(message);
         updateRow(row, message, dirty);
         next.set(message.id, row);
+        // 恢复的 CodeMode 卡在历史中已有位置，实时帧只更新同一行。
+        if (existing) return;
         const tail = turns.at(-1);
         if (tail && tail === this.committed.at(-1) && message.role !== 'user')
           turns[turns.length - 1] = tail.slice();
@@ -189,13 +197,22 @@ export class ConversationModel {
         if (run.thought && !next.has(run.thought.id)) add(run.thought);
         if (answer) add(answer);
       }
+      // 新快照已由 commit 写回；只有沿用旧历史时才需要撤下恢复预览。
+      if (!changedHistory && previous?.action === 'resume') {
+        for (const id of this.live.keys()) {
+          const row = this.committedById.get(id);
+          if (!row || next.has(id)) continue;
+          const original = this.history.find((m) => m.id === id);
+          if (original) updateRow(row, original, dirty);
+        }
+      }
       this.live = next;
       this.layout.set(
         {
           turns,
           answering,
           executing,
-          running: !!run,
+          running: !!run && !run.mainIdle,
           stopping: run?.stopping,
           action: run?.action,
           thinking:

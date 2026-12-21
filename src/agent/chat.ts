@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import {
@@ -19,7 +20,14 @@ import {
   ROOT_CONVERSATION_ID,
   type SubmissionId,
 } from '@earendil-works/pi-durable';
-import { CodingTools } from '@earendil-works/pi-durable/tools';
+import type { ArchiveChange } from '../../plugins/subagents/contract';
+import {
+  Agents,
+  changeArchive,
+  membership,
+  roster,
+} from '../../plugins/subagents/registry';
+import { controlAgent } from '../../plugins/subagents/worker';
 import type { ToolRequest } from '../../plugins/tools/contract';
 import { readToolChunk } from '../../plugins/tools/worker';
 import {
@@ -32,7 +40,8 @@ import {
   type ImageRef,
   levelsFor,
   type ProjectContext,
-  type QueueOperation,
+  type QueueInput,
+  supportsFastMode,
   type ThinkingCatalog,
   type Turn,
 } from '../shared/chat';
@@ -44,18 +53,37 @@ import {
   finishCompactions,
   liveContext,
 } from './context';
+import type { EnvironmentManager } from './environment/manager';
+import { openMcp } from './environment/mcp';
 import { userImage, userSummary, withImages } from './images';
-import { type NoteAccess, noteTools } from './notes';
+import type { NoteAccess } from './notes';
+import { projectTools } from './project-tools';
+import { SessionRuntime, stopAll } from './session-runtime';
 import { openHarness } from './sessions';
 import { outputTail, projectEntries, thoughtOf } from './transcript';
 
 const codex = openaiCodexProvider();
+// Durable 走 streamSimple，不能直接传 Responses 专用的 serviceTier。
+const fastCodex: typeof codex = {
+  ...codex,
+  streamSimple(model, context, options) {
+    return codex.streamSimple(model, context, {
+      ...options,
+      async onPayload(payload, target) {
+        const body = (await options?.onPayload?.(payload, target)) ?? payload;
+        if (!body || typeof body !== 'object') throw Error('无效的 Codex 请求');
+        return { ...body, service_tier: 'priority' };
+      },
+    });
+  },
+};
 const deepseek = deepseekProvider();
 export function capabilities(): ThinkingCatalog {
   return {
     levels: [
       ...codex.getModels().map((m) => ({
         kind: 'openai_codex' as const,
+        fastMode: m.api === 'openai-codex-responses',
         contextWindow: m.contextWindow,
         vision: m.input.includes('image'),
         modelId: m.id,
@@ -72,9 +100,15 @@ export function capabilities(): ThinkingCatalog {
   };
 }
 
-function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
-  if (!levelsFor(capabilities(), provider.kind, modelId).includes(thinking))
+function chatModels(
+  { provider, modelId, thinking, fastMode }: Omit<Turn, 'text'>,
+  agentModels: string[] = [],
+) {
+  const catalog = capabilities();
+  if (!levelsFor(catalog, provider.kind, modelId).includes(thinking))
     throw Error('不支持该思考强度');
+  if (fastMode && !supportsFastMode(catalog, provider.kind, modelId))
+    throw Error('不支持快速模式');
   const models = createModels();
   const auth = {
     apiKey: {
@@ -85,7 +119,7 @@ function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
   if (provider.kind === 'openai_codex') {
     const definition = codex.getModels().find((m) => m.id === modelId);
     if (!definition) throw Error('未知模型');
-    models.setProvider({ ...codex, auth });
+    models.setProvider({ ...(fastMode ? fastCodex : codex), auth });
     return { models, model: { provider: codex.id, modelId }, definition };
   }
   const official = provider.kind === 'deepseek';
@@ -103,26 +137,29 @@ function chatModels({ provider, modelId, thinking }: Omit<Turn, 'text'>) {
       id,
       baseUrl,
       auth,
-      models: [
-        known ?? {
-          id: modelId,
-          name: modelId,
-          provider: id,
-          baseUrl,
-          api: 'openai-completions' as const,
-          reasoning: !official,
-          input: ['text'],
-          contextWindow: fallbackContextWindow,
-          maxTokens: 8192,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          compat: {
-            supportsStore: false,
-            supportsDeveloperRole: false,
-            maxTokensField: 'max_tokens',
-            supportsReasoningEffort: true,
+      models: [...new Set([modelId, ...agentModels])].map(
+        (key) =>
+          (official
+            ? deepseek.getModels().find((m) => m.id === key)
+            : undefined) ?? {
+            id: key,
+            name: key,
+            provider: id,
+            baseUrl,
+            api: 'openai-completions' as const,
+            reasoning: !official,
+            input: ['text'],
+            contextWindow: fallbackContextWindow,
+            maxTokens: 8192,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            compat: {
+              supportsStore: false,
+              supportsDeveloperRole: false,
+              maxTokensField: 'max_tokens',
+              supportsReasoningEffort: true,
+            },
           },
-        },
-      ],
+      ),
       api: {
         stream: (model, context, options) =>
           api.stream(model, context, { ...options, fetch: safeFetch }),
@@ -241,6 +278,7 @@ async function transcript(
   const continueId = continuationId(failure);
   return {
     ...page,
+    ...(await roster(harness, state === 'recovery')),
     ...(await contextSnapshot(
       harness,
       root,
@@ -260,68 +298,111 @@ async function transcript(
 type Session = Awaited<ReturnType<typeof openHarness>>;
 async function pendingId(harness: Session) {
   const { tasks, submissions } = await harness.inspect(ctx);
-  const submission = submissions[0];
-  if (submission) return `submission:${submission.id}`;
-  const task = tasks[0];
-  return task ? `task:${task.record.id}` : undefined;
+  if (!tasks.length && !submissions.length) return;
+  // 确认的是整个会话，不是碰巧排在最前面的主/子任务。只对稳定 ID 求指纹，
+  // 避免只读查看与可写重开时调度状态变化导致同一次恢复被拒绝。
+  const pending = [
+    ...submissions.map((s) => `s:${s.conversationId}:${s.id}`),
+    ...tasks.map(({ record }) => `t:${record.conversationId}:${record.id}`),
+  ].sort();
+  return `work:${createHash('sha256').update(pending.join(',')).digest('hex')}`;
 }
 async function withHistory<T>(
   dir: string,
   read: (harness: Session, root: Conversation) => Promise<T>,
+  agentId?: number,
 ) {
   const harness = await openHarness(dir, { models: createModels() }, true);
   try {
-    const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
+    const key =
+      agentId === undefined
+        ? ROOT_CONVERSATION_ID
+        : (await membership(harness, agentId)).id;
+    const root = await harness.conversation(key, ctx);
     if (!root) throw Error('会话缺失');
     return await read(harness, root);
   } finally {
     await harness.close(ctx);
   }
 }
-export function readImage(dir: string, ref: ImageRef) {
-  return withHistory(dir, async (harness, root) => {
-    if (ref.kind === 'active') throw Error('无效图片引用');
-    if (ref.kind === 'queued') {
-      const inbox = await harness.snapshot(InboxDoc, root.id, ctx);
-      const item = inbox?.items.find((item) => String(item.id) === ref.id);
-      return userImage(
-        item?.mode === 'write' ? undefined : item?.content,
-        ref.index,
+export function readImage(dir: string, ref: ImageRef, agentId?: number) {
+  return withHistory(
+    dir,
+    async (harness, root) => {
+      if (ref.kind === 'active') throw Error('无效图片引用');
+      if (ref.kind === 'queued') {
+        const inbox = await harness.snapshot(InboxDoc, root.id, ctx);
+        const item = inbox?.items.find((item) => String(item.id) === ref.id);
+        return userImage(
+          item?.mode === 'write' ? undefined : item?.content,
+          ref.index,
+        );
+      }
+      const id = Number(ref.id) as EntryId;
+      const page = await root.entries(
+        { minEntryId: id, maxEntryId: id },
+        1,
+        undefined,
+        ctx,
       );
-    }
-    const id = Number(ref.id) as EntryId;
-    const page = await root.entries(
-      { minEntryId: id, maxEntryId: id },
-      1,
-      undefined,
+      const user = page.items[0]?.model?.find(
+        (message) => message.role === 'user',
+      );
+      return userImage(user?.content, ref.index);
+    },
+    agentId,
+  );
+}
+export function readToolDetail(
+  dir: string,
+  request: ToolRequest,
+  agentId?: number,
+) {
+  return withHistory(
+    dir,
+    async (_, root) => {
+      const id = request.ref.entryId as EntryId;
+      const page = await root.entries(
+        { minEntryId: id, maxEntryId: id },
+        1,
+        undefined,
+        ctx,
+      );
+      return readToolChunk(page.items[0], request);
+    },
+    agentId,
+  );
+}
+export function readOlder(dir: string, maxEntryId: number, agentId?: number) {
+  return withHistory(
+    dir,
+    async (_, root) => {
+      const { messages, truncated, olderEntryId } = await messagePage(
+        root,
+        maxEntryId,
+      );
+      return { messages, truncated, olderEntryId };
+    },
+    agentId,
+  );
+}
+export async function manageAgent(dir: string, change: ArchiveChange) {
+  const harness = await openHarness(
+    dir,
+    { models: createModels() },
+    false,
+    true,
+  );
+  try {
+    if (await pendingId(harness)) throw Error('待恢复任务不能归档');
+    await harness.commit(
+      (tx) => changeArchive(tx, change.id, change.action === 'archive'),
       ctx,
     );
-    const user = page.items[0]?.model?.find(
-      (message) => message.role === 'user',
-    );
-    return userImage(user?.content, ref.index);
-  });
-}
-export function readToolDetail(dir: string, request: ToolRequest) {
-  return withHistory(dir, async (_, root) => {
-    const id = request.ref.entryId as EntryId;
-    const page = await root.entries(
-      { minEntryId: id, maxEntryId: id },
-      1,
-      undefined,
-      ctx,
-    );
-    return readToolChunk(page.items[0], request);
-  });
-}
-export function readOlder(dir: string, maxEntryId: number) {
-  return withHistory(dir, async (_, root) => {
-    const { messages, truncated, olderEntryId } = await messagePage(
-      root,
-      maxEntryId,
-    );
-    return { messages, truncated, olderEntryId };
-  });
+  } finally {
+    await harness.close(ctx);
+  }
+  return readChat(dir);
 }
 export function readChat(dir: string) {
   return withHistory(dir, async (harness, root) => {
@@ -344,19 +425,24 @@ async function followUpIds(harness: Session) {
   );
 }
 
-export type QueueHandler = (operation: QueueOperation) => Promise<void>;
+export type QueueHandler = (
+  operation: QueueInput['operation'],
+) => Promise<void>;
 function queueFor(
   harness: Session,
   root: Conversation,
   signal: AbortSignal,
   choice: ChatChoice,
   definition: ReturnType<typeof chatModels>['definition'],
+  project?: ProjectContext,
   recovered: SubmissionId[] = [],
 ) {
   // 仅为终态统计保留提交 ID。展示与调度始终以 Durable inbox 为准。
   const followUps = new Set(recovered);
   const handle: QueueHandler = async (operation) => {
     signal.throwIfAborted();
+    if (operation.mode === 'agent')
+      return controlAgent(harness, operation, ctx, project);
     if (operation.mode === 'withdraw') {
       const inbox = await harness.snapshot(InboxDoc, root.id, ctx);
       const item = inbox?.items.find(
@@ -376,13 +462,17 @@ function queueFor(
     const content = images
       ? await withImages(text, images, definition, signal)
       : text;
-    // 仅确认入队；由 Pi 原子判断是否仍在运行，绝不在空闲时另起任务。
+    // 仅子任务仍在进行时，允许主对话在同一写入者中开启下一轮。普通会话
+    // 仍由 Pi 在入队时原子检查，避免迟到的补充消息意外启动一次生成。
+    const team = await harness.snapshot(Agents, root.id, ctx);
+    const background = team?.members.some((m) => m.carriers.length);
+    signal.throwIfAborted();
     const submission = await root.submit(
       {
         type: 'input',
         content,
         whenBusy: mode,
-        whenIdle: 'reject',
+        ...(!background && { whenIdle: 'reject' as const }),
         // 跨页重开仍能找到模型配置，不改变原始 lure.input 流式记录起点。
         ...(mode === 'followUp' && {
           entry: { kind: 'lure.followUp', data: choice },
@@ -413,7 +503,7 @@ async function watchProgress(
   harness: Session,
   root: Conversation,
   signal: AbortSignal,
-  progress: (frame: ChatProgress) => void,
+  runtime: SessionRuntime,
   shown = new Set<string>(),
   activity?: RunActivity,
 ) {
@@ -424,10 +514,15 @@ async function watchProgress(
   let previousRecords = '[]';
   let previousProjection = '';
   let previousQueue = '[]';
+  let wasRunning = false;
   watch.start(async (call) => {
     if (call.kind !== 'value' || signal.aborted) return;
     const live = call.value.docs['pi.live'] as LiveState | undefined;
-    if (!live?.run && !live?.compactions?.length) return;
+    if (!live) return;
+    const running = !!(live.run || live.compactions?.length);
+    if (!running && !wasRunning) return;
+    const changed = running !== wasRunning;
+    wasRunning = running;
     activity?.observe(live);
     const context = await usage(call.value.entries.at(-1)?.id ?? 0, live);
     if (signal.aborted) return;
@@ -467,6 +562,13 @@ async function watchProgress(
     const current = entries.slice(start + 1);
     const projection = JSON.stringify([
       current.map((entry) => entry.id),
+      live.nestedTools?.map((tool) => [
+        tool.parentTaskId,
+        tool.taskId,
+        tool.status,
+        tool.summary?.isError,
+        tool.summary?.durationMs,
+      ]),
       live.tools?.map((tool) => [
         tool.callId,
         tool.status,
@@ -488,6 +590,7 @@ async function watchProgress(
       previousProjection = projection;
     }
     if (
+      !changed &&
       !records &&
       !context &&
       !queueChanged &&
@@ -498,23 +601,68 @@ async function watchProgress(
     previousPartial = partial;
     previousThought = thought;
     previousQueue = queueKey;
-    progress({
-      partial,
-      ...(thoughtChanged && { thought: thought ?? null }),
-      ...(records && { records }),
-      ...(context && { context }),
-      ...(queueChanged && { queued }),
-    });
+    runtime.mainProgress(
+      {
+        partial,
+        ...(thoughtChanged && { thought: thought ?? null }),
+        ...(records && { records }),
+        ...(context && { context }),
+        ...(queueChanged && { queued }),
+      },
+      !running,
+    );
   });
   return watch;
 }
 
-function projectTools(project?: ProjectContext, notes?: NoteAccess) {
-  if (!project) return [];
-  return [
-    ...(CodingTools.tools ?? []),
-    ...(notes ? noteTools(notes, project.agentKnowledge) : []),
-  ];
+function pendingScript(m: ChatSnapshot['messages'][number]) {
+  return m.role === 'tool' && !!m.codemode && m.status === 'unconfirmed';
+}
+
+async function openRun(
+  dir: string,
+  source: Parameters<typeof openHarness>[1],
+  existing: boolean,
+  project?: ProjectContext,
+  activity?: RunActivity,
+  notes?: NoteAccess,
+  resuming = false,
+  environments?: EnvironmentManager,
+  signal?: AbortSignal,
+) {
+  if (project?.machine && !environments) throw Error('远程连接不可用');
+  const mcp =
+    project?.mcp && environments
+      ? await openMcp(
+          environments.connection(project.machine),
+          project.projectRoot,
+          project.mcp,
+          signal,
+        )
+      : undefined;
+  const plan = projectTools(project, notes, mcp?.extension);
+  const dispose = () => plan.close().finally(() => mcp?.close());
+  try {
+    const harness = await openHarness(
+      dir,
+      source,
+      false,
+      existing,
+      project,
+      resuming,
+      activity,
+      plan,
+      environments,
+    );
+    return {
+      harness,
+      tools: plan.tools,
+      close: () => harness.close(ctx).finally(dispose),
+    };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
 }
 
 // 确认只针对用户看到的那次中断；放弃不需要模型凭据，也不先启动调度。
@@ -529,6 +677,7 @@ export async function recoverChat(
   onReady?: (queue: QueueHandler) => void,
   activity?: RunActivity,
   notes?: NoteAccess,
+  environments?: EnvironmentManager,
 ) {
   const snapshot = await readChat(dir);
   if (snapshot.recoveryId !== recoveryId) throw Error('恢复状态已变化');
@@ -540,25 +689,27 @@ export async function recoverChat(
     throw Error('原模型不可用');
   const source =
     action === 'resume' && provider && choice
-      ? chatModels({ ...choice, provider })
+      ? chatModels({ ...choice, provider }, project?.agentModels)
       : { models: createModels(), definition: undefined };
-  const harness = await openHarness(
+  const { harness, tools, close } = await openRun(
     dir,
     source,
-    false,
     true,
-    project,
-    action === 'resume',
+    action === 'resume' ? project : undefined,
     activity,
     notes,
+    action === 'resume',
+    environments,
+    signal,
   );
+  const runtime = new SessionRuntime(harness, progress, activity);
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
     if (!root || (await pendingId(harness)) !== recoveryId)
       throw Error('恢复状态已变化');
     signal.throwIfAborted();
     if (action === 'discard') {
-      await root.abort(ctx, { background: true });
+      await stopAll(harness);
       if (await pendingId(harness)) throw Error('未能放弃任务');
       const result = await transcript(harness, root, 'aborted', true);
       if (snapshot.pendingFollowUps)
@@ -570,7 +721,8 @@ export async function recoverChat(
     await root.configure(
       {
         instructions: null,
-        ...(notes && { tools: projectTools(project, notes) }),
+        tools,
+        cwd: project?.projectRoot ?? null,
         compaction: compactionPolicy(source.definition?.contextWindow),
       },
       ctx,
@@ -581,32 +733,37 @@ export async function recoverChat(
       signal,
       choice,
       source.definition,
+      project,
       await followUpIds(harness),
     );
+    if (project) await runtime.start();
     const watch = progress
       ? await watchProgress(
           harness,
           root,
           signal,
-          progress,
-          new Set(snapshot.messages.map((m) => m.id)),
+          runtime,
+          new Set(
+            snapshot.messages.filter((m) => !pendingScript(m)).map((m) => m.id),
+          ),
           activity,
         )
       : undefined;
-    const abort = () =>
-      void root.abort(ctx, { background: true }).catch(() => {});
+    const abort = () => void stopAll(harness).catch(() => {});
     signal.addEventListener('abort', abort, { once: true });
     try {
       const { submissions } = await harness.inspect(ctx);
-      const submission = submissions[0]
-        ? await harness.submission(submissions[0].id, ctx)
+      const prior = submissions.find((item) => item.conversationId === root.id);
+      const submission = prior
+        ? await harness.submission(prior.id, ctx)
         : undefined;
       signal.throwIfAborted();
       harness.resume();
-      onReady?.(queue.handle);
+      onReady?.(runtime.bind(queue.handle));
       const result = await submission?.wait(ctx);
       await harness.waitForIdle(ctx);
       await finishCompactions(harness, root);
+      await runtime.drain();
       if (await pendingId(harness)) throw Error('仍有待恢复任务');
       return await queue.finish(
         signal.aborted || result?.reason === 'aborted'
@@ -620,7 +777,7 @@ export async function recoverChat(
       await watch?.stop();
     }
   } finally {
-    await harness.close(ctx);
+    await runtime.close().finally(close);
   }
 }
 // 手动压缩只提交摘要任务，不调用 submit(input/continue)，不改变上一轮的失败或续跑状态。
@@ -631,7 +788,8 @@ export async function compactChat(
   signal: AbortSignal,
 ): Promise<ChatSnapshot> {
   if (provider.id !== choice.providerId) throw Error('原模型不可用');
-  const source = chatModels({ ...choice, provider });
+  // 手动压缩独立于对话生成，不沿用上次发送的付费加速选项。
+  const source = chatModels({ ...choice, provider, fastMode: false });
   const harness = await openHarness(dir, source, false, true);
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
@@ -645,8 +803,7 @@ export async function compactChat(
       },
       ctx,
     );
-    const abort = () =>
-      void root.abort(ctx, { background: true }).catch(() => {});
+    const abort = () => void stopAll(harness).catch(() => {});
     try {
       signal.throwIfAborted();
       const task = await root.compact(undefined, ctx);
@@ -687,18 +844,21 @@ export async function sendChat(
   onReady?: (queue: QueueHandler) => void,
   activity?: RunActivity,
   notes?: NoteAccess,
+  environments?: EnvironmentManager,
 ) {
-  const source = chatModels(input);
-  const harness = await openHarness(
+  const source = chatModels(input, project?.agentModels);
+  const { harness, tools, close } = await openRun(
     dir,
     source,
-    false,
     existing,
     project,
-    false,
     activity,
     notes,
+    false,
+    environments,
+    signal,
   );
+  const runtime = new SessionRuntime(harness, progress, activity);
   try {
     const { tasks, submissions } = await harness.inspect(ctx);
     if (tasks.length || submissions.length) throw Error('有待恢复的任务');
@@ -712,17 +872,18 @@ export async function sendChat(
       (!existing || continuationId(prior) !== input.continueId)
     )
       throw Error('继续执行状态已变化');
-    const shown = input.continueId
-      ? new Set(
-          (await transcript(harness, root, 'idle')).messages.map((m) => m.id),
-        )
-      : undefined;
+    const shown =
+      input.continueId || input.target
+        ? new Set(
+            (await transcript(harness, root, 'idle')).messages.map((m) => m.id),
+          )
+        : undefined;
     await root.configure(
       {
         model: source.model,
         thinkingLevel: input.thinking,
         cwd: project?.projectRoot ?? null,
-        tools: projectTools(project, notes),
+        tools,
         instructions: null,
         maxTurns: input.maxTurns ?? 200,
         compaction: compactionPolicy(source.definition?.contextWindow),
@@ -733,24 +894,46 @@ export async function sendChat(
       providerId: input.provider.id,
       modelId: input.modelId,
       thinking: input.thinking,
+      ...(input.fastMode && { fastMode: true }),
     };
     const content = input.images
       ? await withImages(input.text, input.images, source.definition, signal)
       : input.text;
-    const queue = queueFor(harness, root, signal, choice, source.definition);
+    if (project) await runtime.start();
+    const queue = queueFor(
+      harness,
+      root,
+      signal,
+      choice,
+      source.definition,
+      project,
+    );
     const watch = await watchProgress(
       harness,
       root,
       signal,
-      progress,
+      runtime,
       shown,
       activity,
     );
     const abort = () => {
-      void root.abort(ctx, { background: true }).catch(() => {});
+      void stopAll(harness).catch(() => {});
     };
     try {
       signal.throwIfAborted();
+      if (input.target) {
+        signal.addEventListener('abort', abort, { once: true });
+        await controlAgent(
+          harness,
+          { mode: 'agent', action: 'send', id: input.target, text: input.text },
+          ctx,
+          project,
+        );
+        if (signal.aborted) abort();
+        else onReady?.(runtime.bind(queue.handle));
+        await runtime.drain();
+        return await queue.finish(signal.aborted ? 'aborted' : 'idle');
+      }
       const id = await root.commit(async (tx) => {
         const index = await tx.doc(ContextDoc, root.id);
         index.choice = choice;
@@ -770,11 +953,12 @@ export async function sendChat(
       if (!submission) throw Error('提交不存在');
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) abort();
-      else onReady?.(queue.handle);
+      else onReady?.(runtime.bind(queue.handle));
       const result = await submission.wait(ctx);
       // 原提交完成后，后续消息仍可能开启多轮运行，直到整个会话空闲才释放。
       await root.waitForIdle(ctx);
       await finishCompactions(harness, root);
+      await runtime.drain();
       return await queue.finish(
         signal.aborted || result.reason === 'aborted'
           ? 'aborted'
@@ -787,6 +971,6 @@ export async function sendChat(
       await watch.stop();
     }
   } finally {
-    await harness.close(ctx);
+    await runtime.close().finally(close);
   }
 }

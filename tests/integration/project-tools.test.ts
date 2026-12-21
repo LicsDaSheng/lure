@@ -54,9 +54,12 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
       }
       return [];
     });
-    const result = await run(projectRoot, dir);
+    const progress = vi.fn();
+    const result = chatSnapshot.parse(await run(projectRoot, dir, progress));
     expect(result.state).toBe('idle');
-    expect(JSON.stringify(result.messages)).not.toContain('规则');
+    expect(
+      JSON.stringify([result.messages, progress.mock.calls]),
+    ).not.toContain('规则');
     const calls = result.messages.flatMap((message) =>
       'modelCall' in message && message.modelCall ? [message.modelCall] : [],
     );
@@ -67,7 +70,7 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
       prompt: {
         contextChars: expect.any(Number),
         projectChars: expect.any(Number),
-        toolsAdded: 4,
+        toolsAdded: 6,
       },
     });
     expect(calls[1]?.prompt?.contextChars).toBeGreaterThan(
@@ -96,6 +99,32 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
     await sendChat(dir, input, signal, vi.fn(), true);
     expect(prompt(3)).toContain('新的全局规则');
     expect(prompt(3)).not.toMatch(/项目根目录是工具|项目补充规则|项目更新规则/);
+
+    // 文件已更改，仍按各次系统消息读取当时的分区，不附带项目指令。
+    const initial = calls[0]?.prompt?.contextRef;
+    const updated = calls[1]?.prompt?.contextRef;
+    if (!initial || !updated) throw Error('缺少上下文引用');
+    const load = async (ref: typeof initial) =>
+      toolChunk.parse(
+        await readToolDetail(dir, toolRequest.parse({ ref, offset: 0 })),
+      );
+    const first = await load(initial);
+    const second = await load(updated);
+    expect(first.code).toContain('项目根目录是工具');
+    expect(first.code).not.toContain('规则');
+    expect(second.code).toMatch(/项目根目录是工具.*全局规则.*项目补充规则/s);
+    expect(second.code).not.toMatch(/项目更新规则|新的全局规则/);
+    for (const [i, chunk] of [first, second].entries()) {
+      expect(chunk.code.length).toBe(calls[i]?.prompt?.contextChars);
+      expect(prompt(i)).toContain(chunk.code);
+    }
+    await expect(load({ ...initial, messageIndex: 999 })).rejects.toThrow();
+    expect(
+      toolRequest.safeParse({
+        ref: { ...initial, section: 'lure_project' },
+        offset: 0,
+      }).success,
+    ).toBe(false);
   } finally {
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
@@ -148,8 +177,10 @@ test('默认注册项目工具，并行读改写不同文件；实时和只读�
   const result = await run(root, dir, progress);
   expect(bodies[0]?.tools?.map((t) => t.function.name).sort()).toEqual([
     'bash',
+    'codemode',
     'edit',
     'read',
+    'subagent',
     'write',
   ]);
   expect(result.messages).toMatchObject([
@@ -804,3 +835,58 @@ test('模型自动重试耗尽后可重开会话手动继续，不重发输入�
   expect(continued.messages.filter((m) => m.role === 'user')).toHaveLength(1);
   expect(continued.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
 }, 25000);
+
+test('强制 daemon 环境下发送和项目规则使用同一位置；远程环境缺失时拒绝提交', async () => {
+  const { EnvironmentManager } = await import(
+    '../../src/agent/environment/manager'
+  );
+  const { RemoteExecutionEnv } = await import('@earendil-works/pi-env');
+  const root = realpathSync(temp());
+  const dir = temp();
+  const manager = new EnvironmentManager(temp(), { force: true });
+  const project = {
+    projectRoot: root,
+    machine: {
+      id: crypto.randomUUID(),
+      host: 'test.invalid',
+      name: 'GPU-01',
+      home: root,
+      platform: 'posix' as const,
+      revision: 1,
+    },
+  };
+  const signal = new AbortController().signal;
+  const bodies = orderedGateway([
+    ['read', { path: 'AGENTS.md' }],
+    ['bash', { command: 'echo test' }],
+  ]);
+  writeFileSync(join(root, 'AGENTS.md'), '目标机规则');
+  const read = vi.spyOn(RemoteExecutionEnv.prototype, 'readTextFile');
+  try {
+    await expect(
+      sendChat(dir, input, signal, vi.fn(), false, project),
+    ).rejects.toThrow();
+    expect(bodies).toHaveLength(0);
+    vi.spyOn(manager, 'connection').mockReturnValue(manager.connection());
+    const result = await sendChat(
+      dir,
+      input,
+      signal,
+      vi.fn(),
+      false,
+      project,
+      undefined,
+      new RunActivity(vi.fn()),
+      undefined,
+      manager,
+    );
+    expect(result.state).toBe('idle');
+    expect(read).toHaveBeenCalled();
+    expect(bodies[0]?.messages.map((x) => x.content).join('')).toMatch(
+      /GPU-01.*目标机规则/s,
+    );
+  } finally {
+    read.mockRestore();
+    await manager.close();
+  }
+});

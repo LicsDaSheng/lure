@@ -204,6 +204,29 @@
   tab-size: 4;
 }
 
+.work-entry[data-full] {
+  margin: 0;
+}
+.work-entry[data-full] .work-entry-heading {
+  flex-wrap: wrap;
+}
+.work-entry[data-full] .work-target {
+  max-width: calc(100% - 24px);
+}
+.work-entry[data-full] .work-status {
+  max-width: 100%;
+}
+/* The open terminal already shows the command and its output in full. */
+.work-entry[data-full]
+  summary:has(+ .work-terminal)
+  :is(.work-target code, .work-description) {
+  display: none;
+}
+.work-entry[data-full] :is(.work-state, .work-target, .work-description) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .work-image {
   width: 100%;
   overflow: auto;
@@ -222,6 +245,35 @@
   max-width: none;
   cursor: zoom-out;
 }
+.work-nested {
+  margin-block: 12px;
+  font-size: 12px;
+}
+.work-nested ol {
+  margin: 6px 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+  max-height: 24rem;
+  overflow: auto;
+}
+.work-nested li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.work-nested small {
+  grid-column: 1 / -1;
+  color: var(--warning);
+}
+.work-nested [data-status="failed"] span {
+  color: var(--error);
+}
+.work-nested button {
+  color: var(--primary);
+}
 .work-note {
   font-size: 12px;
   margin-top: 6px;
@@ -239,6 +291,14 @@
 }
 .work-terminal pre {
   background: var(--terminal);
+}
+.work-entry[data-full] pre {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-entry[data-full] pre > code {
+  max-width: 100%;
 }
 .work-entry[data-status="failed"] .work-terminal pre {
   border-left-color: var(--error);

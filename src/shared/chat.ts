@@ -1,5 +1,17 @@
 import { z } from 'zod';
-import { detailRef, editChanges } from '../../plugins/tools/contract';
+import {
+  agentControl,
+  agentId,
+  agentInfo,
+  sender,
+} from '../../plugins/subagents/contract';
+import {
+  contextRef,
+  detailRef,
+  editChanges,
+  nestedPage,
+} from '../../plugins/tools/contract';
+import { mcpProgram, sshMachine } from './environment';
 import { reference } from './library';
 import { modelId, providerId, providerKind } from './models';
 import { workspaceChoice } from './projects';
@@ -21,6 +33,7 @@ export const thinkingCatalog = z.strictObject({
       modelId,
       levels: z.array(thinkingLevel).min(1),
       vision: z.boolean().optional(),
+      fastMode: z.boolean().optional(),
       contextWindow: z.int().positive().optional(),
     }),
   ),
@@ -43,8 +56,21 @@ export const chatChoice = z.strictObject({
   providerId,
   modelId,
   thinking: thinkingLevel,
+  fastMode: z.boolean().optional(),
 });
 export type ChatChoice = z.infer<typeof chatChoice>;
+export function supportsFastMode(
+  catalog: ThinkingCatalog,
+  kind: z.infer<typeof providerKind>,
+  id: string,
+) {
+  return (
+    kind === 'openai_codex' &&
+    catalog.levels.some(
+      (row) => row.kind === kind && row.modelId === id && row.fastMode,
+    )
+  );
+}
 export function supportsImages(
   catalog: ThinkingCatalog,
   kind: z.infer<typeof providerKind>,
@@ -113,6 +139,7 @@ export const sessionList = z.array(
     title: z.string(),
     updated: z.int().min(0).max(8_640_000_000_000_000).optional(),
     activity: z.enum(['running', 'failed', 'recovery', 'completed']).optional(),
+    workspaceId: z.uuid().optional(),
     worktreePath: z.string().min(1).optional(),
   }),
 );
@@ -121,10 +148,14 @@ export type SessionList = z.infer<typeof sessionList>;
 export const sessionTarget = z.uuid().nullable().optional();
 const continueId = z.string().min(1).max(128).optional();
 const executionOptions = {
+  target: agentId.optional(),
   maxTurns: z.int().positive().optional(),
   continueId,
 };
-export type ExecutionOptions = Pick<SendInput, 'maxTurns' | 'continueId'>;
+export type ExecutionOptions = Pick<
+  SendInput,
+  'maxTurns' | 'continueId' | 'target'
+>;
 export const sendInput = chatChoice
   .extend({
     sessionId: sessionTarget,
@@ -135,7 +166,15 @@ export const sendInput = chatChoice
     ...executionOptions,
   })
   .refine(validInput)
-  .refine((input) => !input.workspace || input.sessionId === null);
+  .refine((input) => !input.workspace || input.sessionId === null)
+  .refine(
+    (input) =>
+      !input.target ||
+      (!!input.sessionId &&
+        !input.images &&
+        !input.references &&
+        !input.continueId),
+  );
 export type SendInput = z.infer<typeof sendInput>;
 const mode = z.enum(['steer', 'followUp']);
 const queuedMessage = z
@@ -157,16 +196,17 @@ export const queueInput = z.strictObject({
   projectId: z.uuid(),
   sessionId: z.uuid(),
   runId: z.uuid(),
-  operation: queueOperation,
+  operation: queueOperation.or(agentControl),
 });
 export type QueueInput = z.infer<typeof queueInput>;
-// 每次模型回复只在首条正文或工具记录上标注一次。指令只传分区大小，不传正文。
+// 每次模型回复只在首条正文或工具记录上标注一次。快照只传分区大小和历史引用。
 const modelCall = z.strictObject({
   modelId: z.string(),
   durationMs: z.number().optional(),
   prompt: z
     .strictObject({
       contextChars: z.int().nonnegative().optional(),
+      contextRef: contextRef.optional(),
       projectChars: z.int().nonnegative().optional(),
       toolsAdded: z.int().nonnegative(),
     })
@@ -177,6 +217,7 @@ export const toolRecord = z.strictObject({
   id: z.string(),
   modelCall: modelCall.optional(),
   role: z.literal('tool'),
+  agent: sender.optional(),
   name: z.string().min(1).max(256),
   path: z.string().max(512),
   status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),
@@ -186,6 +227,21 @@ export const toolRecord = z.strictObject({
   changes: editChanges.optional(),
   detailRef: detailRef.optional(),
   commandRef: detailRef.optional(),
+  codemode: z
+    .strictObject({
+      scriptRef: detailRef,
+      callsRef: detailRef.optional(),
+      timeoutMs: z.int().positive().optional(),
+      maxOutputTokens: z.int().positive().optional(),
+      coverage: z.enum(['complete', 'partial', 'unavailable']),
+      total: z.int().nonnegative(),
+      failed: z.int().nonnegative(),
+      cancelled: z.int().nonnegative(),
+      unconfirmed: z.int().nonnegative(),
+      hiddenWrites: z.int().nonnegative(),
+      calls: nestedPage,
+    })
+    .optional(),
   offset: z.int().positive().optional(),
   limit: z.int().positive().optional(),
   fileError: z.string().max(4096).optional(),
@@ -216,6 +272,7 @@ export const chatMessage = z.union([
   z.strictObject({
     id: z.string(),
     role: z.enum(['user', 'assistant']),
+    sender: sender.optional(),
     text: z.string(),
     imageCount,
     modelId: z.string().optional(),
@@ -230,6 +287,8 @@ const contextUsage = z.strictObject({
 });
 export type ContextUsage = z.infer<typeof contextUsage>;
 export const chatProgress = z.strictObject({
+  agents: z.array(agentInfo).optional(),
+  mainIdle: z.boolean().optional(),
   partial: z.string(),
   context: contextUsage.optional(),
   // 增量帧省略表示不变，null 清除当前思考（提交后由 records 接替）。
@@ -240,6 +299,13 @@ export const chatProgress = z.strictObject({
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({
   projectRoot: z.string().min(1),
+  // 由主进程提供可用资源，渲染层仅提交主对话的选择。
+  agentModels: z.array(modelId).optional(),
+  agentWorktrees: z
+    .array(z.strictObject({ id: z.uuid(), path: z.string().min(1) }))
+    .optional(),
+  machine: sshMachine.optional(),
+  mcp: mcpProgram.optional(),
   agentKnowledge: z.boolean().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;
@@ -270,6 +336,7 @@ export const interruption = z.enum([
 export type Interruption = z.infer<typeof interruption>;
 export const stopReason = z.union([stopRequest, interruption]);
 export const chatSnapshot = chatPage.extend({
+  agents: z.array(agentInfo).optional(),
   context: contextUsage.optional(),
   compactResult: z.enum(['done', 'skipped', 'failed', 'aborted']).optional(),
   stopReason: stopReason.optional(),
@@ -338,8 +405,7 @@ export type ChatProvider = z.infer<typeof chatProvider>;
 export const turn = z
   .strictObject({
     provider: chatProvider,
-    modelId,
-    thinking: thinkingLevel,
+    ...chatChoice.omit({ providerId: true }).shape,
     ...inputFields,
     ...executionOptions,
   })

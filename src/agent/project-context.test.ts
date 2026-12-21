@@ -94,3 +94,29 @@ test('并行读取不同项目时隔离规则，兼容大写扩展名', async ()
   expect(b).toContain('规则 B');
   expect(b).not.toContain('规则 A');
 });
+
+test('项目补充规则标注目标机器上的绝对路径，规则读取断线不能按缺失文件忽略', async () => {
+  const { NodeExecutionEnv } = await import(
+    '@earendil-works/pi-durable/env/node'
+  );
+  const { err, FileError } = await import('@earendil-works/pi-durable/env');
+  const { RemoteError } = await import('@earendil-works/pi-env');
+  const env = new NodeExecutionEnv({ cwd: project });
+  mkdirSync(join(project, '.pi'));
+  const append = join(project, '.pi', 'APPEND_SYSTEM.md');
+  writeFileSync(append, '目标补充指令');
+  expect(await loadGlobalInstructions(undefined, project, env)).toContain(
+    `path="${append}"`,
+  );
+  const cause = new RemoteError({
+    lost: true,
+    message: '连接中断',
+    code: 'spawn_error',
+  });
+  vi.spyOn(env, 'fileInfo').mockResolvedValueOnce(
+    err(new FileError('unknown', '连接中断', project, cause)),
+  );
+  await expect(
+    loadProjectInstructions(project, undefined, env),
+  ).rejects.toThrow('连接中断');
+});

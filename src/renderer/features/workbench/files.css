@@ -1,0 +1,167 @@
+.file-explorer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 13px;
+  user-select: none;
+}
+.file-heading,
+.file-heading span,
+.files-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.file-heading {
+  padding: 6px 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  flex: none;
+}
+.file-heading strong,
+.file-heading span,
+.file-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-heading strong {
+  color: var(--heading);
+  font-weight: 550;
+  flex: 1;
+  font-size: 13px;
+}
+.file-heading span {
+  max-width: 44%;
+}
+.file-heading svg,
+.file-row svg {
+  flex: none;
+}
+.file-heading button {
+  flex: none;
+  gap: 3px;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.file-heading button:where(:hover:not(:disabled)) {
+  color: var(--primary);
+  background: var(--hover);
+}
+.files-search {
+  margin: 0 12px 9px;
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  background: var(--input);
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+.files-search input {
+  min-width: 0;
+  flex: 1;
+  color: var(--foreground);
+  outline: none;
+}
+.files-search:focus-within {
+  border-color: var(--ring);
+}
+.files-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-inline: 6px;
+}
+.file-row {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  gap: 6px;
+  text-align: left;
+  color: var(--sidebar-text);
+  border-radius: 6px;
+  padding-right: 6px;
+}
+.file-row:hover {
+  background: var(--hover);
+}
+.file-row[data-active="true"] {
+  background: var(--selected);
+  color: var(--primary);
+}
+.file-icon {
+  color: var(--syntax-type);
+}
+.file-icon.lucide-hash {
+  color: var(--syntax-keyword);
+}
+.file-icon.lucide-file-code-2 {
+  color: var(--syntax-function);
+}
+.file-icon.lucide-braces {
+  color: var(--syntax-string);
+}
+.path-menu {
+  position: absolute;
+  right: 12px;
+  z-index: 1;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  box-shadow: var(--popover-shadow);
+}
+.path-menu button {
+  border-radius: 6px;
+  padding-inline: 12px 36px;
+}
+.path-menu button:last-child {
+  position: absolute;
+  right: 4px;
+  top: 6px;
+  padding: 6px;
+}
+.path-menu button:hover {
+  background: var(--hover);
+}
+.file-status {
+  font-size: 12px;
+  padding: 6px 12px;
+}
+.file-viewer {
+  display: flex;
+  flex-direction: column;
+  background: var(--content);
+}
+.file-viewer .file-heading {
+  border-bottom: 1px solid var(--divider);
+}
+.file-viewer .file-heading strong {
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.file-content {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  user-select: text;
+  padding: 16px var(--gutter);
+}
+.file-content > pre {
+  font:
+    13px / 1.7 ui-monospace,
+    SFMono-Regular,
+    monospace;
+  tab-size: 4;
+  white-space: pre;
+  color: var(--code-text);
+}
+.file-content > .file-markdown {
+  max-width: 860px;
+  margin-inline: auto;
+}

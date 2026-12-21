@@ -303,7 +303,20 @@ test('左侧项目栏底部显示设置，对话区在右侧，重启保留项�
       await page.getByRole('button', { name: '收起侧栏' }).click();
       await expect(projects).toBeHidden();
       await expect(input).toBeVisible();
-      await page.getByRole('button', { name: '展开侧栏' }).click();
+      const expand = page.getByRole('button', { name: '展开侧栏' });
+      // Playwright 的点击绕过了 Electron 原生窗口拖拽区，需额外检查按钮下方的元素。
+      const overlapsDragRegion = await expand.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return document
+          .elementsFromPoint(x + width / 2, y + height / 2)
+          .some(
+            (el) =>
+              getComputedStyle(el).getPropertyValue('app-region') === 'drag',
+          );
+      });
+      expect(overlapsDragRegion).toBe(false);
+      await expand.click();
+      await expect(projects).toBeVisible();
       const resize = projects.getByRole('button', { name: '调整侧栏宽度' });
       await resize.hover();
       await page.mouse.down();
@@ -396,7 +409,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
   const dir = temp();
   const project = temp();
   // 两次普通问答，随后读写文件、执行成功和失败命令，最后再请求回答。
-  const toolSteps = 5;
+  const toolSteps = 6;
   const afterFiles = 2 + toolSteps + 1;
   const received: {
     model: string;
@@ -498,6 +511,17 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
               }),
             },
           },
+          {
+            index: 0,
+            id: 'script_1',
+            type: 'function',
+            function: {
+              name: 'codemode',
+              arguments: JSON.stringify({
+                code: `const textFile=await tools.read({path:'note.txt'}); text(textFile.includes('510')?'脚本验证成功':'数据异常');`,
+              }),
+            },
+          },
         ].slice(step, step + 1),
       };
       const chunk = (delta: object, finish_reason: string | null) =>
@@ -568,10 +592,18 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.getByRole('button', { name: '返回工作区' }).click();
       await page.getByRole('button', { name: '新增项目' }).click();
       const input = page.getByRole('textbox', { name: '消息' });
-      const models = page.getByRole('combobox', { name: '模型', exact: true });
-      const thinking = page.getByRole('combobox', { name: '思考强度' });
-      await models.selectOption({ label: '测试服务 · chat-a' });
-      await thinking.selectOption('low');
+      const models = page.getByRole('button', { name: '模型', exact: true });
+      const picker = page.getByRole('dialog', { name: '选择模型' });
+      const option = (name: string) =>
+        picker.getByRole('button', { name, exact: true });
+      await models.click();
+      await option('测试服务').click();
+      await option('chat-a').click();
+      await expect(models).toHaveText('测试服务 · chat-a · 中');
+      await option('低').click();
+      await expect(picker).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(picker).toBeHidden();
       await input.fill('第一问');
       // Chromium clipboard payload without replacing the developer's system clipboard.
       await input.evaluate((field) => {
@@ -615,8 +647,13 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await expect(
         page.getByText('来自 chat-a 的回答', { exact: true }),
       ).toBeVisible();
-      await models.selectOption({ label: '测试服务 · chat-b' });
-      await thinking.selectOption('high');
+      await models.click();
+      await expect(option('低')).toHaveAttribute('aria-pressed', 'true');
+      await option('chat-b').click();
+      await expect(models).toHaveText('测试服务 · chat-b · 中');
+      await option('高').click();
+      await input.click();
+      await expect(picker).toBeHidden();
       await input.fill('第二问');
       await page.getByRole('button', { name: '发送消息' }).click();
       await expect(
@@ -646,7 +683,21 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await expect(
         page.getByText('来自 chat-b 的回答', { exact: true }),
       ).toBeVisible();
-      await expect(thinking).toHaveValue('high');
+      await expect(models).toHaveText('测试服务 · chat-b · 高');
+      await page.getByRole('button', { name: '展开右侧栏' }).click();
+      await page.getByRole('tab', { name: '轨迹' }).click();
+      const records = page.getByRole('region', { name: '轨迹记录' });
+      const reply = records.getByRole('button', { name: /来自 chat-a 的回答/ });
+      const panel = page.getByRole('region', { name: '轨迹详情' });
+      await reply.click();
+      await expect(panel).toContainText('长对话内容');
+      await expect(records).toBeHidden();
+      await expect(panel).toBeInViewport();
+      await expect(page.getByRole('log', { name: '对话消息' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect(reply).toBeFocused();
+      await page.getByRole('button', { name: '收起右侧栏' }).click();
       await page.getByRole('button', { name: /上下文用量/ }).click();
       const context = page.getByRole('region', { name: '上下文窗口' });
       await expect(context).toBeInViewport({ ratio: 1 });
@@ -684,13 +735,13 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         page.getByRole('button', { name: `切换项目：${basename(project)}` }),
       ).toBeVisible();
       await expect(input).toBeFocused();
-      await expect(thinking).toHaveValue('high');
+      await expect(models).toHaveText('测试服务 · chat-b · 高');
       expect(await page.evaluate(() => window.lure.chat.list())).toHaveLength(
         1,
       );
       await input.fill('请写入并读取 note.txt');
       await input.press('Enter');
-      const steps = page.getByRole('button', { name: /读取 1 个文件.*5 步/ });
+      const steps = page.getByRole('button', { name: /读取 1 个文件.*6 步/ });
       await steps.click();
       await expect(page.getByText('退出码 0', { exact: true })).toBeVisible();
       const failure = page.getByText('exit 7', { exact: true });
@@ -722,6 +773,14 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.reload();
       await steps.click();
       await expect(page.getByText('note.txt', { exact: true })).toHaveCount(3);
+      const script = page.getByRole('article', { name: 'CodeMode' });
+      await script.locator('summary').click();
+      await expect(script.getByLabel('嵌套工具调用')).toContainText(
+        'read note.txt',
+      );
+      await expect(script.locator('pre').last()).toContainText('脚本验证成功');
+      await expect(script.locator('pre').first()).toContainText('tools.read');
+      await script.locator('summary').click();
       const write = page.getByRole('article', { name: '写入 note.txt' });
       await write.locator('summary').click();
       await expect(write.locator('pre')).toHaveText('项目内写入');
@@ -763,8 +822,9 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       ).toBeVisible();
       await expect(page.getByText('已读取', { exact: true })).toHaveCount(0);
       await second.click();
-      await steps.click();
+      await expect(steps).toHaveAttribute('aria-expanded', 'true');
       await expect(page.getByText('已读取', { exact: true })).toBeVisible();
+      await expect(page.getByText('项目内写入', { exact: true })).toBeVisible();
       expect(received).toHaveLength(afterFiles);
       // 同一个 Agent 上同时中断两个会话，核查历史不得自行重放。
       for (const text of ['并行甲', '并行乙']) {

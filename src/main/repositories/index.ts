@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChatSnapshot } from '../../shared/chat';
+import { type Machine, mcpProgram, sshMachine } from '../../shared/environment';
 import { type Preferences, preferences } from '../../shared/ipc';
 
 import {
@@ -61,13 +62,93 @@ export class Settings extends Repository {
     return this.get();
   }
 }
+export class Machines extends Repository {
+  list() {
+    return this.db
+      .prepare(
+        "SELECT id,name,host,username,port,revision,home,platform FROM machines WHERE id<>'local' ORDER BY name",
+      )
+      .all()
+      .map(({ username, port, ...row }) =>
+        sshMachine.parse({
+          ...row,
+          ...(username ? { user: username } : {}),
+          ...(port ? { port } : {}),
+        }),
+      );
+  }
+  get(id: string) {
+    const machine = this.list().find((m) => m.id === id);
+    if (!machine) throw Error('机器不存在');
+    return machine;
+  }
+  add(input: Machine) {
+    const m = sshMachine.parse(input);
+    this.db
+      .prepare(
+        'INSERT INTO machines(id,name,host,username,port,revision,home,platform) VALUES(?,?,?,?,?,?,?,?)',
+      )
+      .run(
+        m.id,
+        m.name,
+        m.host,
+        m.user ?? null,
+        m.port ?? null,
+        m.revision,
+        m.home,
+        m.platform,
+      );
+  }
+  remove(id: string) {
+    if (
+      !this.db
+        .prepare("DELETE FROM machines WHERE id=? AND id<>'local'")
+        .run(id).changes
+    )
+      throw Error('机器不存在');
+  }
+}
 export class Projects extends Repository {
-  add(id: string, path: string, name: string) {
-    const saved = this.db
-      .prepare(`INSERT INTO projects(id,path,name,accessed) VALUES(?,?,?,?)
-      ON CONFLICT(path) DO UPDATE SET accessed=excluded.accessed,status='active' RETURNING id,path,name`)
-      .get(id, path, name, Date.now());
-    return project.parse(saved);
+  machine(projectId: string) {
+    const id = this.db
+      .prepare('SELECT machineId FROM projects WHERE id=?')
+      .get(projectId)?.machineId;
+    if (typeof id !== 'string') throw Error('项目不存在');
+    return id === 'local' ? undefined : new Machines(this.db).get(id);
+  }
+  program(id: string) {
+    const raw = this.db
+      .prepare('SELECT mcp FROM projects WHERE id=?')
+      .get(id)?.mcp;
+    return typeof raw === 'string'
+      ? mcpProgram.parse(JSON.parse(raw))
+      : undefined;
+  }
+  configure(id: string, argv: string[] | null) {
+    this.db
+      .prepare('UPDATE projects SET mcp=? WHERE id=?')
+      .run(argv ? JSON.stringify(mcpProgram.parse(argv)) : null, id);
+  }
+  add(id: string, path: string, name: string, machineId?: string) {
+    const result = machineId
+      ? this.db
+          .prepare(
+            `INSERT INTO projects(id,path,name,accessed,machineId) VALUES(?,?,?,?,?) ON CONFLICT(machineId,path) DO UPDATE SET accessed=excluded.accessed,status='active' RETURNING id,path,name`,
+          )
+          .get(id, path, name, Date.now(), machineId)
+      : this.db
+          .prepare(
+            `INSERT INTO projects(id,path,name,accessed) VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET accessed=excluded.accessed,status='active' WHERE projects.path=excluded.path RETURNING id,path,name`,
+          )
+          .get(id, path, name, Date.now());
+    if (!machineId) return project.parse(result);
+    return project.parse({
+      ...result,
+      machine: {
+        id: machineId,
+        name: new Machines(this.db).get(machineId).name,
+      },
+    });
   }
   setStatus(id: string, status: ProjectStatus) {
     return (
@@ -78,9 +159,14 @@ export class Projects extends Repository {
   list(status: ProjectStatus = 'active') {
     const projects = this.db
       .prepare(
-        'SELECT id,path,name FROM projects WHERE status=? ORDER BY position,accessed DESC,id',
+        `SELECT p.id,p.path,p.name,p.machineId,m.name AS machineName FROM projects p JOIN machines m ON m.id=p.machineId WHERE p.status=? ORDER BY p.position,p.accessed DESC,p.id`,
       )
-      .all(status);
+      .all(status)
+      .map(({ machineId, machineName, ...row }) =>
+        machineId === 'local'
+          ? row
+          : { ...row, machine: { id: machineId, name: machineName } },
+      );
     return projectList.parse({ projects }).projects;
   }
 }
@@ -139,21 +225,32 @@ export class Sessions extends Repository {
   summaries() {
     return this.db
       .prepare(
-        `SELECT s.id,s.projectId,s.title,s.updated,w.path AS worktreePath,
+        `SELECT s.id,s.projectId,s.title,s.updated,s.workspaceId,w.path AS worktreePath,
                 CASE WHEN s.status='failed' THEN 'failed' END AS activity FROM sessions s
          LEFT JOIN workspaces w ON w.id=s.workspaceId AND w.kind='worktree'
          JOIN projects p ON p.id=s.projectId WHERE p.status='active'
          ORDER BY s.updated DESC,s.rowid DESC`,
       )
       .all()
-      .map(({ id, projectId, title, updated, worktreePath, activity }) => ({
-        id,
-        projectId,
-        title,
-        updated,
-        ...(worktreePath && { worktreePath }),
-        ...(activity && { activity }),
-      }));
+      .map(
+        ({
+          id,
+          projectId,
+          title,
+          updated,
+          workspaceId,
+          worktreePath,
+          activity,
+        }) => ({
+          id,
+          projectId,
+          title,
+          updated,
+          ...(workspaceId !== projectId && { workspaceId }),
+          ...(worktreePath && { worktreePath }),
+          ...(activity && { activity }),
+        }),
+      );
   }
   get(project: string, id?: string) {
     return id === undefined
