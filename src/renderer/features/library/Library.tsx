@@ -1,9 +1,17 @@
 import {
+  BookOpen,
+  type LucideIcon,
+  NotebookPen,
+  TextSelect,
+} from 'lucide-react';
+import {
+  type ComponentProps,
   type ReactNode,
   type Ref,
   useCallback,
   useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -26,6 +34,35 @@ import { LibraryContext } from './References';
 import { type Draft, notebook } from './store';
 import './library.css';
 
+function AnswerAction({
+  icon: Icon,
+  label,
+  hint,
+  ...props
+}: ComponentProps<'button'> & {
+  icon: LucideIcon;
+  label: string;
+  hint?: string;
+}) {
+  const id = useId();
+  return (
+    <>
+      <button
+        type="button"
+        className="library-link"
+        aria-label={label}
+        aria-describedby={hint ? id : undefined}
+        {...props}
+      >
+        <Icon size={17} aria-hidden="true" />
+      </button>
+      <span role="tooltip" id={id}>
+        {hint ?? label}
+      </span>
+    </>
+  );
+}
+
 export function SaveAnswer({ body, id }: { body: string; id: string }) {
   const library = useContext(LibraryContext);
   const [raw, toggle] = useState(false);
@@ -34,11 +71,11 @@ export function SaveAnswer({ body, id }: { body: string; id: string }) {
 
   if (!library?.save) return null;
   return (
-    <div className="model-actions">
-      <button
-        className="library-link"
-        title="选中回答中的一段可只保存选区"
-        type="button"
+    <div className="library-answer-actions">
+      <AnswerAction
+        icon={NotebookPen}
+        label="保存为笔记"
+        hint="保存为笔记（可先选中要保存的文字）"
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
           const selection = window.getSelection();
@@ -53,27 +90,22 @@ export function SaveAnswer({ body, id }: { body: string; id: string }) {
               : '';
           library.save?.(selected.trim() ? selected : body, id);
         }}
-      >
-        保存为笔记
-      </button>
-      <button
-        className="library-link"
-        type="button"
+      />
+      <AnswerAction
+        icon={BookOpen}
+        label="提炼为全局知识"
         onClick={() => library.save?.(body, id, true)}
-      >
-        提炼为全局知识
-      </button>
-      <button
-        type="button"
-        className="library-link"
+      />
+      <AnswerAction
+        icon={TextSelect}
+        label="选取 Markdown"
+        hint={raw ? '收起 Markdown 原文' : '选取 Markdown 原文'}
         aria-expanded={raw}
         onClick={() => {
           toggle(!raw);
           warn(false);
         }}
-      >
-        选取 Markdown
-      </button>
+      />
       {raw && (
         <div className="model-form library-selection">
           <textarea

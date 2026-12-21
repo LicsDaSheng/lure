@@ -227,6 +227,47 @@
   }
 }
 
+.library-answer-actions {
+  anchor-scope: --answer-action;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  margin-top: 6px;
+}
+.library-answer-actions > .library-link {
+  width: 32px;
+  justify-content: center;
+}
+.library-answer-actions > [aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--primary);
+}
+.library-answer-actions > [role="tooltip"] {
+  display: none;
+  position: fixed;
+  position-anchor: --answer-action;
+  position-area: top span-right;
+  position-try-fallbacks: flip-block;
+  justify-self: start;
+  z-index: 2;
+  margin-block: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--heading);
+  color: var(--content);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+.library-answer-actions > .library-link:hover,
+.library-answer-actions:not(:has(> .library-link:hover))
+  > .library-link:focus-visible {
+  anchor-name: --answer-action;
+  & + [role="tooltip"] {
+    display: block;
+  }
+}
 .library-selection {
   width: 100%;
 }

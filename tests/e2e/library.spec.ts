@@ -128,6 +128,15 @@ test('项目回答 → 笔记 → 新会话引用 → Agent 修订 → 重开核
     await page.keyboard.press('Escape');
     await message.fill('如何发布？');
     await button('发送消息').click();
+    const tooltip = page.getByRole('tooltip');
+    for (const name of ['保存为笔记', '提炼为全局知识', '选取 Markdown']) {
+      await button(name).hover();
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText(name);
+      await expect(tooltip).toBeInViewport({ ratio: 1 });
+    }
+    await message.hover();
+    await expect(tooltip).toBeHidden();
     await button('保存为笔记').click();
     await expect(notesTab).toHaveAttribute('aria-selected', 'true');
     await expect(message).toBeHidden();

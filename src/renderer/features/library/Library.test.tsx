@@ -206,6 +206,18 @@ test('核对时明确确认才能从选段改为全文', () => {
     props.chat.store.getState().threads[props.projectId]?.references?.[0]?.body,
   ).toBe('first\nsecond\nprivate');
 });
+test('回答操作使用带中文名称的图标按钮', () => {
+  render(
+    <LibraryContext.Provider value={{ save: vi.fn(), open: vi.fn() }}>
+      <SaveAnswer id="1:0" body="回答" />
+    </LibraryContext.Provider>,
+  );
+  for (const name of ['保存为笔记', '提炼为全局知识', '选取 Markdown']) {
+    const button = screen.getByRole('button', { name });
+    expect(button.textContent).toBe('');
+    expect(button.querySelector('svg')).not.toBeNull();
+  }
+});
 test('按原始 Markdown 保存包含格式的选段', () => {
   const save = vi.fn();
   render(
@@ -213,7 +225,11 @@ test('按原始 Markdown 保存包含格式的选段', () => {
       <SaveAnswer id="1:0" body={'## 小节\r\n- **第一**\r\n- 第二'} />
     </LibraryContext.Provider>,
   );
-  click('选取 Markdown');
+  const toggle = screen.getByRole('button', { name: '选取 Markdown' });
+  fireEvent.click(toggle);
+  expect(
+    screen.getByRole('button', { description: '收起 Markdown 原文' }),
+  ).toBe(toggle);
   const area = screen.getByLabelText('回答原文') as HTMLTextAreaElement;
   area.setSelectionRange(6, 14);
   click('保存选段');
