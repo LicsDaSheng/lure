@@ -7,6 +7,7 @@ import {
   capabilities,
   compactChat,
   distill,
+  manageAgent,
   type QueueHandler,
   readChat,
   readImage,
@@ -92,6 +93,7 @@ async function start() {
       cmd.type === 'chat-compact' ||
       cmd.type === 'chat-send' ||
       cmd.type === 'chat-history' ||
+      cmd.type === 'chat-manage' ||
       cmd.type === 'chat-older' ||
       cmd.type === 'chat-image' ||
       cmd.type === 'chat-tool-detail'
@@ -125,10 +127,13 @@ async function start() {
           });
       });
       const execute = () => {
-        if (cmd.type === 'chat-older') return readOlder(dir, cmd.maxEntryId);
-        if (cmd.type === 'chat-image') return readImage(dir, cmd.ref);
+        if (cmd.type === 'chat-older')
+          return readOlder(dir, cmd.maxEntryId, cmd.agentId);
+        if (cmd.type === 'chat-image')
+          return readImage(dir, cmd.ref, cmd.agentId);
         if (cmd.type === 'chat-tool-detail')
-          return readToolDetail(dir, cmd.request);
+          return readToolDetail(dir, cmd.request, cmd.agentId);
+        if (cmd.type === 'chat-manage') return manageAgent(dir, cmd.change);
         if (cmd.type === 'chat-history') return readChat(dir);
         if (cmd.type === 'chat-compact')
           return compactChat(dir, cmd.choice, cmd.provider, cancel.signal);

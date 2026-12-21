@@ -7,6 +7,7 @@ import {
   type ToolDiagnostic,
   ToolResultEntry,
 } from '@earendil-works/pi-durable';
+import { sender } from '../../plugins/subagents/contract';
 import {
   appliedChanges,
   proposedChanges,
@@ -146,7 +147,21 @@ export function projectEntries(
         };
       } else if (message.role === 'user') {
         overflow = false;
-        messages.push({ id, role: 'user', ...userSummary(message.content) });
+        const author =
+          entry.kind === 'lure.agentMessage' ||
+          entry.kind === 'lure.agentReport'
+            ? sender.safeParse(entry.data).data
+            : undefined;
+        if (author) {
+          const { text } = userSummary(message.content);
+          messages.push({
+            id,
+            role: 'assistant',
+            sender: author,
+            text: text.replace(/^\[子代理 .*?\]\n/, ''),
+          });
+        } else
+          messages.push({ id, role: 'user', ...userSummary(message.content) });
       } else if (message.role === 'assistant') {
         overflow = message.stopReason === 'error' && isContextOverflow(message);
         const thought = thoughtOf(message);
@@ -243,6 +258,13 @@ export function projectEntries(
           continue;
         const diagnostics = entry.data?.diagnostics ?? [];
         const details = message.details;
+        if (record.name === 'subagent') {
+          const agent = sender.safeParse(details).data;
+          if (agent) {
+            record.agent = agent;
+            record.path = agent.name;
+          }
+        }
         if (
           record.name.startsWith('notes_') &&
           details &&

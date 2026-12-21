@@ -1,4 +1,5 @@
 import { type ContextType, type ReactNode, useContext } from 'react';
+import { OpenAgent } from '../../../../plugins/subagents/web';
 import { LibraryContext } from '../library/References';
 import { LoadImage } from './ChatImages';
 import { type TraceProps, TraceView } from './TraceView';
@@ -6,10 +7,12 @@ import './trace.css';
 
 export function ConversationViews({
   children,
+  openAgent,
   loadImage,
   ...props
 }: TraceProps & {
   children: ReactNode;
+  openAgent?: (id: number) => void;
   loadImage: ContextType<typeof LoadImage>;
 }) {
   const tracing = !!useContext(LibraryContext)?.tracing;
@@ -24,7 +27,7 @@ export function ConversationViews({
         inert={tracing}
         aria-hidden={tracing}
       >
-        {children}
+        <OpenAgent.Provider value={openAgent}>{children}</OpenAgent.Provider>
       </div>
       <div
         className="trace-panel"

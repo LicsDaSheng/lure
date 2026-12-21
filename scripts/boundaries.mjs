@@ -24,6 +24,12 @@ function scopeOf(file) {
   const [root, folder, name] = file.split(/[\\/]/);
   if (root === 'src') return folder;
   if (root === 'plugins' && folder === 'markdown') return 'renderer';
+  if (root === 'plugins' && folder === 'subagents') {
+    if (/^contract(\.ts)?$/.test(name)) return 'shared';
+    return /^web(\.tsx)?$/.test(name) || name.endsWith('.css')
+      ? 'renderer'
+      : 'agent';
+  }
   if (root === 'plugins' && folder === 'tools') {
     if (/^contract(\.ts)?$/.test(name)) return 'shared';
     if (/^worker(\.ts)?$/.test(name)) return 'agent';

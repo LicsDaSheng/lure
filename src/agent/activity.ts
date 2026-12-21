@@ -3,7 +3,7 @@ import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 
 // 每次发送/恢复独立跟踪；不把 inbox、心跳、重复快照当作执行进展。
 export class RunActivity {
-  private previous = '';
+  private previous = new Map<number, string>();
   private sequence = 0;
   private shells = new Set<{ deadline: number }>();
 
@@ -11,7 +11,7 @@ export class RunActivity {
     private publish: (sequence: number, toolWaitMs: number) => void,
   ) {}
 
-  observe(live: LiveState) {
+  observe(live: LiveState, id = 1) {
     const key = JSON.stringify([
       live.run?.taskId,
       live.run?.turns,
@@ -37,8 +37,8 @@ export class RunActivity {
         tool.droppedLines,
       ]),
     ]);
-    if (this.previous === key) return;
-    this.previous = key;
+    if (this.previous.get(id) === key) return;
+    this.previous.set(id, key);
     this.advance();
   }
 

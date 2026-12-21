@@ -13,6 +13,7 @@
     "plugins/tools/worker.ts",
     "plugins/tools/test/worker.test.ts",
     "src/shared",
+    "plugins/subagents/*.ts",
     "tests",
     "*.config.ts"
   ]

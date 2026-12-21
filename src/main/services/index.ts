@@ -73,6 +73,7 @@ export function service(
           cmd.params.projectId,
           cmd.params.sessionId,
           cmd.params.maxEntryId,
+          cmd.params.agentId,
         );
       case 'chat.image':
         if (!chat) throw new ModelFailure('unavailable');
@@ -80,6 +81,7 @@ export function service(
           cmd.params.projectId,
           cmd.params.sessionId,
           cmd.params.ref,
+          cmd.params.agentId,
         );
       case 'chat.toolDetail':
         if (!chat) throw new ModelFailure('unavailable');
@@ -87,6 +89,14 @@ export function service(
           cmd.params.projectId,
           cmd.params.sessionId,
           cmd.params.request,
+          cmd.params.agentId,
+        );
+      case 'chat.manage':
+        if (!chat) throw new ModelFailure('unavailable');
+        return chat.manage(
+          cmd.params.projectId,
+          cmd.params.sessionId,
+          cmd.params.change,
         );
       case 'chat.compact':
         if (!chat) throw new ModelFailure('unavailable');

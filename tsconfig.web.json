@@ -7,6 +7,8 @@
   "include": [
     "src/renderer",
     "src/shared",
+    "plugins/subagents/contract.ts",
+    "plugins/subagents/web.tsx",
     "src/preload/index.d.ts",
     "plugins/markdown",
     "plugins/tools"

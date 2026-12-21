@@ -189,6 +189,14 @@ export class ModelService {
     }
   }
 
+  // 与发起对话使用相同的可用性规则，不为列出可委派的模型解密其他账号凭据。
+  enabledModelIds(id: string) {
+    return this.repo
+      .models(id)
+      .filter((m) => m.enabled && (!m.missing || m.manual))
+      .map((m) => m.id);
+  }
+
   async forChat(id: string, modelId: string): Promise<ChatProvider> {
     const { provider } = await this.authorize(id, modelId);
     return provider;
@@ -237,15 +245,7 @@ export class ModelService {
   ): Promise<{ provider: ChatProvider; accountId?: string }> {
     const p = this.repo.get(id);
     const active = () =>
-      modelId === undefined ||
-      this.repo
-        .models(id)
-        .some(
-          (model) =>
-            model.id === modelId &&
-            model.enabled &&
-            (!model.missing || model.manual),
-        );
+      modelId === undefined || this.enabledModelIds(id).includes(modelId);
     if (this.closed || !p?.enabled || !active())
       throw new ModelFailure('invalid');
     let stored = this.repo.credential(id);

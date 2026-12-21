@@ -172,6 +172,22 @@ export class WorkspaceService {
     return workspace;
   }
 
+  // 只提供当前项目已登记、仍能通过现有目录和 Git 反向引用检查的工作树。
+  async forAgents(projectId: string) {
+    const available: { id: string; path: string }[] = [];
+    for (const { id } of this.sessions.worktrees(projectId)) {
+      if (typeof id !== 'string') continue;
+      try {
+        const tree = await this.existing(projectId, id);
+        if (tree.kind === 'worktree') available.push({ id, path: tree.path });
+      } catch (error) {
+        // 外部移除的工作树不能导致普通主对话不可用，也不能回退到其他目录。
+        if (!(error instanceof Error)) throw error;
+      }
+    }
+    return available;
+  }
+
   async status(projectId: string, sessionId: string) {
     const workspace = await this.resolve(projectId, sessionId);
     const status = await readGitStatus(workspace.path);

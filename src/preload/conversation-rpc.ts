@@ -43,6 +43,7 @@ function delta(value: unknown, previous: unknown): ChatUpdate {
   )
     return chatEvent.parse(value);
   if (next.thought === before.thought) delete next.thought;
+  if (next.agents === before.agents) delete next.agents;
   if (next.queued === before.queued) delete next.queued;
   if (next.context === before.context) delete next.context;
   const records = next.records;
@@ -153,21 +154,39 @@ export function conversationClient(open: (lost: () => void) => Link) {
         return chatSnapshot.parse(unwrap(await ref.history(params, ctx)));
       }
     },
-    async older(projectId, sessionId, maxEntryId) {
+    async older(projectId, sessionId, maxEntryId, agentId) {
       const ref = await reference();
       return chatPage.parse(
-        unwrap(await ref.older({ projectId, sessionId, maxEntryId }, ctx)),
-      );
-    },
-    async image(projectId, sessionId, ref) {
-      const remote = await reference();
-      return chatImage.parse(
         unwrap(
-          await remote.image({ projectId, sessionId, ref: copyJson(ref) }, ctx),
+          await ref.older(
+            {
+              projectId,
+              sessionId,
+              maxEntryId,
+              ...(agentId !== undefined && { agentId }),
+            },
+            ctx,
+          ),
         ),
       );
     },
-    async toolDetail(projectId, sessionId, request) {
+    async image(projectId, sessionId, ref, agentId) {
+      const remote = await reference();
+      return chatImage.parse(
+        unwrap(
+          await remote.image(
+            {
+              projectId,
+              sessionId,
+              ...(agentId !== undefined && { agentId }),
+              ref: copyJson(ref),
+            },
+            ctx,
+          ),
+        ),
+      );
+    },
+    async toolDetail(projectId, sessionId, request, agentId) {
       const ref = await reference();
       return toolChunk.parse(
         unwrap(
@@ -175,6 +194,7 @@ export function conversationClient(open: (lost: () => void) => Link) {
             {
               projectId,
               sessionId,
+              ...(agentId !== undefined && { agentId }),
               request: copyJson(request, { omitUndefinedProperties: true }),
             },
             ctx,

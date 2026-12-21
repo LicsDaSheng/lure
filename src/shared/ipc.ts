@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  type ArchiveChange,
+  agentId,
+  archiveChange,
+} from '../../plugins/subagents/contract';
+import {
   type ToolChunk,
   type ToolRequest,
   toolChunk,
@@ -24,7 +29,6 @@ import {
   projectContext,
   type QueueInput,
   queueInput,
-  queueOperation,
   type RecoveryInput,
   recoveryInput,
   type SendInput,
@@ -134,17 +138,37 @@ export const command = z.discriminatedUnion('op', [
   z.strictObject({
     requestId,
     op: z.literal('chat.older'),
-    params: projectTarget.extend({ sessionId: z.uuid(), maxEntryId: entryId }),
+    params: projectTarget.extend({
+      agentId: agentId.optional(),
+      sessionId: z.uuid(),
+      maxEntryId: entryId,
+    }),
   }),
   z.strictObject({
     requestId,
     op: z.literal('chat.toolDetail'),
-    params: projectTarget.extend({ sessionId: z.uuid(), request: toolRequest }),
+    params: projectTarget.extend({
+      agentId: agentId.optional(),
+      sessionId: z.uuid(),
+      request: toolRequest,
+    }),
   }),
   z.strictObject({
     requestId,
     op: z.literal('chat.image'),
-    params: projectTarget.extend({ sessionId: z.uuid(), ref: imageRef }),
+    params: projectTarget.extend({
+      agentId: agentId.optional(),
+      sessionId: z.uuid(),
+      ref: imageRef,
+    }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('chat.manage'),
+    params: projectTarget.extend({
+      sessionId: z.uuid(),
+      change: archiveChange,
+    }),
   }),
   z.strictObject({
     requestId,
@@ -286,20 +310,28 @@ export interface Bridge {
       sessionId?: string | null,
       waitFor?: string,
     ): Promise<ChatSnapshot>;
+    manage(
+      projectId: string,
+      sessionId: string,
+      change: ArchiveChange,
+    ): Promise<ChatSnapshot>;
     older(
       projectId: string,
       sessionId: string,
       maxEntryId: number,
+      agentId?: number,
     ): Promise<ChatPage>;
     image(
       projectId: string,
       sessionId: string,
       ref: ImageRef,
+      agentId?: number,
     ): Promise<ChatImage>;
     toolDetail(
       projectId: string,
       sessionId: string,
       request: ToolRequest,
+      agentId?: number,
     ): Promise<ToolChunk>;
     send(input: SendInput & { runId: string }): Promise<ChatSnapshot>;
     queue(input: QueueInput): Promise<void>;
@@ -368,21 +400,30 @@ export const workerCommand = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('chat-older'),
+    agentId: agentId.optional(),
     requestId,
     dir: z.string().min(1),
     maxEntryId: entryId,
   }),
   z.strictObject({
     type: z.literal('chat-tool-detail'),
+    agentId: agentId.optional(),
     requestId,
     dir: z.string().min(1),
     request: toolRequest,
   }),
   z.strictObject({
     type: z.literal('chat-image'),
+    agentId: agentId.optional(),
     requestId,
     dir: z.string().min(1),
     ref: imageRef,
+  }),
+  z.strictObject({
+    type: z.literal('chat-manage'),
+    requestId,
+    dir: z.string().min(1),
+    change: archiveChange,
   }),
   z.strictObject({
     type: z.literal('chat-compact'),
@@ -412,7 +453,7 @@ export const workerCommand = z.discriminatedUnion('type', [
     type: z.literal('chat-queue'),
     requestId,
     targetId: requestId,
-    operation: queueOperation,
+    operation: queueInput.shape.operation,
   }),
   z.strictObject({
     type: z.literal('chat-stop'),

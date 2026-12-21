@@ -1,6 +1,7 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { ArchiveChange } from '../../../plugins/subagents/contract';
 import { type ToolRequest, toolChunk } from '../../../plugins/tools/contract';
 import {
   type ChatProgress,
@@ -109,6 +110,16 @@ export class ChatService {
   ) {
     return this.start(projectId, sessionId, undefined, waitFor);
   }
+  manage(projectId: string, sessionId: string, change: ArchiveChange) {
+    if (this.jobs.has(sessionId)) throw new ModelFailure('busy');
+    return this.start(projectId, sessionId, undefined, undefined, change);
+  }
+  private async agentResources(projectId: string, providerId: string) {
+    return {
+      agentModels: this.models.enabledModelIds(providerId),
+      agentWorktrees: await this.workspaces.forAgents(projectId),
+    };
+  }
   private async historyDir(projectId: string, sessionId: string) {
     const previous = this.sessions.get(projectId, sessionId);
     if (
@@ -122,8 +133,14 @@ export class ChatService {
     await this.checkStorage(sessionId, dir, previous.location);
     return dir;
   }
-  async image(projectId: string, sessionId: string, ref: ImageRef) {
+  async image(
+    projectId: string,
+    sessionId: string,
+    ref: ImageRef,
+    agentId?: number,
+  ) {
     if (ref.kind === 'active') {
+      if (agentId !== undefined) throw new ModelFailure('invalid');
       const job = this.jobs.get(sessionId);
       if (this.closed || job?.projectId !== projectId || job.runId !== ref.id)
         throw new ModelFailure('invalid');
@@ -135,28 +152,41 @@ export class ChatService {
         type: 'chat-image',
         requestId: crypto.randomUUID(),
         dir,
+        ...(agentId !== undefined && { agentId }),
         ref,
       }),
     );
   }
-  async toolDetail(projectId: string, sessionId: string, request: ToolRequest) {
+  async toolDetail(
+    projectId: string,
+    sessionId: string,
+    request: ToolRequest,
+    agentId?: number,
+  ) {
     const dir = await this.historyDir(projectId, sessionId);
     return toolChunk.parse(
       await this.host.chat({
         type: 'chat-tool-detail',
         requestId: crypto.randomUUID(),
         dir,
+        ...(agentId !== undefined && { agentId }),
         request,
       }),
     );
   }
-  async older(projectId: string, sessionId: string, maxEntryId: number) {
+  async older(
+    projectId: string,
+    sessionId: string,
+    maxEntryId: number,
+    agentId?: number,
+  ) {
     const dir = await this.historyDir(projectId, sessionId);
     return chatPage.parse(
       await this.host.chat({
         type: 'chat-older',
         requestId: crypto.randomUUID(),
         dir,
+        ...(agentId !== undefined && { agentId }),
         maxEntryId,
       }),
     );
@@ -208,7 +238,7 @@ export class ChatService {
       throw new ModelFailure('invalid');
     // 首条消息可能还在准备模型或打开会话；只等待这一次运行就绪。
     const frozen =
-      operation.mode === 'withdraw'
+      operation.mode === 'withdraw' || operation.mode === 'agent'
         ? operation
         : this.freeze(projectId, operation);
     const targetId = await job.ready;
@@ -225,7 +255,11 @@ export class ChatService {
         targetId,
         operation: frozen,
       });
-      if (operation.mode !== 'withdraw' && operation.references)
+      if (
+        operation.mode !== 'withdraw' &&
+        operation.mode !== 'agent' &&
+        operation.references
+      )
         this.library?.recordCitations(
           projectId,
           sessionId,
@@ -257,6 +291,7 @@ export class ChatService {
     sessionId?: string | null,
     params?: Operation,
     waitFor?: string,
+    change?: ArchiveChange,
   ): Promise<ChatSnapshot> {
     if (this.closed || !this.projects.list().some((p) => p.id === projectId))
       throw new ModelFailure('invalid');
@@ -294,7 +329,10 @@ export class ChatService {
           truncated: false,
           active: {
             id: params.runId,
-            text: 'text' in params && !params.continueId ? params.text : '',
+            text:
+              'text' in params && !params.continueId && !params.target
+                ? params.text
+                : '',
             ...('images' in params &&
               params.images && { imageCount: params.images.length }),
             action: 'action' in params ? params.action : undefined,
@@ -333,6 +371,7 @@ export class ChatService {
       },
       params,
       view,
+      change,
     )
       .then(
         (result) => {
@@ -437,13 +476,28 @@ export class ChatService {
     const tools = resume
       ? this.library?.forRun(projectId, sessionId)
       : undefined;
-    const project = resume
-      ? {
-          agentKnowledge: tools?.agentKnowledge,
-          projectRoot: (await this.workspaces.resolve(projectId, sessionId))
-            .path,
-        }
-      : undefined;
+    const project =
+      resume && choice
+        ? {
+            agentKnowledge: tools?.agentKnowledge,
+            ...(await this.agentResources(projectId, choice.providerId)),
+            projectRoot: (await this.workspaces.resolve(projectId, sessionId))
+              .path,
+          }
+        : undefined;
+    if (
+      project &&
+      snapshot.agents?.some(
+        (agent) =>
+          agent.state === 'interrupted' &&
+          (!project.agentModels.includes(agent.modelId) ||
+            (agent.workspaceId &&
+              !project.agentWorktrees.some(
+                (tree) => tree.id === agent.workspaceId,
+              ))),
+      )
+    )
+      throw new ModelFailure('invalid');
     const provider =
       resume && choice
         ? await this.models.forChat(choice.providerId, choice.modelId)
@@ -477,12 +531,29 @@ export class ChatService {
     onIdleTimeout: () => void,
     params?: Operation,
     view?: ChatSnapshot,
+    change?: ArchiveChange,
   ): Promise<ChatSnapshot> {
     const dir = join(this.root, 'sessions', id);
     const requestId = crypto.randomUUID();
     const snapshot = previous
       ? await this.inspect(id, dir, previous, signal)
       : undefined;
+    if (change) {
+      if (
+        !snapshot?.agents?.some((row) => row.id === change.id) ||
+        snapshot.state === 'recovery'
+      )
+        throw new ModelFailure('invalid');
+      const value = await this.host.chat(
+        { type: 'chat-manage', requestId, dir, change },
+        signal,
+      );
+      return {
+        ...chatSnapshot.parse(value),
+        sessionId: id,
+        stopReason: snapshot.stopReason,
+      };
+    }
     if (snapshot && view) Object.assign(view, snapshot);
     if (!params) {
       if (!snapshot) throw new ModelFailure('invalid');
@@ -496,6 +567,8 @@ export class ChatService {
         if (frame.records) active.records = frame.records;
         if (frame.queued) active.queued = frame.queued;
         if (frame.context) active.context = frame.context;
+        if (frame.agents) active.agents = frame.agents;
+        if (frame.mainIdle !== undefined) active.mainIdle = frame.mainIdle;
         this.notify({
           projectId,
           sessionId: id,
@@ -555,7 +628,15 @@ export class ChatService {
       providerId,
       maxTurns,
       continueId,
+      target,
     } = params;
+    if (
+      target &&
+      (!snapshot?.agents?.some((row) => row.id === target) ||
+        snapshot.choice?.providerId !== providerId ||
+        snapshot.choice.modelId !== modelId)
+    )
+      throw new ModelFailure('invalid');
     if (
       continueId &&
       (!params.sessionId || snapshot?.continueId !== continueId)
@@ -574,6 +655,7 @@ export class ChatService {
     )
       throw new ModelFailure('invalid');
     signal.throwIfAborted();
+    const extra = await this.agentResources(projectId, providerId);
     const workspace = previous
       ? await this.workspaces.resolve(projectId, id)
       : await this.workspaces.createSession(
@@ -586,6 +668,7 @@ export class ChatService {
     const tools = this.library?.forRun(projectId, id);
     const project = {
       projectRoot: workspace.path,
+      ...extra,
       agentKnowledge: tools?.agentKnowledge,
     };
     try {
@@ -606,6 +689,7 @@ export class ChatService {
             images,
             maxTurns,
             continueId,
+            target,
           },
         },
         signal,
