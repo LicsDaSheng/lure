@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { SessionList } from '../../../shared/chat';
+import { measureSessionTitle, SessionTitle } from '../sessions/SessionTitle';
 import { FileIcon } from './FileIcon';
 import type { Group, Tab } from './tabs';
 
@@ -122,6 +123,7 @@ export function TabBar({
                 aria-selected={selected}
                 aria-controls="active-content"
                 tabIndex={selected ? 0 : -1}
+                onMouseEnter={file ? undefined : measureSessionTitle}
                 onClick={() => activate(tab)}
                 onDoubleClick={() => file && keep(tab.id)}
                 onKeyDown={(e) => {
@@ -159,7 +161,11 @@ export function TabBar({
                 ) : (
                   <MessageCircle size={14} aria-hidden="true" />
                 )}
-                <span>{label}</span>
+                {file ? (
+                  <span>{label}</span>
+                ) : (
+                  <SessionTitle>{label}</SessionTitle>
+                )}
                 {session && unread.has(session.id) && (
                   <i className="tab-unread" title="未读回复" />
                 )}

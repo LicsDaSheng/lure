@@ -33,6 +33,29 @@ async function expectColor(target: Locator, property: string, token: string) {
   );
 }
 
+async function expectTitleMarquee(button: Locator) {
+  const label = button.locator('.session-label');
+  await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+  await button.hover();
+  await expect(label).toHaveCSS('text-overflow', 'clip');
+  // 直接定位到动画末端，验证最后一个字恰好可见，不依赖实际播放时长。
+  const gap = await label.evaluate((el) => {
+    const text = el.firstElementChild;
+    const animation = text?.getAnimations()[0];
+    if (!text || !animation?.effect) throw Error('对话标题未滚动');
+    const { delay = 0, duration } = animation.effect.getComputedTiming();
+    animation.pause();
+    animation.currentTime = delay + Number(duration);
+    return (
+      text.getBoundingClientRect().right - el.getBoundingClientRect().right
+    );
+  });
+  expect(Math.abs(gap)).toBeLessThan(1);
+  await button.page().mouse.move(600, 100);
+  await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(label.locator('span')).toHaveCSS('transform', 'none');
+}
+
 async function enableDarkTheme(page: Page) {
   await page.getByRole('switch', { name: '深色模式' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -739,7 +762,8 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       expect(await page.evaluate(() => window.lure.chat.list())).toHaveLength(
         1,
       );
-      await input.fill('请写入并读取 note.txt');
+      const fileTask = '请写入并读取 note.txt，核对修改后的文件内容并总结结果';
+      await input.fill(fileTask);
       await input.press('Enter');
       const steps = page.getByRole('button', { name: /读取 1 个文件.*6 步/ });
       await steps.click();
@@ -811,11 +835,25 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         received[2]?.messages
           .filter((m) => m.role === 'user')
           .map((m) => m.content),
-      ).toEqual(['请写入并读取 note.txt']);
-      const second = sidebar.getByRole('button', {
-        name: '请写入并读取 note.txt',
-      });
+      ).toEqual([fileTask]);
+      const second = sidebar.getByRole('button', { name: fileTask });
       await expect(second).toHaveAttribute('aria-current', 'true');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await first.hover();
+      await expect(first.locator('.session-label > span')).toHaveCSS(
+        'animation-name',
+        'none',
+      );
+      await expectTitleMarquee(second);
+      const tab = page.getByRole('tab', { name: fileTask });
+      await expectTitleMarquee(tab);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await tab.hover();
+      await expect(tab.locator('.session-label')).toHaveCSS(
+        'text-overflow',
+        'ellipsis',
+      );
+      await page.emulateMedia({ reducedMotion: null });
       await first.click();
       await expect(
         page.getByText('来自 chat-a 的回答', { exact: true }),

@@ -14,6 +14,7 @@ import { useStore } from 'zustand';
 import type { SessionList } from '../../../shared/chat';
 import type { Project } from '../../../shared/projects';
 import type { ChatStore } from '../conversation/store';
+import { measureSessionTitle, SessionTitle } from '../sessions/SessionTitle';
 import { relativeTime, type Sidebar } from './sidebar';
 
 export function ProjectRow({
@@ -236,6 +237,7 @@ export function ProjectRow({
                       : undefined
                   }
                   disabled={busy}
+                  onMouseEnter={measureSessionTitle}
                   onClick={() => open(item.id)}
                 >
                   {label && (
@@ -261,7 +263,7 @@ export function ProjectRow({
                   {item.worktreePath && (
                     <GitFork size={14} aria-hidden="true" />
                   )}
-                  <span className="session-label">{item.title}</span>
+                  <SessionTitle>{item.title}</SessionTitle>
                   {item.updated !== undefined && (
                     <time
                       title={time}

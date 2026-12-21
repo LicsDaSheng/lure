@@ -110,7 +110,7 @@
   min-width: 0;
   gap: 7px;
 }
-.workbench-tab [role="tab"] span,
+.workbench-tab [role="tab"] > span,
 .trace-title {
   overflow: hidden;
   white-space: nowrap;
