@@ -20,6 +20,7 @@ import {
 } from '../../../shared/chat';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import { WorkspaceTools } from '../environment/WorkspaceTools';
 import { ReferenceChips } from '../library/References';
 import type { Position } from '../workbench/tabs';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
@@ -566,6 +567,15 @@ export function Conversation({
           running={!!run}
           provider={selected}
         >
+          <WorkspaceTools
+            key={`${sessionId}:${thread.workspace?.kind === 'existing' ? thread.workspace.id : thread.workspace?.kind}`}
+            project={welcome.project}
+            sessionId={thread.unsaved ? null : sessionId}
+            workspace={thread.workspace}
+            input={input}
+            draft={draft}
+            change={(draft) => chat.patch(projectId, { draft })}
+          />
           {selected && snapshot && (
             <ContextStatus
               key={sessionId}
@@ -655,6 +665,7 @@ export function Conversation({
             }
             onKeyDown={(event) => {
               if (
+                !event.defaultPrevented &&
                 event.key === 'Enter' &&
                 !event.shiftKey &&
                 !event.nativeEvent.isComposing &&

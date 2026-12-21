@@ -126,6 +126,17 @@ function Preview({ keep }: { keep: () => void }) {
   ) : null;
 }
 
+test('远程预览被截断时提示范围，重新读取到完整内容后清除提示', async () => {
+  const files = bridge();
+  files.read.mockResolvedValueOnce({ text: '部分内容', partial: true });
+  render(<Preview keep={vi.fn()} />);
+  await screen.findByText('部分内容');
+  expect(screen.getByText(/仅预览前 64 KiB/)).toBeDefined();
+  fireEvent.click(button('重新读取文件'));
+  await screen.findByRole('heading', { name: '示例' });
+  expect(screen.queryByText(/仅预览前 64 KiB/)).toBeNull();
+});
+
 test('读取失败可刷新，失效请求不能覆盖新版本，收起最后一个文件视图释放监听', async () => {
   const files = bridge();
   const stop = vi.fn();

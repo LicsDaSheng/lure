@@ -40,7 +40,10 @@ export const fileListing = z.strictObject({
   truncated: z.boolean(),
 });
 export const fileContent = z.union([
-  z.strictObject({ text: z.string().max(1024 * 1024) }),
+  z.strictObject({
+    text: z.string().max(1024 * 1024),
+    partial: z.boolean().optional(),
+  }),
   z.strictObject({ reason: z.enum(['large', 'binary']) }),
 ]);
 export type FileRequest = z.infer<typeof fileRequest>;

@@ -4,6 +4,7 @@ import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import type { Project } from '../../../shared/projects';
 import type { ChatStore } from '../conversation/store';
+import { Machines } from '../environment/Machines';
 import type { LibraryNavigation } from '../library/Library';
 import { useTools } from '../workbench/RightSidebar';
 import type { Tabs } from '../workbench/tabs';
@@ -45,6 +46,7 @@ export function Workspace({
   const [listError, setListError] = useState(false);
   const reload = useRef<() => void>(() => {});
   const [adding, setAdding] = useState(false);
+  const [machines, setMachines] = useState(false);
   const [addError, setAddError] = useState('');
   useEffect(() => {
     if (loadingConfiguration) return;
@@ -96,6 +98,17 @@ export function Workspace({
     tabs.drop(id);
     if (selected === id) select(undefined);
   }
+  function addedProject(added: Project, startBlank = false) {
+    setProjects((list) => [
+      added,
+      ...(list ?? []).filter((item) => item.id !== added.id),
+    ]);
+    // 重新选择已归档目录时，原项目的对话也会重新出现在列表中。
+    void chat.refresh();
+    if (startBlank) startChat(added.id);
+    else selectProject(added.id);
+    if (listError) reload.current();
+  }
   async function addProject(startBlank = false) {
     if (adding) return;
     setAdding(true);
@@ -103,15 +116,7 @@ export function Workspace({
     try {
       const added = await window.lure.projects.open();
       if (!added) return;
-      setProjects((list) => [
-        added,
-        ...(list ?? []).filter((item) => item.id !== added.id),
-      ]);
-      // 重新选择已归档目录时，原项目的对话也会重新出现在列表中。
-      void chat.refresh();
-      if (startBlank) startChat(added.id);
-      else selectProject(added.id);
-      if (listError) reload.current();
+      addedProject(added, startBlank);
     } catch (error) {
       setAddError(
         error instanceof Error && error.message === 'unavailable'
@@ -131,6 +136,9 @@ export function Workspace({
       data-collapsed={sidebar.collapsed}
       style={{ '--sidebar-width': `${sidebar.width}px` } as CSSProperties}
     >
+      {machines && (
+        <Machines select={addedProject} close={() => setMachines(false)} />
+      )}
       <ProjectSidebar
         {...{
           chat,
@@ -148,6 +156,7 @@ export function Workspace({
           onArchived,
           openSession,
         }}
+        openMachines={() => setMachines(true)}
         addProject={() => void addProject()}
         reload={() => reload.current()}
         openKnowledge={() => library.current?.openKnowledge()}
@@ -185,7 +194,7 @@ export function Workspace({
                     ? '添加项目以开始'
                     : '选择一个项目'}
                 </h2>
-                <p>可在左侧选中已有项目，或添加本地项目目录。</p>
+                <p>可在左侧选中已有项目，或添加本地、SSH 远程项目。</p>
               </div>
             </>
           )}

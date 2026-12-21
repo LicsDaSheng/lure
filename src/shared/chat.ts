@@ -11,6 +11,7 @@ import {
   editChanges,
   nestedPage,
 } from '../../plugins/tools/contract';
+import { mcpProgram, sshMachine } from './environment';
 import { reference } from './library';
 import { modelId, providerId, providerKind } from './models';
 import { workspaceChoice } from './projects';
@@ -303,6 +304,8 @@ export const projectContext = z.strictObject({
   agentWorktrees: z
     .array(z.strictObject({ id: z.uuid(), path: z.string().min(1) }))
     .optional(),
+  machine: sshMachine.optional(),
+  mcp: mcpProgram.optional(),
   agentKnowledge: z.boolean().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;

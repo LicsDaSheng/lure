@@ -40,7 +40,8 @@ export async function git(cwd: string, ...args: string[]) {
   return stdout;
 }
 
-async function repositoryName(cwd: string) {
+type GitCommand = typeof git;
+async function repositoryName(cwd: string, git: GitCommand) {
   // 只取 origin 的最后一个路径段，不把 URL、凭据或查询参数传给渲染进程。
   const origin = (
     await git(cwd, 'config', '--default', '', '--get', 'remote.origin.url')
@@ -111,7 +112,11 @@ export function parseGitStatus(output: string, name: string): GitStatus {
   };
 }
 
-export async function readGitStatus(cwd: string): Promise<GitStatus> {
+const localGit = git;
+export async function readGitStatus(
+  cwd: string,
+  git: GitCommand = localGit,
+): Promise<GitStatus> {
   try {
     const output = await git(
       cwd,
@@ -122,7 +127,7 @@ export async function readGitStatus(cwd: string): Promise<GitStatus> {
       '--untracked-files=all',
       '--renames',
     );
-    return parseGitStatus(output, await repositoryName(cwd));
+    return parseGitStatus(output, await repositoryName(cwd, git));
   } catch (error) {
     if (
       error instanceof Error &&

@@ -47,7 +47,7 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
     );
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(11);
+    ).toHaveLength(12);
   } finally {
     reopened.close();
   }
@@ -147,7 +147,7 @@ test('008 升级失败回滚，重开 011 默认启用全局检索，不从旧�
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(12,0)');
+  db.exec('INSERT INTO schema_migrations VALUES(13,0)');
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });
@@ -178,6 +178,7 @@ test('从初版库原地升级，旧会话绑定项目本地工作区', async ()
         .all()
         .map((row) => row.name),
     ).toEqual([
+      'machines',
       'material_heads',
       'material_operations',
       'material_scopes',

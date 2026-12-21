@@ -17,6 +17,7 @@ import {
   sendChat,
 } from './chat';
 import { codex } from './codex';
+import { EnvironmentManager } from './environment/manager';
 import { NoteClient } from './notes';
 import { probe } from './runtime';
 
@@ -33,6 +34,11 @@ async function start() {
   if (!path) throw Error('缺少验证目录');
   const { calls, text } = await probe(path);
   if (calls !== 1 || text !== '离线验证成功') throw Error('历史验证失败');
+  const environments = new EnvironmentManager(process.argv[3] ?? path, {
+    force: process.env.LURE_LOCAL_PI_ENV === '1',
+    daemons: process.argv[4],
+  });
+  const requests = new Map<string, AbortController>();
   const notes = new NoteClient((message) => port.postMessage(message));
   const oauth = codex((reply) => port.postMessage(reply));
   const jobs = new Map<
@@ -45,15 +51,30 @@ async function start() {
     const parsed = workerCommand.safeParse(data);
     if (!parsed.success || closing) return;
     const cmd = parsed.data;
+    if (cmd.type === 'environment-cancel')
+      return requests.get(cmd.requestId)?.abort();
+    if (cmd.type === 'environment') {
+      const { requestId, job } = cmd;
+      const cancel = new AbortController();
+      requests.set(requestId, cancel);
+      const reply = (value?: unknown) => {
+        requests.delete(requestId);
+        if (!closing && !cancel.signal.aborted)
+          port.postMessage({ type: 'environment-result', requestId, value });
+      };
+      void environments.execute(job, cancel.signal).then(reply, () => reply());
+      return;
+    }
     if (cmd.type === 'note-result')
       return notes.receive(cmd.requestId, cmd.result);
     if (cmd.type === 'close') {
       closing = true;
       oauth.close();
+      for (const controller of requests.values()) controller.abort();
       for (const job of jobs.values()) job.cancel.abort();
-      void Promise.allSettled([...jobs.values()].map((job) => job.done)).then(
-        () => process.exit(0),
-      );
+      void Promise.allSettled([...jobs.values()].map((job) => job.done))
+        .then(() => environments.close())
+        .finally(() => process.exit(0));
     } else if (cmd.type === 'proxy-apply') {
       let ok = false;
       try {
@@ -149,6 +170,7 @@ async function start() {
             onReady,
             activity,
             notes.forRun(requestId),
+            environments,
           );
         return sendChat(
           dir,
@@ -160,6 +182,7 @@ async function start() {
           onReady,
           activity,
           notes.forRun(requestId),
+          environments,
         );
       };
       const run = async () => {

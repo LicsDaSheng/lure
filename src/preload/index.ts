@@ -7,6 +7,7 @@ import {
   modelEvents,
 } from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
+import { environmentResult } from '../shared/environment';
 import { subscribe } from '../shared/events';
 import { fileContent, fileListing } from '../shared/files';
 import {
@@ -90,6 +91,8 @@ const api: Bridge = {
       };
     },
   },
+  environment: async (params) =>
+    environmentResult.parse(await invoke('environment.run', params)),
   library: {
     subscribe(fn) {
       const listener = () => fn();

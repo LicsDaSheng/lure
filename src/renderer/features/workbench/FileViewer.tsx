@@ -58,7 +58,11 @@ export function FileViewer({
       <header className="file-heading">
         <FileIcon path={tab.path} />
         <strong title={tab.path}>{tab.path}</strong>
-        <span>只读</span>
+        <span>
+          {value && 'text' in value && value.partial
+            ? '只读 · 仅预览前 64 KiB'
+            : '只读'}
+        </span>
         {tab.preview && (
           <button type="button" onClick={keep} title="保留标签">
             <Check size={14} />

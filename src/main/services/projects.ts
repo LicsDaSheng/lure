@@ -31,7 +31,11 @@ export class ProjectService {
   async gitStatus(projectId: string) {
     if (this.closed) throw new ProjectFailure('unavailable');
     const project = this.repository.list().find((p) => p.id === projectId);
-    if (!project || (await realpath(project.path)) !== project.path)
+    if (
+      !project ||
+      project.machine ||
+      (await realpath(project.path)) !== project.path
+    )
       throw new ProjectFailure('unavailable');
     return readGitStatus(project.path);
   }

@@ -75,7 +75,13 @@ for (const file of files) {
       const valid = id.startsWith('.')
         ? [scope, 'shared'].includes(dest) ||
           (scope === 'renderer' && id.endsWith('/assets/logo.svg'))
-        : conversationRpc ||
+        : (file === 'src/renderer/features/environment/Terminal.tsx' &&
+            [
+              '@xterm/xterm',
+              '@xterm/addon-fit',
+              '@xterm/xterm/css/xterm.css',
+            ].includes(id)) ||
+          conversationRpc ||
           (scope === 'renderer' && id === '@tanstack/react-virtual') ||
           (scope === 'main' && id === '@parcel/watcher') ||
           allowed[scope].includes(id.split('/')[0]) ||

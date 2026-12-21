@@ -1,5 +1,5 @@
 import type { LiveState } from '@earendil-works/pi-durable';
-import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
+import type { ExecutionEnv } from '@earendil-works/pi-durable/env';
 
 // 每次发送/恢复独立跟踪；不把 inbox、心跳、重复快照当作执行进展。
 export class RunActivity {
@@ -62,23 +62,17 @@ export class RunActivity {
   }
 }
 
-export class ProjectEnv extends NodeExecutionEnv {
-  constructor(
-    cwd: string,
-    private activity?: RunActivity,
-  ) {
-    super({
-      cwd,
-      shellPath: process.platform === 'win32' ? undefined : process.env.SHELL,
-    });
-  }
-
-  override async exec(...args: Parameters<NodeExecutionEnv['exec']>) {
-    const done = this.activity?.shell(args[1]?.timeout);
+// 仅装饰本次运行持有的实例；不能更改共享连接或另一个会话的时钟。
+export function trackCommands(env: ExecutionEnv, activity?: RunActivity) {
+  if (!activity) return env;
+  const execute = env.exec.bind(env);
+  env.exec = async (...args) => {
+    const done = activity.shell(args[1]?.timeout);
     try {
-      return await super.exec(...args);
+      return await execute(...args);
     } finally {
-      done?.();
+      done();
     }
-  }
+  };
+  return env;
 }

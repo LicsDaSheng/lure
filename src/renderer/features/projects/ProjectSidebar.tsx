@@ -6,6 +6,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Search,
+  Server,
   Settings,
   SlidersHorizontal,
   X,
@@ -29,6 +30,7 @@ export function ProjectSidebar({
   addError,
   listError,
   addProject,
+  openMachines,
   reload,
   status,
   retryAgent,
@@ -47,6 +49,7 @@ export function ProjectSidebar({
   addError: string;
   listError: boolean;
   addProject: () => void;
+  openMachines: () => void;
   reload: () => void;
   status: string;
   retryAgent: () => void;
@@ -158,6 +161,15 @@ export function ProjectSidebar({
         <div className="workspace-projects-body">
           <div className="workspace-projects-heading">
             <h2>项目</h2>
+            <button
+              type="button"
+              aria-label="SSH 机器"
+              title="SSH 机器 · 添加远程项目"
+              onClick={openMachines}
+              disabled={loadingConfiguration}
+            >
+              <Server size={16} />
+            </button>
             <button
               type="button"
               aria-label="搜索"

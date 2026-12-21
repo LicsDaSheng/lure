@@ -6,8 +6,13 @@ import { codemode } from './codemode';
 import { type NoteAccess, noteTools } from './notes';
 
 // Registry 与 root.configure 共用同一批注册项。
-export function projectTools(project?: ProjectContext, notes?: NoteAccess) {
+export function projectTools(
+  project?: ProjectContext,
+  notes?: NoteAccess,
+  mcp?: Extension,
+) {
   const extensions: Extension[] = project ? [CodingTools] : [];
+  if (mcp) extensions.push(mcp);
   const knowledge = !!(project?.agentKnowledge && notes);
   if (project && notes)
     extensions.push({ name: 'lure.notes', tools: noteTools(notes, knowledge) });

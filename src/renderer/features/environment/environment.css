@@ -1,0 +1,167 @@
+.env-panel {
+  margin: auto;
+  width: min(460px, 94vw);
+  max-height: 86vh;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: var(--foreground);
+  background: var(--popover);
+  box-shadow: var(--popover-shadow);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.env-panel::backdrop {
+  background: color-mix(in srgb, var(--heading) 22%, transparent);
+}
+.env-panel[data-wide="true"] {
+  width: min(900px, 94vw);
+}
+.env-panel header,
+.env-actions,
+.env-panel nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.env-panel header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 15px;
+}
+.env-panel :is(fieldset, form) {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.env-panel label {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.env-panel :is(input, textarea) {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  color: var(--foreground);
+  background: var(--input);
+}
+.env-panel button,
+.env-toggle {
+  padding: 4px 8px;
+  border-radius: 7px;
+  gap: 5px;
+}
+.env-files {
+  display: grid;
+  grid-template-columns: minmax(160px, 32%) 1fr;
+  gap: 16px;
+  height: min(540px, 65vh);
+}
+.env-files > * {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+}
+.env-files section {
+  padding: 12px;
+  background: var(--background);
+  border-radius: 10px;
+}
+.env-files pre {
+  overflow: auto;
+  font:
+    12px / 1.6 ui-monospace,
+    monospace;
+  user-select: text;
+}
+.env-files .env-list {
+  overflow: auto;
+  min-height: 0;
+}
+.env-list button,
+.env-suggestions button {
+  text-align: left;
+  width: 100%;
+}
+.env-list button svg,
+.env-suggestions button svg {
+  flex: none;
+}
+.env-panel .env-terminal {
+  height: min(520px, 62vh);
+  min-height: 150px;
+  padding: 10px;
+  background: var(--env-shell);
+  border-radius: 10px;
+  margin-top: 10px;
+}
+.env-panel .env-terminal .xterm {
+  height: 100%;
+}
+.env-panel .env-port {
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  border-top: 1px solid var(--divider);
+  padding-top: 14px;
+}
+.env-suggestions {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: min(430px, 100%);
+  padding: 6px;
+  z-index: 5;
+  color: var(--foreground);
+  background: var(--popover);
+  box-shadow: var(--popover-shadow);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  white-space: normal;
+}
+.env-suggestions button {
+  padding: 5px 10px;
+  border-radius: 6px;
+}
+.env-toggle {
+  min-height: 26px;
+  padding: 4px;
+}
+.env-panel button:hover,
+.env-toggle:hover {
+  background: var(--hover);
+}
+.env-panel button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--primary);
+}
+.env-panel .env-primary {
+  color: var(--primary-foreground);
+  background: var(--primary);
+  justify-content: center;
+  margin-left: auto;
+  padding-inline: 14px;
+}
+.env-panel .env-primary:hover {
+  background: var(--primary-hover);
+}
+.env-panel [role="alert"],
+.env-panel [role="status"] {
+  margin-top: 10px;
+}
+.env-machine {
+  color: var(--primary);
+  font-size: 11px;
+  margin-left: 6px;
+}
+.env-suggestions button[aria-selected="true"] {
+  color: var(--primary);
+  background: var(--selected);
+}

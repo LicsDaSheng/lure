@@ -53,6 +53,8 @@ import {
   finishCompactions,
   liveContext,
 } from './context';
+import type { EnvironmentManager } from './environment/manager';
+import { openMcp } from './environment/mcp';
 import { userImage, userSummary, withImages } from './images';
 import type { NoteAccess } from './notes';
 import { projectTools } from './project-tools';
@@ -625,8 +627,21 @@ async function openRun(
   activity?: RunActivity,
   notes?: NoteAccess,
   resuming = false,
+  environments?: EnvironmentManager,
+  signal?: AbortSignal,
 ) {
-  const plan = projectTools(project, notes);
+  if (project?.machine && !environments) throw Error('远程连接不可用');
+  const mcp =
+    project?.mcp && environments
+      ? await openMcp(
+          environments.connection(project.machine),
+          project.projectRoot,
+          project.mcp,
+          signal,
+        )
+      : undefined;
+  const plan = projectTools(project, notes, mcp?.extension);
+  const dispose = () => plan.close().finally(() => mcp?.close());
   try {
     const harness = await openHarness(
       dir,
@@ -637,14 +652,15 @@ async function openRun(
       resuming,
       activity,
       plan,
+      environments,
     );
     return {
       harness,
       tools: plan.tools,
-      close: () => harness.close(ctx).finally(plan.close),
+      close: () => harness.close(ctx).finally(dispose),
     };
   } catch (error) {
-    await plan.close();
+    await dispose();
     throw error;
   }
 }
@@ -661,6 +677,7 @@ export async function recoverChat(
   onReady?: (queue: QueueHandler) => void,
   activity?: RunActivity,
   notes?: NoteAccess,
+  environments?: EnvironmentManager,
 ) {
   const snapshot = await readChat(dir);
   if (snapshot.recoveryId !== recoveryId) throw Error('恢复状态已变化');
@@ -682,6 +699,8 @@ export async function recoverChat(
     activity,
     notes,
     action === 'resume',
+    environments,
+    signal,
   );
   const runtime = new SessionRuntime(harness, progress, activity);
   try {
@@ -825,6 +844,7 @@ export async function sendChat(
   onReady?: (queue: QueueHandler) => void,
   activity?: RunActivity,
   notes?: NoteAccess,
+  environments?: EnvironmentManager,
 ) {
   const source = chatModels(input, project?.agentModels);
   const { harness, tools, close } = await openRun(
@@ -834,6 +854,9 @@ export async function sendChat(
     project,
     activity,
     notes,
+    false,
+    environments,
+    signal,
   );
   const runtime = new SessionRuntime(harness, progress, activity);
   try {

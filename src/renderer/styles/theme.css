@@ -1,4 +1,5 @@
 :root {
+  --env-shell: #000000;
   color-scheme: light;
 
   --background: #f5f5fa;
@@ -71,6 +72,7 @@
 }
 
 :root[data-theme="dark"] {
+  --env-shell: #000000;
   color-scheme: dark;
 
   --background: #111112;

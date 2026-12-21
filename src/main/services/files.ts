@@ -143,7 +143,7 @@ export class FileService {
       return null;
     }
     const scope = () =>
-      this.workspaces.existing(input.projectId, input.workspaceId);
+      this.workspaces.fileScope(input.projectId, input.workspaceId);
     if (input.action === 'watch') {
       const previous = this.stop();
       const owner: NonNullable<typeof this.current> = { token: input.token };
@@ -155,6 +155,8 @@ export class FileService {
           previous,
         ]);
         if (this.current !== owner) return null;
+        // 本地监听器不能监听 SSH 路径；界面保留手动刷新和窗口聚焦刷新。
+        if (workspace.remote) throw new WorkspaceFailure();
         const subscription = await watcher.subscribe(
           workspace.path,
           () => {
@@ -175,7 +177,27 @@ export class FileService {
       return null;
     }
     const revision = input.action === 'search' ? ++this.search : 0;
-    const { path } = await scope();
+    const { path, remote } = await scope();
+    if (remote) {
+      if (input.action === 'read') {
+        const { text, partial } = await remote.read(input.path);
+        if (text === undefined) throw new WorkspaceFailure();
+        return { text, partial } satisfies FileContent;
+      }
+      const { entries, partial } =
+        input.action === 'search'
+          ? await remote.search(input.query)
+          : await remote.list(input.path);
+      if (!entries) throw new WorkspaceFailure();
+      return {
+        entries: entries.filter(
+          (entry) =>
+            (input.action !== 'search' || !entry.directory) &&
+            relativeFile.safeParse(entry.path).success,
+        ),
+        truncated: !!partial,
+      } satisfies FileListing;
+    }
     if (input.action === 'read') return read(path, input.path);
     if (input.action === 'search')
       return listing(path, '', input.query, () => revision !== this.search);

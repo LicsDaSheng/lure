@@ -182,10 +182,14 @@ export function ProjectStatus({
           title={current?.path ?? project.path}
         >
           <Folder size={14} aria-hidden="true" />
-          <span>{project.name}</span>
+          <span>
+            {project.name}
+            {project.machine && ` · ${project.machine.name}`}
+          </span>
         </span>
         {picker && (
           <WorkspacePicker
+            remote={!!project.machine}
             projectId={project.id}
             branch={repo?.branch}
             choice={workspace}
