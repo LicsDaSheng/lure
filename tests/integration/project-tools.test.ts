@@ -67,7 +67,7 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
       prompt: {
         contextChars: expect.any(Number),
         projectChars: expect.any(Number),
-        toolsAdded: 5,
+        toolsAdded: 6,
       },
     });
     expect(calls[1]?.prompt?.contextChars).toBeGreaterThan(
@@ -151,6 +151,7 @@ test('默认注册项目工具，并行读改写不同文件；实时和只读�
     'codemode',
     'edit',
     'read',
+    'subagent',
     'write',
   ]);
   expect(result.messages).toMatchObject([

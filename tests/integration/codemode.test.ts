@@ -56,6 +56,7 @@ test('实际 QuickJS 编排当前项目工具，网关只收到脚本输出', as
     'codemode',
     'edit',
     'read',
+    'subagent',
     'write',
   ]);
   const tool = result.messages.find((m) => m.role === 'tool');

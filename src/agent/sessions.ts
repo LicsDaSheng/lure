@@ -7,6 +7,7 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { agentTasks } from '../../plugins/subagents/worker';
 import type { ProjectContext } from '../shared/chat';
 import { ProjectEnv, type RunActivity } from './activity';
 import { offline } from './models';
@@ -50,6 +51,7 @@ export async function openHarness(
   const db = await storage(dir, existing);
   try {
     const registry = createRegistry();
+    registry.install(agentTasks);
     const access = !readOnly && project;
     if (access && plan) {
       for (const extension of plan.extensions) registry.install(extension);
@@ -57,11 +59,7 @@ export async function openHarness(
     if (!readOnly) {
       registry.install({
         name: 'lure.project-context',
-        sections: projectContextSections(
-          project?.projectRoot,
-          plan?.knowledge,
-          plan?.codemode,
-        ),
+        sections: projectContextSections(project?.projectRoot),
       });
     }
     return await Harness.open(
@@ -70,7 +68,15 @@ export async function openHarness(
         models: source.models,
         registry,
         env: access
-          ? () => new ProjectEnv(access.projectRoot, activity)
+          ? ({ cwd }) => {
+              if (
+                cwd &&
+                cwd !== access.projectRoot &&
+                !access.agentWorktrees?.some((tree) => tree.path === cwd)
+              )
+                throw Error('工作区不可用');
+              return new ProjectEnv(cwd ?? access.projectRoot, activity);
+            }
           : undefined,
         readOnly,
         settings: {

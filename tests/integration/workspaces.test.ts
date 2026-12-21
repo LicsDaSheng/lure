@@ -109,6 +109,9 @@ test('独立 checkout 使用已提交的基准分支，保留项目子目录；�
     );
     expect(readFileSync(join(second.path, 'file'), 'utf8')).toBe('head');
     expect(second.id).not.toBe(workspace.id);
+    expect(await api.forAgents(projectId)).toEqual(
+      [second, workspace].map(({ id, path }) => ({ id, path })),
+    );
     expect((await api.options(projectId)).worktrees).toEqual([
       second,
       workspace,
@@ -149,6 +152,7 @@ test('独立 checkout 使用已提交的基准分支，保留项目子目录；�
     const checkout = dirname(workspace.path);
     renameSync(checkout, `${checkout}.moved`);
     symlinkSync(folder, checkout, 'dir');
+    expect(await reopened.forAgents(projectId)).toEqual([]);
     await expect(reopened.resolve(projectId, sessionId)).rejects.toThrow(
       WorkspaceFailure,
     );

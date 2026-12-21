@@ -133,6 +133,7 @@ export class ConversationModel {
       previous?.imageCount !== run?.imageCount ||
       previous?.action !== run?.action ||
       previous?.stopping !== run?.stopping ||
+      previous?.mainIdle !== run?.mainIdle ||
       !!previous?.partial !== !!run?.partial ||
       previous?.thought?.id !== run?.thought?.id ||
       previous?.thought?.streaming !== run?.thought?.streaming;
@@ -211,7 +212,7 @@ export class ConversationModel {
           turns,
           answering,
           executing,
-          running: !!run,
+          running: !!run && !run.mainIdle,
           stopping: run?.stopping,
           action: run?.action,
           thinking:

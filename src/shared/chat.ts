@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import {
+  agentControl,
+  agentId,
+  agentInfo,
+  sender,
+} from '../../plugins/subagents/contract';
+import {
   detailRef,
   editChanges,
   nestedPage,
@@ -139,10 +145,14 @@ export type SessionList = z.infer<typeof sessionList>;
 export const sessionTarget = z.uuid().nullable().optional();
 const continueId = z.string().min(1).max(128).optional();
 const executionOptions = {
+  target: agentId.optional(),
   maxTurns: z.int().positive().optional(),
   continueId,
 };
-export type ExecutionOptions = Pick<SendInput, 'maxTurns' | 'continueId'>;
+export type ExecutionOptions = Pick<
+  SendInput,
+  'maxTurns' | 'continueId' | 'target'
+>;
 export const sendInput = chatChoice
   .extend({
     sessionId: sessionTarget,
@@ -153,7 +163,15 @@ export const sendInput = chatChoice
     ...executionOptions,
   })
   .refine(validInput)
-  .refine((input) => !input.workspace || input.sessionId === null);
+  .refine((input) => !input.workspace || input.sessionId === null)
+  .refine(
+    (input) =>
+      !input.target ||
+      (!!input.sessionId &&
+        !input.images &&
+        !input.references &&
+        !input.continueId),
+  );
 export type SendInput = z.infer<typeof sendInput>;
 const mode = z.enum(['steer', 'followUp']);
 const queuedMessage = z
@@ -175,7 +193,7 @@ export const queueInput = z.strictObject({
   projectId: z.uuid(),
   sessionId: z.uuid(),
   runId: z.uuid(),
-  operation: queueOperation,
+  operation: queueOperation.or(agentControl),
 });
 export type QueueInput = z.infer<typeof queueInput>;
 // 每次模型回复只在首条正文或工具记录上标注一次。指令只传分区大小，不传正文。
@@ -195,6 +213,7 @@ export const toolRecord = z.strictObject({
   id: z.string(),
   modelCall: modelCall.optional(),
   role: z.literal('tool'),
+  agent: sender.optional(),
   name: z.string().min(1).max(256),
   path: z.string().max(512),
   status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),
@@ -249,6 +268,7 @@ export const chatMessage = z.union([
   z.strictObject({
     id: z.string(),
     role: z.enum(['user', 'assistant']),
+    sender: sender.optional(),
     text: z.string(),
     imageCount,
     modelId: z.string().optional(),
@@ -263,6 +283,8 @@ const contextUsage = z.strictObject({
 });
 export type ContextUsage = z.infer<typeof contextUsage>;
 export const chatProgress = z.strictObject({
+  agents: z.array(agentInfo).optional(),
+  mainIdle: z.boolean().optional(),
   partial: z.string(),
   context: contextUsage.optional(),
   // 增量帧省略表示不变，null 清除当前思考（提交后由 records 接替）。
@@ -273,6 +295,11 @@ export const chatProgress = z.strictObject({
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({
   projectRoot: z.string().min(1),
+  // 由主进程提供可用资源，渲染层仅提交主对话的选择。
+  agentModels: z.array(modelId).optional(),
+  agentWorktrees: z
+    .array(z.strictObject({ id: z.uuid(), path: z.string().min(1) }))
+    .optional(),
   agentKnowledge: z.boolean().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;
@@ -303,6 +330,7 @@ export const interruption = z.enum([
 export type Interruption = z.infer<typeof interruption>;
 export const stopReason = z.union([stopRequest, interruption]);
 export const chatSnapshot = chatPage.extend({
+  agents: z.array(agentInfo).optional(),
   context: contextUsage.optional(),
   compactResult: z.enum(['done', 'skipped', 'failed', 'aborted']).optional(),
   stopReason: stopReason.optional(),

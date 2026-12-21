@@ -58,6 +58,7 @@ const chatBridge = (): Bridge['chat'] => ({
   image: vi.fn(),
   recover: vi.fn(),
   compact: vi.fn(),
+  manage: vi.fn(),
   send: vi.fn(),
   queue: vi.fn(),
   levels: async () => ({ levels: [] }),

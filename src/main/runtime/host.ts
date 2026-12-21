@@ -29,6 +29,7 @@ type ChatRequest = Extract<
       | 'chat-queue'
       | 'chat-recover'
       | 'chat-history'
+      | 'chat-manage'
       | 'chat-older'
       | 'chat-tool-detail'
       | 'chat-image'
@@ -375,6 +376,8 @@ export class Host {
               partial,
               ...(frame.thought !== undefined && { thought: frame.thought }),
               ...(frame.records && { records: frame.records }),
+              ...(frame.agents && { agents: frame.agents }),
+              ...(frame.mainIdle !== undefined && { mainIdle: frame.mainIdle }),
               ...(frame.queued && { queued: frame.queued }),
               ...(frame.context && { context: frame.context }),
             });

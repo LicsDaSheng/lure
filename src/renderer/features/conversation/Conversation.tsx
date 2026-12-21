@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useStore } from 'zustand';
+import { AgentBar } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import {
   type ChatChoice,
@@ -28,6 +29,7 @@ import { MessageQueue } from './MessageQueue';
 import { ModelPicker, modelGroups } from './ModelPicker';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
+import { SubagentView } from './SubagentView';
 import { type ChatStore, emptyThread, stopMessages } from './store';
 import { Timeline } from './Timeline';
 import { atBottom } from './useConversationNavigator';
@@ -89,6 +91,13 @@ export function Conversation({
   const { draft, attachments, model, snapshot, error, choice, sessionId } =
     thread;
   const { run } = model;
+  const agents = run?.agents ?? snapshot?.agents ?? [];
+  const selectedAgent = agents.find((a) => a.id === thread.agentId);
+  const openAgent = useCallback(
+    (id: number) =>
+      chat.patch(projectId, { agentId: id === 1 ? undefined : id }),
+    [projectId, chat],
+  );
   const loadImage = useCallback(
     async (ref: ImageRef) => {
       if (!sessionId) throw Error('会话不存在');
@@ -208,14 +217,15 @@ export function Conversation({
   }, [chat, projectId]);
   useEffect(() => {
     const box = log.current;
-    if (!box || typeof ResizeObserver === 'undefined') return;
+    if (selectedAgent?.id || !box || typeof ResizeObserver === 'undefined')
+      return;
     const observer = new ResizeObserver(() => {
       if (follow.current) box.scrollTop = box.scrollHeight;
     });
     observer.observe(box);
     if (box.firstElementChild) observer.observe(box.firstElementChild);
     return () => observer.disconnect();
-  }, []);
+  }, [selectedAgent?.id]);
   useLayoutEffect(() => {
     const id = thread.sourceMessage;
     if (!id) return;
@@ -280,8 +290,23 @@ export function Conversation({
       : thread.olderStatus === 'failed'
         ? '加载失败，点击重试'
         : '加载更早的消息';
+  if (selectedAgent && sessionId)
+    return (
+      <SubagentView
+        key={`${sessionId}:${selectedAgent.id}`}
+        agent={selectedAgent}
+        chat={chat}
+        sessionId={sessionId}
+        projectId={projectId}
+        detail={detail}
+        ready={ready}
+        open={openAgent}
+      />
+    );
+  const collaborative = !!run && agents.some((row) => row.state === 'working');
   return (
     <ConversationViews
+      openAgent={openAgent}
       model={model}
       loadDetail={loadDetail}
       loadImage={loadImage}
@@ -446,7 +471,8 @@ export function Conversation({
               disabled={!snapshot.choice || !snapshot.recoveryId}
               onClick={() => void chat.recover(projectId, 'resume')}
             >
-              恢复任务{snapshot.choice ? `（${snapshot.choice.modelId}）` : ''}
+              恢复任务
+              {snapshot.choice ? `（${snapshot.choice.modelId}）` : ''}
             </button>
             <button
               type="button"
@@ -550,6 +576,12 @@ export function Conversation({
               : '当前模型不支持图片输入，请切换至支持视觉的模型。'}
           </p>
         )}
+        {collaborative && run.mainIdle && !run.stopping && (
+          <p className="chat-hint" role="status">
+            子代理在后台运行，可继续向主对话发送消息。
+          </p>
+        )}
+        {!!agents.length && <AgentBar agents={agents} open={openAgent} />}
         <form
           className="chat-composer"
           onSubmit={(event) => {
@@ -573,7 +605,9 @@ export function Conversation({
               !run.stopping &&
               run.action !== 'discard' &&
               run.action !== 'compact'
-                ? `Enter 补充当前任务，${shortcut} 后续执行`
+                ? run.mainIdle
+                  ? '继续主对话'
+                  : `Enter 补充当前任务，${shortcut} 后续执行`
                 : thread.references?.length
                   ? '你想让 Lure 根据引用的资料做什么？'
                   : isBlank
@@ -610,16 +644,42 @@ export function Conversation({
               recovery={snapshot?.state === 'recovery'}
               disabled={!!run || !catalog || !snapshot || !groups.length}
               change={(choice) =>
-                chat.patch(projectId, { choice, error: undefined })
+                chat.patch(projectId, {
+                  choice,
+                  error: undefined,
+                })
               }
             />
+            {collaborative && !run.mainIdle && (
+              <button
+                type="button"
+                className="agent-stop-main"
+                disabled={run.stopping || thread.managing}
+                onClick={() =>
+                  void chat.agent(projectId, {
+                    mode: 'agent',
+                    action: 'stopMain',
+                  })
+                }
+              >
+                停止主代理
+              </button>
+            )}
             {run && (
               <button
-                aria-label={run.action === 'compact' ? '停止压缩' : '停止生成'}
+                aria-label={
+                  collaborative
+                    ? '停止全部'
+                    : run.action === 'compact'
+                      ? '停止压缩'
+                      : '停止生成'
+                }
                 title={
                   run.action === 'compact'
                     ? '停止压缩上下文'
-                    : '停止当前任务并撤回待处理消息'
+                    : collaborative
+                      ? '停止全部代理并撤回待处理消息'
+                      : '停止当前任务并撤回待处理消息'
                 }
                 className="chat-submit chat-stop"
                 type="button"
@@ -629,7 +689,7 @@ export function Conversation({
                 <Square size={13} fill="currentColor" aria-hidden="true" />
               </button>
             )}
-            {run && run.action !== 'compact' && (
+            {run && !run.mainIdle && run.action !== 'compact' && (
               <button
                 aria-label="后续执行"
                 aria-keyshortcuts="Alt+Enter"
@@ -643,8 +703,10 @@ export function Conversation({
               </button>
             )}
             <button
-              aria-label={run ? '发送补充消息' : '发送消息'}
-              title={run ? '补充当前任务（Enter）' : '发送消息'}
+              aria-label={run && !run.mainIdle ? '发送补充消息' : '发送消息'}
+              title={
+                run && !run.mainIdle ? '补充当前任务（Enter）' : '发送消息'
+              }
               className="chat-submit"
               type="submit"
               disabled={!canSend}

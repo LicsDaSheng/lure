@@ -11,6 +11,14 @@ function rows(turn: Row[], detail: TranscriptDetail) {
   const answer = finalAnswer(turn);
   const items: (Row | Row[])[] = [];
   for (const message of turn) {
+    const content = message.content.read();
+    if (
+      (content.role === 'assistant' && content.sender) ||
+      (content.role === 'tool' && content.name === 'subagent')
+    ) {
+      items.push(message);
+      continue;
+    }
     const grouped =
       (message.role === 'tool' && detail < 4) ||
       (message.role === 'thought' && detail <= 2) ||

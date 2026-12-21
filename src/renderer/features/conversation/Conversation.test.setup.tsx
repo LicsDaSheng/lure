@@ -106,6 +106,7 @@ export function setup(
   const bridge: Bridge['chat'] = {
     recover: vi.fn(),
     compact: vi.fn(),
+    manage: vi.fn(),
     list: async () => [],
     history: async () => ({ state: 'idle', messages: [], truncated: false }),
     older: vi.fn(),

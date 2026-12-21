@@ -79,6 +79,10 @@ const api: Bridge = {
   chat: {
     list: async () => sessionList.parse(await invoke('chat.list')),
     ...client.reads,
+    manage: async (projectId, sessionId, change) =>
+      chatSnapshot.parse(
+        await invoke('chat.manage', { projectId, sessionId, change }),
+      ),
     recover: async (input) =>
       chatSnapshot.parse(await invoke('chat.recover', input)),
     compact: async (input) =>
