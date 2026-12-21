@@ -54,9 +54,12 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
       }
       return [];
     });
-    const result = await run(projectRoot, dir);
+    const progress = vi.fn();
+    const result = chatSnapshot.parse(await run(projectRoot, dir, progress));
     expect(result.state).toBe('idle');
-    expect(JSON.stringify(result.messages)).not.toContain('规则');
+    expect(
+      JSON.stringify([result.messages, progress.mock.calls]),
+    ).not.toContain('规则');
     const calls = result.messages.flatMap((message) =>
       'modelCall' in message && message.modelCall ? [message.modelCall] : [],
     );
@@ -96,6 +99,32 @@ test('每轮请求动态加载指令，重开或切换为非项目对话不沿�
     await sendChat(dir, input, signal, vi.fn(), true);
     expect(prompt(3)).toContain('新的全局规则');
     expect(prompt(3)).not.toMatch(/项目根目录是工具|项目补充规则|项目更新规则/);
+
+    // 文件已更改，仍按各次系统消息读取当时的分区，不附带项目指令。
+    const initial = calls[0]?.prompt?.contextRef;
+    const updated = calls[1]?.prompt?.contextRef;
+    if (!initial || !updated) throw Error('缺少上下文引用');
+    const load = async (ref: typeof initial) =>
+      toolChunk.parse(
+        await readToolDetail(dir, toolRequest.parse({ ref, offset: 0 })),
+      );
+    const first = await load(initial);
+    const second = await load(updated);
+    expect(first.code).toContain('项目根目录是工具');
+    expect(first.code).not.toContain('规则');
+    expect(second.code).toMatch(/项目根目录是工具.*全局规则.*项目补充规则/s);
+    expect(second.code).not.toMatch(/项目更新规则|新的全局规则/);
+    for (const [i, chunk] of [first, second].entries()) {
+      expect(chunk.code.length).toBe(calls[i]?.prompt?.contextChars);
+      expect(prompt(i)).toContain(chunk.code);
+    }
+    await expect(load({ ...initial, messageIndex: 999 })).rejects.toThrow();
+    expect(
+      toolRequest.safeParse({
+        ref: { ...initial, section: 'lure_project' },
+        offset: 0,
+      }).success,
+    ).toBe(false);
   } finally {
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });

@@ -1,7 +1,19 @@
 import { ArrowRight, Clock3, Ellipsis, Rows2, Search, X } from 'lucide-react';
-import { memo, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  memo,
+  useCallback,
+  useId,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { LoadButton } from '../../../../plugins/tools/code-block';
 import { duration } from '../../../../plugins/tools/coding-words';
-import type { LoadToolDetail } from '../../../../plugins/tools/contract';
+import type {
+  ContextRef,
+  LoadToolDetail,
+} from '../../../../plugins/tools/contract';
+import { usePagedContent } from '../../../../plugins/tools/use-tool-content';
 import { ToolCard } from '../../../../plugins/tools/web';
 import { MessageImages } from './ChatImages';
 import type { ConversationModel } from './conversation-model';
@@ -103,6 +115,31 @@ const TraceRow = memo(function TraceRow({
   );
 });
 
+function ContextDetail({
+  source: { entryId, messageIndex },
+  load,
+}: {
+  source: ContextRef;
+  load: LoadToolDetail;
+}) {
+  const loadPage = useCallback(
+    (offset: number) =>
+      load({ ref: { kind: 'context', entryId, messageIndex }, offset }),
+    [load, entryId, messageIndex],
+  );
+  const data = usePagedContent(loadPage);
+  return (
+    <>
+      {data.code && <pre>{data.code}</pre>}
+      {data.more && (
+        <div className="tool-code-actions">
+          <LoadButton data={data} />
+        </div>
+      )}
+    </>
+  );
+}
+
 function TraceDetail({
   id,
   entry,
@@ -149,6 +186,11 @@ function TraceDetail({
         {imageCount && <MessageImages id={entry.id} count={imageCount} />}
         {tool ? (
           <ToolCard message={tool} load={loadDetail} full />
+        ) : entry.contextRef ? (
+          <>
+            <p>{entry.text}</p>
+            <ContextDetail source={entry.contextRef} load={loadDetail} />
+          </>
         ) : (
           <pre>{entry.text}</pre>
         )}

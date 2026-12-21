@@ -136,12 +136,16 @@ export function projectEntries(
     }
     if (entry.kind === 'lure.input' || entry.kind === 'lure.followUp')
       choice = chatChoice.safeParse(entry.data).data;
-    for (const message of entry.model ?? []) {
+    for (const [messageIndex, message] of (entry.model ?? []).entries()) {
       const id = String(entry.id);
       if (message.role === 'system') {
-        // 只记录会话内实际出现的系统变更，不重读磁盘或透传系统指令。
+        // 引用实际变更所在的系统消息，详情不重读当前的指令文件。
+        const context = message.sections?.lure_context;
         prompt = {
-          contextChars: message.sections?.lure_context?.length,
+          contextChars: context?.length,
+          contextRef: context
+            ? { kind: 'context', entryId: entry.id, messageIndex }
+            : undefined,
           projectChars: message.sections?.lure_project?.length,
           toolsAdded: message.toolsAdded?.length ?? 0,
         };
