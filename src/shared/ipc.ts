@@ -44,6 +44,12 @@ import {
 import { code } from './errors';
 import type { Status } from './events';
 import {
+  type FileBridge,
+  fileContent,
+  fileListing,
+  fileRequest,
+} from './files';
+import {
   candidate,
   distillRequest,
   type LibraryPage,
@@ -91,6 +97,7 @@ export const health = z.strictObject({
   agent: z.literal(true),
 });
 const requestId = z.uuid();
+
 const projectTarget = z.strictObject({ projectId: z.uuid() });
 export const command = z.discriminatedUnion('op', [
   z.strictObject({
@@ -209,6 +216,11 @@ export const command = z.discriminatedUnion('op', [
     op: z.literal('projects.setStatus'),
     params: projectTarget.extend({ status: projectStatus }),
   }),
+  z.strictObject({
+    requestId,
+    op: z.literal('files.run'),
+    params: fileRequest,
+  }),
   z.strictObject({ requestId, op: z.literal('projects.open') }),
   z.strictObject({
     requestId,
@@ -280,6 +292,8 @@ export const response = z.discriminatedUnion('ok', [
       modelUsage,
       projectList,
       projectSelection,
+      fileListing,
+      fileContent,
       gitStatus,
       workspaceOptions,
       chatSnapshot,
@@ -296,6 +310,7 @@ export const response = z.discriminatedUnion('ok', [
   z.strictObject({ requestId, ok: z.literal(false), error: code }),
 ]);
 export interface Bridge {
+  files: FileBridge;
   library: {
     subscribe?(listener: () => void): () => void;
     run(request: LibraryRequest): Promise<LibraryPage>;

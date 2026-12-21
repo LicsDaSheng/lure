@@ -386,3 +386,148 @@ test('按用户消息分轮，截断的历史和正在生成的回答各自保�
     screen.getByRole('region', { name: '第 3 轮对话' }).textContent,
   ).toMatch(/第三问.*正在回复/);
 });
+
+test('切换会话后，恢复阅读位置和手动展开的工具组，不把状态带到另一会话', async () => {
+  const { chat, projectId } = setup(undefined, undefined, 1, true);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  chat.source.history = async (_, id) => ({
+    state: 'idle',
+    sessionId: id ?? undefined,
+    truncated: false,
+    messages: [
+      { id: 'q', role: 'user', text: '检查' },
+      {
+        id: 'tool',
+        role: 'tool',
+        name: 'read',
+        path: 'a.ts',
+        text: '已读取',
+        preview: '内容',
+        status: 'success',
+      },
+      { id: 'a', role: 'assistant', text: '完成' },
+    ],
+  });
+  const select = async (id: string) =>
+    act(async () => {
+      await chat.selectSession(projectId, id);
+    });
+  await select('one');
+  const log = screen.getByRole('log').parentElement as HTMLElement;
+  Object.defineProperties(log, {
+    scrollHeight: { value: 3000 },
+    clientHeight: { value: 450 },
+  });
+  const toggle = () => {
+    const node = log.querySelector<HTMLButtonElement>('.work-activity-toggle');
+    if (!node) throw Error('缺少工具组');
+    return node;
+  };
+  fireEvent.click(toggle());
+  log.scrollTop = 453;
+  fireEvent.scroll(log);
+  await select('two');
+  expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  await select('one');
+  expect(log.scrollTop).toBe(453);
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+});
+
+test('从笔记定位来源只激活一次，来源高亮期间仍可打开文件或关闭对话标签', async () => {
+  const { chat, projectId } = setup(undefined, undefined, 1, true);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const list = vi.fn().mockResolvedValue({
+    entries: [{ path: 'index.ts', directory: false }],
+    truncated: false,
+  });
+  window.lure.files.list = list;
+  const height = vi
+    .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+    .mockReturnValue(360);
+  try {
+    act(() => {
+      chat.store.setState({
+        sessions: [{ id: 'a', projectId, title: '来源' }],
+      });
+      chat.patch(projectId, {
+        sessionId: 'a',
+        snapshot: {
+          state: 'idle',
+          truncated: false,
+          messages: [
+            { id: 'q', role: 'user', text: '来源问题' },
+            { id: 'answer', role: 'assistant', text: '回答' },
+          ],
+        },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
+    const file = await screen.findByRole('button', { name: 'index.ts' });
+    fireEvent.click(file);
+    await screen.findByText('内容');
+    const answer = document.querySelector<HTMLElement>('.chat-answer');
+    if (answer) answer.scrollIntoView = vi.fn();
+    act(() => chat.patch(projectId, { sourceMessage: 'answer' }));
+    expect(
+      screen.getByRole('tab', { name: '来源', selected: true }),
+    ).toBeDefined();
+    fireEvent.click(file);
+    expect(
+      screen.getByRole('tab', { name: 'index.ts', selected: true }),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: '关闭标签：来源' }));
+    expect(screen.queryByRole('tab', { name: '来源' })).toBeNull();
+  } finally {
+    height.mockRestore();
+  }
+});
+
+test('流式输出在滚动事件送达前再次增高时仍跟随底部，用户上滚后不再抢回位置', async () => {
+  let grow = () => {};
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: () => void) {}
+      observe(node: Element) {
+        if (node.classList.contains('chat-transcript')) grow = this.callback;
+      }
+      disconnect() {}
+    },
+  );
+  const { chat, projectId } = setup(undefined, undefined, 1, true);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const box = screen.getByRole('log').parentElement as HTMLElement;
+  let height = 1000,
+    top = 0;
+  Object.defineProperties(box, {
+    clientHeight: { value: 400 },
+    scrollHeight: { get: () => height },
+    scrollTop: {
+      get: () => top,
+      set: (y: number) => {
+        top = Math.min(y, height - 400);
+      },
+    },
+  });
+  act(() =>
+    chat.patch(projectId, {
+      sessionId: 'long',
+      snapshot: {
+        state: 'idle',
+        truncated: false,
+        messages: [{ id: 'u', role: 'user', text: '长对话' }],
+      },
+    }),
+  );
+  expect(box.scrollTop).toBe(600);
+  // 浏览器还未派发上一次程序滚动的事件，新回答已经改变布局。
+  height += 112;
+  fireEvent.scroll(box);
+  act(grow);
+  expect(box.scrollTop).toBe(712);
+  box.scrollTop = 300;
+  fireEvent.scroll(box);
+  height += 200;
+  act(grow);
+  expect(box.scrollTop).toBe(300);
+});

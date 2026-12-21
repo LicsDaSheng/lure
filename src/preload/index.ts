@@ -1,8 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { chatSnapshot, sessionList, thinkingCatalog } from '../shared/chat';
-import { channel, libraryEvents, modelEvents } from '../shared/constants';
+import {
+  channel,
+  fileEvents,
+  libraryEvents,
+  modelEvents,
+} from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
 import { subscribe } from '../shared/events';
+import { fileContent, fileListing } from '../shared/files';
 import {
   type Bridge,
   command,
@@ -52,6 +58,38 @@ if (typeof window !== 'undefined')
     once: true,
   });
 const api: Bridge = {
+  files: {
+    list: async (scope, path) =>
+      fileListing.parse(
+        await invoke('files.run', { ...scope, action: 'list', path }),
+      ),
+    search: async (scope, query) =>
+      fileListing.parse(
+        await invoke('files.run', { ...scope, action: 'search', query }),
+      ),
+    read: async (scope, path) =>
+      fileContent.parse(
+        await invoke('files.run', { ...scope, action: 'read', path }),
+      ),
+    watch(scope, refresh, failed) {
+      const token = crypto.randomUUID();
+      let active = true;
+      const listener = (_: unknown, value: unknown) => {
+        if (active && value === token) refresh();
+      };
+      ipcRenderer.on(fileEvents, listener);
+      void invoke('files.run', { ...scope, action: 'watch', token }).catch(
+        () => {
+          if (active) failed();
+        },
+      );
+      return () => {
+        active = false;
+        ipcRenderer.removeListener(fileEvents, listener);
+        void invoke('files.run', { action: 'stop', token }).catch(() => {});
+      };
+    },
+  },
   library: {
     subscribe(fn) {
       const listener = () => fn();

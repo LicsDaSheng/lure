@@ -684,23 +684,20 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         page.getByText('来自 chat-b 的回答', { exact: true }),
       ).toBeVisible();
       await expect(models).toHaveText('测试服务 · chat-b · 高');
+      await page.getByRole('button', { name: '展开右侧栏' }).click();
       await page.getByRole('tab', { name: '轨迹' }).click();
       const records = page.getByRole('region', { name: '轨迹记录' });
       const reply = records.getByRole('button', { name: /来自 chat-a 的回答/ });
       const panel = page.getByRole('region', { name: '轨迹详情' });
       await reply.click();
       await expect(panel).toContainText('长对话内容');
-      const [left, right] = await Promise.all([
-        records.boundingBox(),
-        panel.boundingBox(),
-      ]);
-      if (!left || !right) throw Error('轨迹记录或详情不可见');
-      expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
-      expect(right.y).toBe(left.y);
+      await expect(records).toBeHidden();
+      await expect(panel).toBeInViewport();
+      await expect(page.getByRole('log', { name: '对话消息' })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(panel).toBeHidden();
       await expect(reply).toBeFocused();
-      await page.getByRole('tab', { name: '对话' }).click();
+      await page.getByRole('button', { name: '收起右侧栏' }).click();
       await page.getByRole('button', { name: /上下文用量/ }).click();
       const context = page.getByRole('region', { name: '上下文窗口' });
       await expect(context).toBeInViewport({ ratio: 1 });
@@ -825,8 +822,9 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       ).toBeVisible();
       await expect(page.getByText('已读取', { exact: true })).toHaveCount(0);
       await second.click();
-      await steps.click();
+      await expect(steps).toHaveAttribute('aria-expanded', 'true');
       await expect(page.getByText('已读取', { exact: true })).toBeVisible();
+      await expect(page.getByText('项目内写入', { exact: true })).toBeVisible();
       expect(received).toHaveLength(afterFiles);
       // 同一个 Agent 上同时中断两个会话，核查历史不得自行重放。
       for (const text of ['并行甲', '并行乙']) {

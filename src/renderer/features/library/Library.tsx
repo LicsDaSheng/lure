@@ -147,10 +147,15 @@ function failure(error: unknown) {
     return '版本冲突，未覆盖最新内容。可保留草稿并另存。';
   return '操作未确认，请刷新核对后再试。';
 }
-export type LibraryNavigation = { openKnowledge: () => void };
+export type LibraryNavigation = {
+  openKnowledge: () => void;
+  openNotes: () => void;
+  closeKnowledge: () => void;
+};
 export function LibraryWorkspace({
   ref,
   visible,
+  canCite = true,
   show,
   projectId,
   sessionId,
@@ -161,12 +166,13 @@ export function LibraryWorkspace({
 }: {
   ref?: Ref<LibraryNavigation>;
   visible: boolean;
+  canCite?: boolean;
   show: (visible: boolean) => void;
   models?: ModelSnapshot;
   projectId: string;
   sessionId?: string | null;
   title: string;
-  children: ReactNode;
+  children: ReactNode | ((notes: ReactNode, global: boolean) => ReactNode);
   chat: ChatStore;
 }) {
   const [kind, choose] = useState<Material['kind']>('note');
@@ -256,25 +262,11 @@ export function LibraryWorkspace({
       current = false;
     };
   }, [visible, projectId, kind, book, id, revision]);
-  const [traceSession, selectTrace] = useState<string>();
-  const loaded = useStore(
-    chat.store,
-    (state) => !!state.threads[projectId]?.snapshot,
-  );
-  const canTrace = !!sessionId && loaded;
-  const tracing = canTrace && traceSession === sessionId && !visible;
-  if (traceSession && !tracing) selectTrace(undefined);
   const previous = useRef<HTMLElement | null>(null);
-  const chatTab = useRef<HTMLButtonElement>(null);
-  const notesTab = useRef<HTMLButtonElement>(null);
   const open = useCallback(() => {
     if (visible) return;
     const active = document.activeElement;
-    previous.current =
-      active instanceof HTMLElement && active.closest('#chat-panel')
-        ? active
-        : chatTab.current;
-    notesTab.current?.focus();
+    previous.current = active instanceof HTMLElement ? active : null;
     show(true);
   }, [visible, show]);
   const openNotes = useCallback(() => {
@@ -292,12 +284,14 @@ export function LibraryWorkspace({
     const active = document.activeElement;
     if (
       active === document.body ||
-      active === notesTab.current ||
+      active?.id === 'notes-tab' ||
       active?.closest('#notes-panel')
     ) {
       const target = previous.current.isConnected
         ? previous.current
-        : chatTab.current;
+        : document.querySelector<HTMLElement>(
+            '.workbench-tab [aria-selected=true]',
+          );
       target?.focus();
     }
     previous.current = null;
@@ -410,6 +404,10 @@ export function LibraryWorkspace({
     }
   }
   useImperativeHandle(ref, () => ({
+    openNotes,
+    closeKnowledge() {
+      if (global && visible) close();
+    },
     openKnowledge() {
       if (!global) navigate('knowledge');
       open();
@@ -419,11 +417,134 @@ export function LibraryWorkspace({
     ? (body: string, messageId: string, global = false) =>
         create(body, { sessionId, messageId }, global ? 'knowledge' : 'note')
     : undefined;
+  const panel = (
+    <section
+      role={global ? 'region' : 'tabpanel'}
+      id="notes-panel"
+      aria-label={global ? '全局知识' : '项目笔记'}
+      hidden={!visible}
+    >
+      {global && <h1 className="knowledge-title">全局知识</h1>}
+      <div className="library-panel">
+        {global && (
+          <div className="model-actions">
+            <button
+              ref={back}
+              className="library-link"
+              type="button"
+              onClick={close}
+            >
+              返回对话
+            </button>
+            <button
+              className="library-link"
+              type="button"
+              disabled={busy}
+              onClick={openNotes}
+            >
+              项目笔记
+            </button>
+            <p>跨项目共享 · 当前对话：{title}</p>
+          </div>
+        )}
+        <div className="library-columns" data-detail={!!(draft || view)}>
+          <Catalog
+            key={kind}
+            projectId={projectId}
+            kind={kind}
+            visible={visible}
+            create={() => create()}
+            read={(id) => void read(id)}
+            resume={(d) => {
+              clear();
+              book.refresh();
+              book.select(d.operation, view?.id === d.base?.id ? view : d.base);
+            }}
+            reset={() => {
+              clear();
+              book.select();
+            }}
+            tagsChanged={setTags}
+            removed={removed}
+            trash={trash}
+          />
+          <div className="library-detail" key={active ?? view?.id ?? 'empty'}>
+            {draft && !global && (
+              <button
+                className="library-link draft-back"
+                type="button"
+                onClick={() => {
+                  clear();
+                  book.select();
+                }}
+              >
+                返回列表
+              </button>
+            )}
+            {state.warning && <p role="alert">{state.warning}</p>}
+            {error && <p role="alert">{error}</p>}
+            {(notice || state.notice) && (
+              <p role="status">{notice || state.notice}</p>
+            )}
+            {draft ? (
+              <Editor
+                failed={entry?.error}
+                latest={view}
+                tags={tags}
+                visible={visible}
+                draft={draft}
+                change={change}
+                busy={busy}
+                mutate={mutate}
+                projectId={projectId}
+                chat={chat}
+                models={models}
+              />
+            ) : view ? (
+              <Detail
+                view={view}
+                canCite={canCite}
+                busy={busy}
+                projectId={projectId}
+                chat={chat}
+                close={close}
+                back={() => {
+                  clear();
+                  book.select();
+                }}
+                edit={() =>
+                  change({
+                    ...view,
+                    base: view,
+                    operation: crypto.randomUUID(),
+                  })
+                }
+                distill={() =>
+                  create(
+                    view.body,
+                    { id: view.id, version: view.version },
+                    'knowledge',
+                  )
+                }
+                showNote={(item) => navigate('note', item)}
+                mutate={mutate}
+              />
+            ) : (
+              !notice && (
+                <p className="library-placeholder">
+                  从目录选择资料，或新建{global ? '知识' : '笔记'}。
+                </p>
+              )
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
   return (
     <LibraryContext.Provider
       value={{
-        tracing,
-        visible,
+        visible: visible && global,
         open: (next) => {
           navigate(next);
           open();
@@ -431,201 +552,14 @@ export function LibraryWorkspace({
         save,
       }}
     >
-      <header className="workspace-conversation-header">
-        <h1
-          id="workspace-title"
-          title={visible && global ? '全局知识' : title}
-          data-knowledge={visible && global}
-        >
-          {visible && global ? '全局知识' : title}
-        </h1>
-        <div
-          className="workspace-tabs"
-          hidden={visible && global}
-          role="tablist"
-          aria-label="工作区视图"
-          onKeyDown={(event) => {
-            const key = event.key;
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key))
-              return;
-            event.preventDefault();
-            const tabs = Array.from(
-              event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                '[role="tab"]',
-              ),
-            );
-            const index = tabs.indexOf(event.target as HTMLButtonElement);
-            const step = key === 'ArrowLeft' ? -1 : 1;
-            const target =
-              key === 'Home'
-                ? tabs[0]
-                : key === 'End'
-                  ? tabs.at(-1)
-                  : tabs[(index + step + tabs.length) % tabs.length];
-            target?.focus();
-            target?.click();
-          }}
-        >
-          <button
-            ref={chatTab}
-            type="button"
-            role="tab"
-            id="chat-tab"
-            aria-controls="chat-panel"
-            aria-selected={!visible && !tracing}
-            tabIndex={visible || tracing ? -1 : 0}
-            onClick={() => {
-              selectTrace(undefined);
-              close();
-            }}
-          >
-            对话
-          </button>
-          {canTrace && (
-            <button
-              type="button"
-              role="tab"
-              id="trace-tab"
-              aria-controls="trace-panel"
-              aria-selected={tracing}
-              tabIndex={tracing ? 0 : -1}
-              onClick={() => {
-                selectTrace(sessionId);
-                close();
-              }}
-            >
-              轨迹
-            </button>
-          )}
-          <button
-            ref={notesTab}
-            type="button"
-            role="tab"
-            id="notes-tab"
-            aria-controls="notes-panel"
-            aria-selected={visible}
-            tabIndex={visible ? 0 : -1}
-            title="项目笔记 (Ctrl/⌘ Shift N)"
-            onClick={openNotes}
-          >
-            笔记
-          </button>
-        </div>
-      </header>
-      <div className="workspace-thread" hidden={visible}>
-        {children}
-      </div>
-      <section
-        role={global ? 'region' : 'tabpanel'}
-        id="notes-panel"
-        aria-labelledby={global ? 'workspace-title' : 'notes-tab'}
-        hidden={!visible}
-      >
-        <div className="library-panel">
-          {global && (
-            <div className="model-actions">
-              <button
-                ref={back}
-                className="library-link"
-                type="button"
-                onClick={close}
-              >
-                返回对话
-              </button>
-              <button
-                className="library-link"
-                type="button"
-                disabled={busy}
-                onClick={openNotes}
-              >
-                项目笔记
-              </button>
-              <p>跨项目共享 · 当前对话：{title}</p>
-            </div>
-          )}
-          <div className="library-columns">
-            <Catalog
-              key={kind}
-              projectId={projectId}
-              kind={kind}
-              visible={visible}
-              create={() => create()}
-              read={(id) => void read(id)}
-              resume={(d) => {
-                clear();
-                book.refresh();
-                book.select(
-                  d.operation,
-                  view?.id === d.base?.id ? view : d.base,
-                );
-              }}
-              reset={() => {
-                clear();
-                book.select();
-              }}
-              tagsChanged={setTags}
-              removed={removed}
-              trash={trash}
-            />
-            <div className="library-detail" key={active ?? view?.id ?? 'empty'}>
-              {state.warning && <p role="alert">{state.warning}</p>}
-              {error && <p role="alert">{error}</p>}
-              {(notice || state.notice) && (
-                <p role="status">{notice || state.notice}</p>
-              )}
-              {draft ? (
-                <Editor
-                  failed={entry?.error}
-                  latest={view}
-                  tags={tags}
-                  visible={visible}
-                  draft={draft}
-                  change={change}
-                  busy={busy}
-                  mutate={mutate}
-                  projectId={projectId}
-                  chat={chat}
-                  models={models}
-                />
-              ) : view ? (
-                <Detail
-                  view={view}
-                  busy={busy}
-                  projectId={projectId}
-                  chat={chat}
-                  close={close}
-                  back={() => {
-                    clear();
-                    book.select();
-                  }}
-                  edit={() =>
-                    change({
-                      ...view,
-                      base: view,
-                      operation: crypto.randomUUID(),
-                    })
-                  }
-                  distill={() =>
-                    create(
-                      view.body,
-                      { id: view.id, version: view.version },
-                      'knowledge',
-                    )
-                  }
-                  showNote={(item) => navigate('note', item)}
-                  mutate={mutate}
-                />
-              ) : (
-                !notice && (
-                  <p className="library-placeholder">
-                    从目录选择资料，或新建{global ? '知识' : '笔记'}。
-                  </p>
-                )
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
+      {typeof children === 'function' ? (
+        children(panel, visible && global)
+      ) : (
+        <>
+          {children}
+          {panel}
+        </>
+      )}
     </LibraryContext.Provider>
   );
 }

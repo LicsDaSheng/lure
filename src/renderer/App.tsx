@@ -7,6 +7,7 @@ import {
   SettingsPage,
   type SettingsSection,
 } from './features/settings/SettingsPage';
+import { createTabs } from './features/workbench/tabs';
 export function App() {
   const [preferences, setPreferences] = useState<Preferences>();
   const theme = preferences?.theme;
@@ -17,6 +18,7 @@ export function App() {
   const [selectedProject, selectProject] = useState<string>();
   const models = useModelSnapshot();
   const [chat] = useState(createChatStore);
+  const [tabs] = useState(createTabs);
   useEffect(() => chat.subscribe(), [chat]);
   const [page, setPage] = useState<'home' | SettingsSection>();
   const hasProviders = models.data
@@ -104,6 +106,7 @@ export function App() {
       selected={selectedProject}
       detail={preferences?.transcriptDetail ?? 1}
       chat={chat}
+      tabs={tabs}
       models={models.data}
       openModels={() => navigate('models')}
       select={selectProject}

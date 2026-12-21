@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { openApp } from '../../src/main/database';
 import { Projects, Sessions } from '../../src/main/repositories';
+import { FileService } from '../../src/main/services/files';
 import {
   WorkspaceFailure,
   WorkspaceService,
@@ -94,6 +95,11 @@ test('独立 checkout 使用已提交的基准分支，保留项目子目录；�
     expect(workspace.branch).toMatch(/^lure\//);
     expect(readFileSync(join(workspace.path, 'file'), 'utf8')).toBe('base');
     expect(readFileSync(file, 'utf8')).toBe('local only');
+    const files = new FileService(api, () => {});
+    const read = (workspaceId: string) =>
+      files.run({ action: 'read', projectId, workspaceId, path: 'file' });
+    expect(await read(workspace.id)).toEqual({ text: 'base' });
+    expect(await read(projectId)).toEqual({ text: 'local only' });
     expect(git('branch', '--show-current')).toBe('main');
     expect(await api.status(projectId, sessionId)).toMatchObject({
       workspace,

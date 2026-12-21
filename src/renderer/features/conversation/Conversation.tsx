@@ -10,6 +10,7 @@ import {
 import { useStore } from 'zustand';
 import { AgentBar } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
+import { Expansion } from '../../../../plugins/tools/expansion';
 import {
   type ChatChoice,
   type ChatSnapshot,
@@ -20,6 +21,7 @@ import {
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import { ReferenceChips } from '../library/References';
+import type { Position } from '../workbench/tabs';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
@@ -74,8 +76,10 @@ export function Conversation({
   models,
   ready,
   configure,
+  position,
   ...welcome
 }: ProjectWelcomeProps & {
+  position?: Position;
   chat: ChatStore;
   detail: TranscriptDetail;
   models?: ModelSnapshot;
@@ -120,6 +124,12 @@ export function Conversation({
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const autoTop = useRef<number | undefined>(undefined);
+  const followBottom = useCallback((box: HTMLElement) => {
+    box.scrollTop = box.scrollHeight;
+    // 记录浏览器实际停留的位置。下一帧内容可能早于本次 scroll 事件到达。
+    autoTop.current = box.scrollTop;
+  }, []);
   const jumping = useRef(false);
   const highlight = useRef<() => void>(undefined);
   const anchor = useRef<{ id: string; top: number } | null>(null);
@@ -179,15 +189,24 @@ export function Conversation({
       : null;
     void chat.loadOlder(projectId);
   }
+  const restored = useRef<Position | undefined>(undefined);
   useLayoutEffect(() => {
     const box = log.current;
     const saved = anchor.current;
     anchor.current = null;
     if (!box || !snapshot) return;
+    if (position && restored.current !== position) {
+      restored.current = position;
+      if (position.top !== undefined) {
+        follow.current = false;
+        box.scrollTop = position.top;
+        return;
+      }
+    }
     if (!saved) {
       // A committed answer can add an entire action row before ResizeObserver
       // runs. Follow it before the previous scroll event observes the new gap.
-      if (follow.current) box.scrollTop = box.scrollHeight;
+      if (follow.current) followBottom(box);
       return;
     }
     // 只补偿原首条消息上方新增的高度，不计入加载期间底部流式输出的增长。
@@ -196,22 +215,26 @@ export function Conversation({
       box.querySelectorAll<HTMLElement>('.chat-turn > article'),
     ).find((item) => item.dataset.messageId === saved.id);
     if (entry) box.scrollTop += entry.offsetTop - saved.top;
-  }, [snapshot]);
+  }, [snapshot, position, followBottom]);
   useEffect(() => {
     if (thread.focusRequest) input.current?.focus();
   }, [thread.focusRequest]);
   useLayoutEffect(() => {
     if (sessionId !== undefined) {
-      follow.current = true;
+      follow.current = position?.top === undefined;
       const box = log.current;
-      if (box) box.scrollTop = box.scrollHeight;
+      if (box) {
+        if (position?.top !== undefined) box.scrollTop = position.top;
+        else followBottom(box);
+      }
     }
     return () => {
       anchor.current = null;
+      autoTop.current = undefined;
       jumping.current = false;
       highlight.current?.();
     };
-  }, [sessionId]);
+  }, [sessionId, position, followBottom]);
   useEffect(() => {
     void chat.load(projectId);
   }, [chat, projectId]);
@@ -220,12 +243,12 @@ export function Conversation({
     if (selectedAgent?.id || !box || typeof ResizeObserver === 'undefined')
       return;
     const observer = new ResizeObserver(() => {
-      if (follow.current) box.scrollTop = box.scrollHeight;
+      if (follow.current) followBottom(box);
     });
     observer.observe(box);
     if (box.firstElementChild) observer.observe(box.firstElementChild);
     return () => observer.disconnect();
-  }, [selectedAgent?.id]);
+  }, [selectedAgent?.id, followBottom]);
   useLayoutEffect(() => {
     const id = thread.sourceMessage;
     if (!id) return;
@@ -343,10 +366,15 @@ export function Conversation({
         onScroll={(event) => {
           if (jumping.current) return;
           const box = event.currentTarget;
+          const automatic = autoTop.current === box.scrollTop;
+          autoTop.current = undefined;
           follow.current =
             atBottom(box) ||
             (follow.current &&
-              box.scrollHeight - box.clientHeight - box.scrollTop < 60);
+              (automatic ||
+                box.scrollHeight - box.clientHeight - box.scrollTop < 60));
+          if (position && snapshot)
+            position.top = follow.current ? undefined : box.scrollTop;
           if (box.scrollTop <= 100 && !follow.current && !thread.olderStatus)
             loadOlder();
         }}
@@ -370,13 +398,15 @@ export function Conversation({
             </button>
           )}
           <LoadImage.Provider value={loadImage}>
-            <Timeline
-              key={sessionId}
-              loadDetail={loadDetail}
-              detail={detail}
-              model={model}
-              modelId={choice?.modelId}
-            />
+            <Expansion.Provider value={position?.expanded}>
+              <Timeline
+                key={sessionId}
+                loadDetail={loadDetail}
+                detail={detail}
+                model={model}
+                modelId={choice?.modelId}
+              />
+            </Expansion.Provider>
           </LoadImage.Provider>
         </div>
       </div>

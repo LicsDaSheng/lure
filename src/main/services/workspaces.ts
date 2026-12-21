@@ -161,7 +161,7 @@ export class WorkspaceService {
     }
   }
 
-  private async existing(projectId: string, id: string) {
+  async existing(projectId: string, id: string) {
     const local = await this.local(projectId);
     if (id === projectId) return local;
     const workspace = this.sessions.workspace(projectId, id);

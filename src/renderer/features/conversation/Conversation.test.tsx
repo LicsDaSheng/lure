@@ -955,3 +955,35 @@ test('模型请求失败后可从已有结果继续，保留输入框草稿', as
   );
   expect(screen.getByDisplayValue('另一个问题')).toBeTruthy();
 });
+
+test('快速选择新标签后，迟到的历史响应不得覆盖当前会话', async () => {
+  const { chat, projectId } = setup();
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  let resolve!: (
+    value: Awaited<ReturnType<typeof chat.source.history>>,
+  ) => void;
+  const first = new Promise<Awaited<ReturnType<typeof chat.source.history>>>(
+    (done) => {
+      resolve = done;
+    },
+  );
+  chat.source.history = async (_, id) =>
+    id === 'slow'
+      ? first
+      : { sessionId: 'latest', state: 'idle', truncated: false, messages: [] };
+  let slow: Promise<void> | undefined;
+  await act(async () => {
+    slow = chat.selectSession(projectId, 'slow');
+    await chat.selectSession(projectId, 'latest');
+  });
+  await act(async () => {
+    resolve({
+      sessionId: 'slow',
+      state: 'idle',
+      truncated: false,
+      messages: [],
+    });
+    await slow;
+  });
+  expect(chat.store.getState().threads[projectId]?.sessionId).toBe('latest');
+});
