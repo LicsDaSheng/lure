@@ -142,6 +142,65 @@ test('轨迹不受精简模式限制，支持概览定位、详情、显示列�
   ).toBe('继续检查');
 });
 
+test('工具与全局指令只在点击后加载历史原文，项目指令和移除记录不请求正文', async () => {
+  const { chat, projectId } = setup(undefined, undefined, 1, true);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const ref = { kind: 'context' as const, entryId: 8, messageIndex: 1 };
+  const first = '<instructions>\n  工具说明\n</instructions>\n\n';
+  const last = '<global_instructions>全局原文</global_instructions>';
+  const prompt = {
+    toolsAdded: 2,
+    contextChars: first.length + last.length,
+    contextRef: ref,
+    projectChars: 30,
+  };
+  const load = vi
+    .mocked(chat.source.toolDetail)
+    .mockResolvedValueOnce({ code: first, truncated: true })
+    .mockResolvedValueOnce({ code: last, truncated: false });
+  act(() =>
+    chat.patch(projectId, {
+      sessionId: 'a',
+      snapshot: {
+        ...snapshot,
+        messages: [
+          { id: '1', role: 'user', text: '提问' },
+          { ...tool, modelCall: { ...call, prompt } },
+          {
+            id: '3',
+            role: 'assistant',
+            text: '完成',
+            modelCall: { ...call, prompt: { toolsAdded: 0, contextChars: 0 } },
+          },
+        ],
+      },
+    }),
+  );
+  fireEvent.click(screen.getByRole('tab', { name: '轨迹' }));
+  const list = within(screen.getByRole('region', { name: '轨迹记录' }));
+  const panel = () => screen.getByRole('region', { name: '轨迹详情' });
+  const label = `工具与全局指令 · ${prompt.contextChars} 字符`;
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.click(list.getByText(label));
+  const more = await within(panel()).findByRole('button', { name: '加载更多' });
+  expect(load).toHaveBeenCalledWith(projectId, 'a', { ref, offset: 0 });
+  expect(panel().querySelector('pre')?.textContent).toBe(first);
+  fireEvent.click(more);
+  await within(panel()).findByText(/全局原文/);
+  expect(load).toHaveBeenLastCalledWith(projectId, 'a', {
+    ref,
+    offset: first.length,
+  });
+  expect(panel().querySelector('pre')?.textContent).toBe(first + last);
+  expect(list.queryByText(/工具说明|全局原文/)).toBeNull();
+  fireEvent.click(list.getByText(/项目指令/));
+  expect(panel().textContent).toContain('项目指令 · 30 字符（不展示指令正文）');
+  expect(panel().textContent).not.toContain('全局原文');
+  fireEvent.click(list.getByText('工具与全局指令已移除'));
+  expect(panel().textContent).toContain('工具与全局指令已移除');
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
 test('右侧详情直接展示长文本和工具内容，切换记录不复用上一个工具的分页', async () => {
   const { chat, projectId } = setup(undefined, undefined, 1, true);
   await screen.findByRole('button', { name: '切换项目：示例' });

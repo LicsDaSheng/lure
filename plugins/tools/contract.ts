@@ -22,8 +22,15 @@ export const detailRef = editRef.extend({
     .optional(),
 });
 export type DetailRef = z.infer<typeof detailRef>;
+// 工具与全局指令复用详情分页，但定位的是系统消息，不是工具调用。
+export const contextRef = z.strictObject({
+  kind: z.literal('context'),
+  entryId: z.int().nonnegative(),
+  messageIndex: z.int().nonnegative(),
+});
+export type ContextRef = z.infer<typeof contextRef>;
 export const toolRequest = z.strictObject({
-  ref: detailRef,
+  ref: z.union([detailRef, contextRef]),
   offset: z.int().nonnegative(),
 });
 export type ToolRequest = z.infer<typeof toolRequest>;

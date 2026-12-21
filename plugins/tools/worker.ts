@@ -130,6 +130,12 @@ export function readToolChunk(
   { ref, offset }: ToolRequest,
 ): ToolChunk {
   if (entry?.id !== ref.entryId) throw Error('没有对应的记录');
+  if (ref.kind === 'context') {
+    const message = entry.model?.[ref.messageIndex];
+    if (message?.role === 'system' && message.sections?.lure_context)
+      return chunk(message.sections.lure_context, offset);
+    throw Error('没有对应的工具与全局指令');
+  }
   for (const message of entry.model ?? []) {
     if (
       message.role === 'toolResult' &&

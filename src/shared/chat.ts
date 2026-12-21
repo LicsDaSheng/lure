@@ -6,6 +6,7 @@ import {
   sender,
 } from '../../plugins/subagents/contract';
 import {
+  contextRef,
   detailRef,
   editChanges,
   nestedPage,
@@ -196,13 +197,14 @@ export const queueInput = z.strictObject({
   operation: queueOperation.or(agentControl),
 });
 export type QueueInput = z.infer<typeof queueInput>;
-// 每次模型回复只在首条正文或工具记录上标注一次。指令只传分区大小，不传正文。
+// 每次模型回复只在首条正文或工具记录上标注一次。快照只传分区大小和历史引用。
 const modelCall = z.strictObject({
   modelId: z.string(),
   durationMs: z.number().optional(),
   prompt: z
     .strictObject({
       contextChars: z.int().nonnegative().optional(),
+      contextRef: contextRef.optional(),
       projectChars: z.int().nonnegative().optional(),
       toolsAdded: z.int().nonnegative(),
     })
