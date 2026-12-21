@@ -82,8 +82,17 @@
 .project-running { margin-left: auto; display: flex; gap: 4px; align-items: center; color: var(--primary); font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) {
   .workspace-session-spinner { animation: session-spin 1s linear infinite; }
+  button:hover > .session-label[data-overflow] { text-overflow: clip; }
+  button:hover > .session-label[data-overflow] > span {
+    display: block; width: max-content;
+    animation: session-marquee max(1.5s, calc(var(--title-distance) * 26ms)) linear 350ms infinite alternate;
+  }
 }
 @keyframes session-spin { to { transform: rotate(1turn); } }
+@keyframes session-marquee {
+  0%, 5% { transform: translateX(0); }
+  95%, 100% { transform: translateX(calc(-1px * var(--title-distance))); }
+}
 .workspace-page:not(:has([data-knowledge=true])) .workspace-sessions button[aria-current],
 .workspace-page:not(:has([data-knowledge=true])) .workspace-project-list > li:not(:has(.workspace-sessions [aria-current])) .workspace-project-item[aria-current],
 .workspace-page:has([data-knowledge=true]) .workspace-knowledge {
