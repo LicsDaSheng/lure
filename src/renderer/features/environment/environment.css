@@ -57,44 +57,6 @@
   border-radius: 7px;
   gap: 5px;
 }
-.env-files {
-  display: grid;
-  grid-template-columns: minmax(160px, 32%) 1fr;
-  gap: 16px;
-  height: min(540px, 65vh);
-}
-.env-files > * {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  gap: 8px;
-}
-.env-files section {
-  padding: 12px;
-  background: var(--background);
-  border-radius: 10px;
-}
-.env-files pre {
-  overflow: auto;
-  font:
-    12px / 1.6 ui-monospace,
-    monospace;
-  user-select: text;
-}
-.env-files .env-list {
-  overflow: auto;
-  min-height: 0;
-}
-.env-list button,
-.env-suggestions button {
-  text-align: left;
-  width: 100%;
-}
-.env-list button svg,
-.env-suggestions button svg {
-  flex: none;
-}
 .env-panel .env-terminal {
   height: min(520px, 62vh);
   min-height: 150px;
@@ -127,8 +89,13 @@
   white-space: normal;
 }
 .env-suggestions button {
+  text-align: left;
+  width: 100%;
   padding: 5px 10px;
   border-radius: 6px;
+}
+.env-suggestions button svg {
+  flex: none;
 }
 .env-toggle {
   min-height: 26px;

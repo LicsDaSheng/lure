@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import type { Project } from '../../../shared/projects';
 import type { ChatStore } from '../conversation/store';
+import { insertFileReference } from '../environment/file-reference';
 import { chatKey, type Tab, type Tabs } from './tabs';
 
 export function useWorkbenchTabs(
@@ -117,6 +118,21 @@ export function useWorkbenchTabs(
       void chat.selectSession(id, traceSession);
   }, [displayTrace, file, traceSession, sessionId, loading, source, chat, id]);
 
+  // 文件标签可跨工作树保留，只向同一工作区仍然打开的主对话插入相对路径。
+  const citeFile =
+    file &&
+    !loading &&
+    !agent &&
+    file.workspaceId === chatWorkspace &&
+    sessionId !== undefined &&
+    group?.items.some((tab) => tab.id === chatKey(sessionId))
+      ? () => {
+          const draft = chat.store.getState().threads[id]?.draft ?? '';
+          tabs.chat(id, sessionId);
+          chat.compose(id, { draft: insertFileReference(draft, file.path) });
+        }
+      : undefined;
+
   function activate(tab: Tab) {
     tabs.open(id, tab);
     if (tab.kind === 'chat') void chat.selectSession(id, tab.sessionId);
@@ -146,6 +162,7 @@ export function useWorkbenchTabs(
     workspaceId,
     traceSession,
     traceTitle,
+    citeFile,
     activate,
     close,
     root,

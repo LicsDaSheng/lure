@@ -49,12 +49,16 @@ test('强制 pi-env：添加项目、搜索与预览文件、引用、终端重�
       });
     }, folder);
     await page.getByRole('button', { name: '新增项目' }).click();
-    await page.getByRole('button', { name: '工作区文件' }).click();
-    await page.getByRole('button', { name: 'lure-demo.txt' }).click();
-    await expect(page.getByText('工作区预览', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '引用路径' }).click();
     const input = page.getByRole('textbox', { name: '消息' });
-    await expect(input).toHaveValue(/lure-demo.txt/);
+    await input.fill('看看');
+    await page.getByRole('button', { name: '展开右侧栏' }).click();
+    await page.getByRole('button', { name: 'lure-demo.txt' }).click();
+    const preview = page.getByRole('region', { name: '只读文件预览' });
+    await expect(preview).toContainText('工作区预览');
+    await preview.getByRole('button', { name: '引用路径' }).click();
+    await expect(input).toHaveValue('看看 @"lure-demo.txt" ');
+    await expect(input).toBeFocused();
+    await page.getByRole('button', { name: '收起右侧栏' }).click();
     await input.fill('检查 @lure-de');
     await expect(
       page.getByRole('option', { name: 'lure-demo.txt' }),

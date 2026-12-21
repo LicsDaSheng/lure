@@ -55,6 +55,7 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
     workspaceId,
     traceSession,
     traceTitle,
+    citeFile,
     activate,
     close,
     root,
@@ -199,6 +200,7 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
                   scope={files.scope}
                   revision={files.revision}
                   refresh={files.refresh}
+                  cite={citeFile}
                   keep={() => tabs.keep(id, file.id)}
                 />
               )}

@@ -4,17 +4,20 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { FileBridge } from '../../../shared/files';
+import { createChatStore } from '../conversation/store';
 import { FileExplorer } from './FileExplorer';
 import { FileViewer } from './FileViewer';
 import { TabBar } from './TabBar';
 import { createTabs, type FileTab } from './tabs';
 import { useFiles } from './useFiles';
+import { useWorkbenchTabs } from './useWorkbenchTabs';
 
 const scope = { projectId: 'p', workspaceId: 'p' };
 const entry = (path: string, directory = false) => ({ path, directory });
@@ -105,7 +108,31 @@ test('目录按需加载且虚拟化，键盘导航、预览、搜索与复制�
   expect(refresh).toHaveBeenCalledOnce();
 });
 
-function Preview({ keep }: { keep: () => void }) {
+test('引用路径只返回同一工作树的已打开对话，不覆盖已有草稿', () => {
+  bridge();
+  const project = { id: 'p', name: '项目', path: '/repo' };
+  const chat = createChatStore();
+  chat.patch('p', {
+    sessionId: null,
+    draft: '查看',
+    workspace: { kind: 'existing', id: 'tree' },
+  });
+  const tabs = createTabs();
+  tabs.chat('p', null);
+  tabs.file('p', 'p', 'a b.md');
+  const { result } = renderHook(() =>
+    useWorkbenchTabs(project, chat, tabs, false),
+  );
+  expect(result.current.citeFile).toBeUndefined();
+  act(() => tabs.file('p', 'tree', 'a b.md'));
+  act(() => result.current.citeFile?.());
+  expect(result.current.showChat).toBe(true);
+  expect(chat.store.getState().threads.p?.draft).toBe('查看 @"a b.md" ');
+  act(() => tabs.close('p', 'chat:blank'));
+  expect(result.current.citeFile).toBeUndefined();
+});
+
+function Preview({ keep, cite }: { keep: () => void; cite?: () => void }) {
   const tab: FileTab = {
     id: 'md',
     kind: 'file',
@@ -120,6 +147,7 @@ function Preview({ keep }: { keep: () => void }) {
       {...api}
       scope={api.scope}
       tab={tab}
+      cite={cite}
       keep={keep}
       position={position}
     />
@@ -153,7 +181,10 @@ test('读取失败可刷新，失效请求不能覆盖新版本，收起最后�
       }),
   );
   const keep = vi.fn();
-  const view = render(<Preview keep={keep} />);
+  const cite = vi.fn();
+  const view = render(<Preview keep={keep} cite={cite} />);
+  fireEvent.click(button('引用路径'));
+  expect(cite).not.toHaveBeenCalled();
   act(() => refresh());
   await screen.findByRole('heading', { name: '示例' });
   await act(async () => finish({ text: '过期' }));
@@ -162,9 +193,13 @@ test('读取失败可刷新，失效请求不能覆盖新版本，收起最后�
   expect(screen.getByText('# 示例')).toBeDefined();
   fireEvent.click(button('保留'));
   expect(keep).toHaveBeenCalledOnce();
+  fireEvent.click(button('引用路径'));
+  expect(cite).toHaveBeenCalledOnce();
   files.read.mockRejectedValueOnce(Error('missing'));
   fireEvent.click(button('重新读取文件'));
   await screen.findByRole('alert');
+  fireEvent.click(button('引用路径'));
+  expect(cite).toHaveBeenCalledOnce();
   files.read.mockResolvedValueOnce({ reason: 'binary' });
   act(() => refresh());
   await screen.findByText(/二进制/);

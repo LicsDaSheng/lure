@@ -73,38 +73,34 @@ it('候选引用使用草稿选择的工作树，支持键盘选中、带空格�
   fireEvent.keyDown(target, { key: 'Escape' });
   expect(screen.queryByRole('listbox')).toBeNull();
 });
-it('工作树尚未创建时不能查询或打开主目录', () => {
+it('对话框保留终端和服务入口，不再提供独立的文件弹窗', () => {
+  mount(vi.fn());
+  expect(screen.queryByRole('button', { name: '工作区文件' })).toBeNull();
+  expect(screen.getByRole('button', { name: '工作区终端' })).toBeDefined();
+  expect(screen.getByRole('button', { name: 'MCP 与端口转发' })).toBeDefined();
+});
+it('工作树尚未创建时不显示文件候选，也不能打开主目录终端', () => {
   const run = vi.fn();
   mount(run, '@abc', { kind: 'new' });
-  click('工作区文件');
+  expect(screen.queryByRole('listbox')).toBeNull();
+  click('工作区终端');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(run).not.toHaveBeenCalled();
 });
-it('会话浏览、预览与引用仅携带会话标识和相对路径', async () => {
-  const run = vi.fn<Bridge['environment']>(async (r) => {
-    if (r.action === 'browse')
-      return {
-        entries: r.path
-          ? [{ path: 'docs/demo.md', directory: false }]
-          : [{ path: 'docs', directory: true }],
-      };
-    if (r.action === 'preview') return { text: '文档预览', partial: true };
-    throw Error();
-  });
-  const change = mount(run, '看看');
-  click('工作区文件');
-  fireEvent.click(await screen.findByRole('button', { name: 'docs' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'demo.md' }));
-  await screen.findByText('文档预览');
-  expect(run).toHaveBeenLastCalledWith({
-    action: 'preview',
-    path: 'docs/demo.md',
+it('会话内点击 @ 候选仅搜索文件并插入相对路径', async () => {
+  const run = vi.fn<Bridge['environment']>(async () => ({
+    entries: [{ path: 'docs/demo.md', directory: false }],
+  }));
+  const change = mount(run, '看看 @demo');
+  fireEvent.click(await screen.findByRole('option', { name: 'docs/demo.md' }));
+  expect(run).toHaveBeenCalledOnce();
+  expect(run).toHaveBeenCalledWith({
+    action: 'search',
+    query: 'demo',
     sessionId,
     projectId: project.id,
   });
-  click('引用路径');
   expect(change).toHaveBeenCalledWith('看看 @"docs/demo.md" ');
-  expect(screen.queryByRole('dialog')).toBeNull();
 });
 it('取消 MCP 原生确认不误报已保存，原配置保持不变；端口转发按会话关闭', async () => {
   const handle = crypto.randomUUID();
@@ -152,31 +148,22 @@ it('等待候选时回车不应误发消息，按 Escape 后恢复正常提交',
   expect(fireEvent.keyDown(target, { key: 'Enter' })).toBe(true);
 });
 
-it('预览失败不允许引用旧内容，查找匹配项后重新预览', async () => {
-  const run = vi.fn<Bridge['environment']>(async (r) => {
-    if (r.action === 'browse')
-      return { entries: [{ path: '不可读', directory: false }] };
-    if (r.action === 'search')
-      return {
-        entries: [{ path: 'data/out.md', directory: false }],
-        partial: true,
-      };
-    if (r.action === 'preview' && r.path === 'data/out.md')
-      return { text: '可读内容' };
-    throw Error();
+it('仅输入 @ 也会搜索，部分结果为空时重试一次', async () => {
+  const run = vi
+    .fn<Bridge['environment']>()
+    .mockResolvedValueOnce({ entries: [], partial: true })
+    .mockResolvedValueOnce({
+      entries: [{ path: 'data/out.md', directory: false }],
+    });
+  const change = mount(run, '@');
+  fireEvent.click(await screen.findByRole('option', { name: 'data/out.md' }));
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(run).toHaveBeenLastCalledWith({
+    action: 'search',
+    query: '',
+    projectId: project.id,
+    sessionId,
   });
-  const change = mount(run);
-  click('工作区文件');
-  fireEvent.click(await screen.findByRole('button', { name: '不可读' }));
-  await screen.findByRole('alert');
-  click('引用路径');
-  expect(change).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText('查找项目文件'), {
-    target: { value: 'out' },
-  });
-  fireEvent.click(await screen.findByRole('button', { name: 'data/out.md' }));
-  await screen.findByText('可读内容');
-  click('引用路径');
   expect(change).toHaveBeenCalledWith('@"data/out.md" ');
 });
 

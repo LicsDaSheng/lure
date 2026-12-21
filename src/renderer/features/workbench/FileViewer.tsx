@@ -12,6 +12,7 @@ export function FileViewer({
   scope,
   revision,
   refresh,
+  cite,
   keep,
 }: {
   tab: FileTab;
@@ -19,6 +20,7 @@ export function FileViewer({
   scope: FileScope;
   revision: number;
   refresh: () => void;
+  cite?: () => void;
   keep: () => void;
 }) {
   const [value, setValue] = useState<FileContent>();
@@ -63,6 +65,16 @@ export function FileViewer({
             ? '只读 · 仅预览前 64 KiB'
             : '只读'}
         </span>
+        {cite && (
+          <button
+            type="button"
+            title="将相对路径插入对话"
+            disabled={text === undefined}
+            onClick={cite}
+          >
+            引用路径
+          </button>
+        )}
         {tab.preview && (
           <button type="button" onClick={keep} title="保留标签">
             <Check size={14} />
