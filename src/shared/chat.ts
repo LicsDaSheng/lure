@@ -4,6 +4,7 @@ import {
   editChanges,
   nestedPage,
 } from '../../plugins/tools/contract';
+import { mcpProgram, sshMachine } from './environment';
 import { reference } from './library';
 import { modelId, providerId, providerKind } from './models';
 import { workspaceChoice } from './projects';
@@ -273,6 +274,8 @@ export const chatProgress = z.strictObject({
 export type ChatProgress = z.infer<typeof chatProgress>;
 export const projectContext = z.strictObject({
   projectRoot: z.string().min(1),
+  machine: sshMachine.optional(),
+  mcp: mcpProgram.optional(),
   agentKnowledge: z.boolean().optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;

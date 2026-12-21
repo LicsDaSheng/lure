@@ -805,3 +805,58 @@ test('模型自动重试耗尽后可重开会话手动继续，不重发输入�
   expect(continued.messages.filter((m) => m.role === 'user')).toHaveLength(1);
   expect(continued.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
 }, 25000);
+
+test('强制 daemon 环境下发送和项目规则使用同一位置；远程环境缺失时拒绝提交', async () => {
+  const { EnvironmentManager } = await import(
+    '../../src/agent/environment/manager'
+  );
+  const { RemoteExecutionEnv } = await import('@earendil-works/pi-env');
+  const root = realpathSync(temp());
+  const dir = temp();
+  const manager = new EnvironmentManager(temp(), { force: true });
+  const project = {
+    projectRoot: root,
+    machine: {
+      id: crypto.randomUUID(),
+      host: 'test.invalid',
+      name: 'GPU-01',
+      home: root,
+      platform: 'posix' as const,
+      revision: 1,
+    },
+  };
+  const signal = new AbortController().signal;
+  const bodies = orderedGateway([
+    ['read', { path: 'AGENTS.md' }],
+    ['bash', { command: 'echo test' }],
+  ]);
+  writeFileSync(join(root, 'AGENTS.md'), '目标机规则');
+  const read = vi.spyOn(RemoteExecutionEnv.prototype, 'readTextFile');
+  try {
+    await expect(
+      sendChat(dir, input, signal, vi.fn(), false, project),
+    ).rejects.toThrow();
+    expect(bodies).toHaveLength(0);
+    vi.spyOn(manager, 'connection').mockReturnValue(manager.connection());
+    const result = await sendChat(
+      dir,
+      input,
+      signal,
+      vi.fn(),
+      false,
+      project,
+      undefined,
+      new RunActivity(vi.fn()),
+      undefined,
+      manager,
+    );
+    expect(result.state).toBe('idle');
+    expect(read).toHaveBeenCalled();
+    expect(bodies[0]?.messages.map((x) => x.content).join('')).toMatch(
+      /GPU-01.*目标机规则/s,
+    );
+  } finally {
+    read.mockRestore();
+    await manager.close();
+  }
+});

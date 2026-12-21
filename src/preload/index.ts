@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { chatSnapshot, sessionList, thinkingCatalog } from '../shared/chat';
 import { channel, libraryEvents, modelEvents } from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
+import { environmentResult } from '../shared/environment';
 import { subscribe } from '../shared/events';
 import {
   type Bridge,
@@ -52,6 +53,8 @@ if (typeof window !== 'undefined')
     once: true,
   });
 const api: Bridge = {
+  environment: async (params) =>
+    environmentResult.parse(await invoke('environment.run', params)),
   library: {
     subscribe(fn) {
       const listener = () => fn();

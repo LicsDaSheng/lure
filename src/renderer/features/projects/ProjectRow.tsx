@@ -108,6 +108,9 @@ export function ProjectRow({
           <FolderIcon size={16} aria-hidden="true" />
           <span className="workspace-project-label" title={project.path}>
             {project.name}
+            {project.machine && (
+              <span className="env-machine">{project.machine.name}</span>
+            )}
           </span>
           {!showSessions && hasUnread && (
             <Circle

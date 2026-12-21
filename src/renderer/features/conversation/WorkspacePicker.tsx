@@ -7,11 +7,13 @@ import type {
 
 export function WorkspacePicker({
   projectId,
+  remote,
   branch,
   choice,
   select,
 }: {
   projectId: string;
+  remote?: boolean;
   branch?: string;
   choice?: WorkspaceChoice;
   select: (choice?: WorkspaceChoice) => void;
@@ -62,7 +64,7 @@ export function WorkspacePicker({
             );
           }}
         >
-          <option value="local">本地目录</option>
+          <option value="local">{remote ? '远程目录' : '本地目录'}</option>
           <option value="new">新建 Worktree</option>
           {choice?.kind === 'existing' && !selected && (
             <option value={current} disabled>

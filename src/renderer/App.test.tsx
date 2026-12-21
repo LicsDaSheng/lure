@@ -94,6 +94,7 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
 it('进程离线仍可切换主题，卸载释放监听', async () => {
   const off = vi.fn();
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -121,6 +122,7 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
 it('断线提示可重试，保存失败不更改主题', async () => {
   let offline = () => {};
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -175,6 +177,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
 
 it('无提供商直接进入模型设置；返回工作区后可从右侧菜单再进入', async () => {
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -232,6 +235,7 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
     path: '/tmp/example',
   });
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
@@ -279,6 +283,7 @@ it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢�
     })
     .mockRejectedValueOnce(Error('busy'));
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: { ...chatBridge(), list: async () => (archived ? [] : [session]) },
@@ -350,6 +355,7 @@ it('侧栏区分生成和未读状态，查看完成的对话后不再提示', a
     };
   };
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
@@ -404,6 +410,7 @@ async function renderTwoProjects(
     truncated: false,
   }));
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
@@ -583,6 +590,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
     truncated: false,
   });
   window.lure = {
+    environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat,

@@ -6,9 +6,11 @@ import {
   Harness,
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable';
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import type { ProjectContext } from '../shared/chat';
-import { ProjectEnv, type RunActivity } from './activity';
+import { type RunActivity, trackCommands } from './activity';
+import type { EnvironmentManager } from './environment/manager';
 import { offline } from './models';
 import { projectContextSections } from './project-context';
 import type { ProjectToolPlan } from './project-tools';
@@ -46,11 +48,28 @@ export async function openHarness(
   resuming = false,
   activity?: RunActivity,
   plan?: ProjectToolPlan,
+  environments?: EnvironmentManager,
 ): ReturnType<typeof Harness.open> {
   const db = await storage(dir, existing);
   try {
     const registry = createRegistry();
-    const access = !readOnly && project;
+    const access = readOnly ? undefined : project;
+    if (access?.machine && !environments) throw Error('缺少远程执行环境');
+    const env = access
+      ? trackCommands(
+          environments
+            ? environments.environment({
+                cwd: access.projectRoot,
+                machine: access.machine,
+              })
+            : new NodeExecutionEnv({
+                cwd: access.projectRoot,
+                shellPath:
+                  process.platform === 'win32' ? undefined : process.env.SHELL,
+              }),
+          activity,
+        )
+      : undefined;
     if (access && plan) {
       for (const extension of plan.extensions) registry.install(extension);
     }
@@ -61,6 +80,7 @@ export async function openHarness(
           project?.projectRoot,
           plan?.knowledge,
           plan?.codemode,
+          project?.machine?.name,
         ),
       });
     }
@@ -69,9 +89,7 @@ export async function openHarness(
       {
         models: source.models,
         registry,
-        env: access
-          ? () => new ProjectEnv(access.projectRoot, activity)
-          : undefined,
+        env: env ? () => env : undefined,
         readOnly,
         settings: {
           toolExecution: 'parallel',

@@ -21,13 +21,14 @@ import { conversationChannel, portLink } from '../shared/conversation-rpc';
 import { openApp } from './database';
 import { controller } from './ipc/controller';
 import { desktopModels } from './models/desktop';
-import { Projects, Sessions, Settings } from './repositories';
+import { Machines, Projects, Sessions, Settings } from './repositories';
 import { Library } from './repositories/library';
 import { Host } from './runtime/host';
 import { authorized, entryUrl } from './security/origin';
 import { service } from './services';
 import { ChatService } from './services/chat';
 import { ConversationRpc } from './services/conversation-rpc';
+import { EnvironmentService } from './services/environment';
 import { ProjectService } from './services/projects';
 import { ProxyService } from './services/proxy';
 import { createWindow } from './windows';
@@ -51,7 +52,11 @@ async function start() {
     () =>
       utilityProcess.fork(
         join(import.meta.dirname, 'agent.js'),
-        [mkdtempSync(join(tmpdir(), 'lure-check-'))],
+        [
+          mkdtempSync(join(tmpdir(), 'lure-check-')),
+          root,
+          ...(app.isPackaged ? [join(process.resourcesPath, 'pi-env')] : []),
+        ],
         {
           serviceName: 'Lure Agent',
           env: {
@@ -65,6 +70,7 @@ async function start() {
                 'LC_ALL',
                 'TMPDIR',
                 'SSH_AUTH_SOCK',
+                'LURE_LOCAL_PI_ENV',
                 'SystemRoot',
                 'ComSpec',
                 'USERPROFILE',
@@ -134,6 +140,26 @@ async function start() {
     reads.finish,
     library,
   );
+  const environments = new EnvironmentService(
+    new Machines(db),
+    new Projects(db),
+    new Sessions(db),
+    chat.workspaces,
+    host.environment,
+    async (where, argv) => {
+      if (!win || win.isDestroyed() || quitting) return false;
+      const answer = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: '配置项目 MCP 服务',
+        message: '允许在该项目和工作树中运行以下命令？',
+        detail: `${where}\n${JSON.stringify(argv)}\n每次发送或恢复任务时启动。仅允许运行你信任的程序。`,
+        buttons: ['取消', '允许'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return !quitting && answer.response === 1;
+    },
+  );
   const handle = controller(
     service(
       settings,
@@ -155,6 +181,7 @@ async function start() {
         await writeFile(filePath, text, { mode: 0o600 });
         return true;
       },
+      environments,
     ),
   );
   await reads.start(handle);

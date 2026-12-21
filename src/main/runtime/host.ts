@@ -4,6 +4,10 @@ import type {
   Interruption,
   StopRequest,
 } from '../../shared/chat';
+import type {
+  EnvironmentCall,
+  EnvironmentResult,
+} from '../../shared/environment';
 import type { Status } from '../../shared/events';
 import {
   type WorkerCommand,
@@ -52,6 +56,10 @@ export class ChatInterrupted extends Error {
 }
 export class Host {
   private worker?: Worker;
+  private environmentCalls = new Map<
+    string,
+    (value?: EnvironmentResult) => void
+  >();
   private watchdog?: RunWatchdog;
   private draining = new Map<string, { dir: string; release: () => void }>();
   private ready = false;
@@ -85,6 +93,7 @@ export class Host {
     this.watchdog?.close();
     this.watchdog = undefined;
     this.draining.clear();
+    for (const finish of this.environmentCalls.values()) finish();
     this.worker = undefined;
     this.ready = false;
     for (const task of this.pending.values()) task.reject();
@@ -116,6 +125,10 @@ export class Host {
       const result = workerReply.safeParse(raw);
       if (!result.success) return;
       const reply = result.data;
+      if (reply.type === 'environment-result') {
+        this.environmentCalls.get(reply.requestId)?.(reply.value);
+        return;
+      }
       if (reply.type === 'ready' && !this.ready) {
         this.ready = true;
         for (const id of this.pending.keys()) this.ping(worker, id);
@@ -174,6 +187,39 @@ export class Host {
     });
     return worker;
   }
+  environment: EnvironmentCall = async (job, signal) => {
+    signal?.throwIfAborted();
+    if (!this.ready) await this.health();
+    signal?.throwIfAborted();
+    const worker = this.worker;
+    if (!worker || this.closing) throw Error('Agent 不可用');
+    const requestId = crypto.randomUUID();
+    return new Promise<EnvironmentResult>((resolve, reject) => {
+      const finish = (result?: EnvironmentResult) => {
+        clearTimeout(timer);
+        this.environmentCalls.delete(requestId);
+        signal?.removeEventListener('abort', cancel);
+        if (result) resolve(result);
+        else reject(Error('执行环境不可用'));
+      };
+      const cancel = () => {
+        finish();
+        try {
+          worker.postMessage({ type: 'environment-cancel', requestId });
+        } catch {
+          /* 进程已退出 */
+        }
+      };
+      const timer = setTimeout(cancel, job.action === 'git' ? 150000 : 90000);
+      this.environmentCalls.set(requestId, finish);
+      signal?.addEventListener('abort', cancel, { once: true });
+      try {
+        worker.postMessage({ type: 'environment', requestId, job });
+      } catch {
+        finish();
+      }
+    });
+  };
   private ping(worker: Worker, requestId: string) {
     try {
       worker.postMessage({ type: 'ping', requestId });

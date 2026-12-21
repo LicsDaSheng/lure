@@ -64,7 +64,12 @@ export class ChatService {
     private finish?: (runId: string) => void,
     private library?: Library,
   ) {
-    this.workspaces = new WorkspaceService(root, projects, sessions);
+    this.workspaces = new WorkspaceService(
+      root,
+      projects,
+      sessions,
+      host.environment,
+    );
   }
   async levels() {
     return thinkingCatalog.parse(
@@ -439,6 +444,8 @@ export class ChatService {
       : undefined;
     const project = resume
       ? {
+          machine: this.projects.machine(projectId),
+          mcp: this.projects.program(projectId),
           agentKnowledge: tools?.agentKnowledge,
           projectRoot: (await this.workspaces.resolve(projectId, sessionId))
             .path,
@@ -586,6 +593,8 @@ export class ChatService {
     const tools = this.library?.forRun(projectId, id);
     const project = {
       projectRoot: workspace.path,
+      machine: this.projects.machine(projectId),
+      mcp: this.projects.program(projectId),
       agentKnowledge: tools?.agentKnowledge,
     };
     try {

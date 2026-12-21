@@ -26,7 +26,8 @@ export function ProjectWelcome({
   const matches = projects.filter(
     (item) =>
       item.name.toLowerCase().includes(term) ||
-      item.path.toLowerCase().includes(term),
+      item.path.toLowerCase().includes(term) ||
+      item.machine?.name.toLowerCase().includes(term),
   );
   function choose(item: Project) {
     panel.current?.hidePopover();
@@ -107,7 +108,11 @@ export function ProjectWelcome({
               <button
                 key={item.id}
                 type="button"
-                title={item.path}
+                title={
+                  item.machine
+                    ? `${item.machine.name} · ${item.path}`
+                    : item.path
+                }
                 aria-pressed={selected}
                 onClick={() => choose(item)}
               >

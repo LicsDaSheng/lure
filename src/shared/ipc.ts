@@ -37,6 +37,13 @@ import {
   thinkingCatalog,
   turn,
 } from './chat';
+import {
+  type EnvironmentRequest,
+  type EnvironmentResult,
+  environmentJob,
+  environmentRequest,
+  environmentResult,
+} from './environment';
 import { code } from './errors';
 import type { Status } from './events';
 import {
@@ -89,6 +96,11 @@ export const health = z.strictObject({
 const requestId = z.uuid();
 const projectTarget = z.strictObject({ projectId: z.uuid() });
 export const command = z.discriminatedUnion('op', [
+  z.strictObject({
+    requestId,
+    op: z.literal('environment.run'),
+    params: environmentRequest,
+  }),
   z.strictObject({
     requestId,
     op: z.literal('library.distill'),
@@ -246,6 +258,7 @@ export const response = z.discriminatedUnion('ok', [
     requestId,
     ok: z.literal(true),
     value: z.union([
+      environmentResult,
       preferences,
       libraryPage,
       candidate,
@@ -272,6 +285,7 @@ export const response = z.discriminatedUnion('ok', [
   z.strictObject({ requestId, ok: z.literal(false), error: code }),
 ]);
 export interface Bridge {
+  environment(request: EnvironmentRequest): Promise<EnvironmentResult>;
   library: {
     subscribe?(listener: () => void): () => void;
     run(request: LibraryRequest): Promise<LibraryPage>;
@@ -343,6 +357,12 @@ export interface Bridge {
   agent: { subscribe(fn: (value: Status) => void): () => void };
 }
 export const workerCommand = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('environment'),
+    requestId,
+    job: environmentJob,
+  }),
+  z.strictObject({ type: z.literal('environment-cancel'), requestId }),
   z.strictObject({
     type: z.literal('chat-distill'),
     requestId,
@@ -436,6 +456,11 @@ export const workerCommand = z.discriminatedUnion('type', [
   }),
 ]);
 export const workerReply = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('environment-result'),
+    requestId,
+    value: environmentResult.optional(),
+  }),
   z.strictObject({
     type: z.literal('note-call'),
     requestId,

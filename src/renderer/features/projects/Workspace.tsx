@@ -6,6 +6,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Search,
+  Server,
   Settings,
   SlidersHorizontal,
   X,
@@ -18,6 +19,7 @@ import type { ModelSnapshot } from '../../../shared/models';
 import type { Project } from '../../../shared/projects';
 import { Conversation } from '../conversation/Conversation';
 import type { ChatStore } from '../conversation/store';
+import { Machines } from '../environment/Machines';
 import { type LibraryNavigation, LibraryWorkspace } from '../library/Library';
 import { ProjectRow } from './ProjectRow';
 import { clampWidth, projectGroups, type Sort, useSidebar } from './sidebar';
@@ -93,6 +95,7 @@ export function Workspace({
   const [listError, setListError] = useState(false);
   const reload = useRef<() => void>(() => {});
   const [adding, setAdding] = useState(false);
+  const [machines, setMachines] = useState(false);
   const [addError, setAddError] = useState('');
   useEffect(() => {
     if (loadingConfiguration) return;
@@ -174,6 +177,17 @@ export function Workspace({
     if (current?.id === id) showNotes(false);
     if (selected === id) select(undefined);
   }
+  function addedProject(added: Project, startBlank = false) {
+    setProjects((list) => [
+      added,
+      ...(list ?? []).filter((item) => item.id !== added.id),
+    ]);
+    // 重新选择已归档目录时，原项目的对话也会重新出现在列表中。
+    void chat.refresh();
+    if (startBlank) startChat(added.id);
+    else selectProject(added.id);
+    if (listError) reload.current();
+  }
   async function addProject(startBlank = false) {
     if (adding) return;
     setAdding(true);
@@ -181,15 +195,7 @@ export function Workspace({
     try {
       const added = await window.lure.projects.open();
       if (!added) return;
-      setProjects((list) => [
-        added,
-        ...(list ?? []).filter((item) => item.id !== added.id),
-      ]);
-      // 重新选择已归档目录时，原项目的对话也会重新出现在列表中。
-      void chat.refresh();
-      if (startBlank) startChat(added.id);
-      else selectProject(added.id);
-      if (listError) reload.current();
+      addedProject(added, startBlank);
     } catch (error) {
       setAddError(
         error instanceof Error && error.message === 'unavailable'
@@ -223,6 +229,9 @@ export function Workspace({
           <PanelLeftClose size={17} />
         )}
       </button>
+      {machines && (
+        <Machines select={addedProject} close={() => setMachines(false)} />
+      )}
       <aside
         id="project-sidebar"
         className="workspace-projects"
@@ -257,6 +266,15 @@ export function Workspace({
         <div className="workspace-projects-body">
           <div className="workspace-projects-heading">
             <h2>项目</h2>
+            <button
+              type="button"
+              aria-label="SSH 机器"
+              title="SSH 机器 · 添加远程项目"
+              onClick={() => setMachines(true)}
+              disabled={loadingConfiguration}
+            >
+              <Server size={16} />
+            </button>
             <button
               type="button"
               aria-label="搜索"
@@ -511,7 +529,7 @@ export function Workspace({
                     ? '添加项目以开始'
                     : '选择一个项目'}
                 </h2>
-                <p>可在左侧选中已有项目，或添加本地项目目录。</p>
+                <p>可在左侧选中已有项目，或添加本地、SSH 远程项目。</p>
               </div>
             </>
           )}

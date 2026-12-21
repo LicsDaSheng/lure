@@ -69,7 +69,13 @@ for (const file of files) {
       const valid = id.startsWith('.')
         ? [scope, 'shared'].includes(dest) ||
           (scope === 'renderer' && id.endsWith('/assets/logo.svg'))
-        : conversationRpc ||
+        : (file === 'src/renderer/features/environment/Terminal.tsx' &&
+            [
+              '@xterm/xterm',
+              '@xterm/addon-fit',
+              '@xterm/xterm/css/xterm.css',
+            ].includes(id)) ||
+          conversationRpc ||
           allowed[scope].includes(id.split('/')[0]) ||
           (['main', 'agent'].includes(scope) && isBuiltin(id));
       if (!valid) throw Error(`${file} 禁止依赖 ${id}`);

@@ -5,6 +5,7 @@ import type { Settings } from '../repositories';
 import type { Library } from '../repositories/library';
 import type { Host } from '../runtime/host';
 import type { ChatService } from './chat';
+import type { EnvironmentService } from './environment';
 import { ProjectFailure, type ProjectService } from './projects';
 import { ProxyFailure, type ProxyService } from './proxy';
 export function service(
@@ -16,9 +17,13 @@ export function service(
   proxy?: ProxyService,
   library?: Library,
   exportMarkdown?: (text: string) => Promise<boolean>,
+  environment?: EnvironmentService,
 ) {
   return async (cmd: Command) => {
     switch (cmd.op) {
+      case 'environment.run':
+        if (!environment) throw new ProjectFailure('unavailable');
+        return environment.run(cmd.params);
       case 'library.distill': {
         const { projectId, providerId, modelId, body } = cmd.params;
         if (!models || !projects?.list().some((p) => p.id === projectId))
@@ -129,6 +134,7 @@ export function service(
           return chat.gitStatus(cmd.params.projectId, cmd.params.sessionId);
         }
         if (!projects) throw new ProjectFailure('unavailable');
+        if (chat) return chat.workspaces.status(cmd.params.projectId);
         return projects.gitStatus(cmd.params.projectId);
       case 'projects.open':
         if (!projects) throw new ProjectFailure('unavailable');

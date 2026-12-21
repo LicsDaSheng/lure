@@ -98,7 +98,8 @@ export function projectGroups(
   const groups = projects.flatMap((project) => {
     const match =
       project.name.toLowerCase().includes(term) ||
-      project.path.toLowerCase().includes(term);
+      project.path.toLowerCase().includes(term) ||
+      !!project.machine?.name.toLowerCase().includes(term);
     const items = grouped.get(project.id) ?? [];
     const matches = match
       ? items

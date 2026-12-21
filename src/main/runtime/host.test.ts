@@ -372,3 +372,29 @@ it('停止超过宽限期仍无响应时回收失联 Agent，拒绝所有在途�
     vi.useRealTimers();
   }
 });
+
+it('环境请求独立取消；共享进程继续服务其他请求，断连拒绝未完成的请求', async () => {
+  const { host, worker } = await runningHost();
+  const cancel = new AbortController();
+  const job = {
+    action: 'verify' as const,
+    target: { projectId: 'a', workspaceId: 'b', cwd: '/a' },
+  };
+  const first = host.environment(job, cancel.signal);
+  const second = host.environment(job);
+  cancel.abort();
+  await expect(first).rejects.toThrow();
+  expect(worker.postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'environment-cancel' }),
+  );
+  worker.emit('message', {
+    type: 'environment-result',
+    requestId: worker.postMessage.mock.calls[1]?.[0].requestId,
+    value: {},
+  });
+  await expect(second).resolves.toEqual({});
+  const third = host.environment(job);
+  worker.emit('exit');
+  await expect(third).rejects.toThrow();
+  expect(worker.kill).not.toHaveBeenCalled();
+});
