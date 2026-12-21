@@ -15,7 +15,6 @@ import {
 import './references.css';
 
 export const LibraryContext = createContext<{
-  tracing?: boolean;
   visible?: boolean;
   open: (kind: Material['kind']) => void;
   save?: (body: string, messageId: string, global?: boolean) => void;

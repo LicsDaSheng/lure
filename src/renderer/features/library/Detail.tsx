@@ -5,6 +5,7 @@ import { Cite } from './Cite';
 import { Revisions, SourceLink } from './Organization';
 export function Detail({
   view,
+  canCite,
   busy,
   projectId,
   chat,
@@ -16,6 +17,7 @@ export function Detail({
   mutate,
 }: {
   view: Material;
+  canCite: boolean;
   busy: boolean;
   projectId: string;
   chat: ChatStore;
@@ -141,7 +143,7 @@ export function Detail({
       )}
       {view.protectedSource && <p>来源仅原项目可核对</p>}
       {view.tags && <p>标签：{view.tags}</p>}
-      {!view.removed && (
+      {!view.removed && canCite && (
         <Cite item={view} chat={chat} projectId={projectId} close={close} />
       )}
       <Markdown text={view.body} />

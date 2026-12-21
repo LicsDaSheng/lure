@@ -221,11 +221,13 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     const thread = current(projectId);
     if (thread.loading || thread.model.run || thread.snapshot) return;
     patch(projectId, { loading: true, error: undefined });
+    const pending = current(projectId).model;
     try {
       const [snapshot, catalog] = await Promise.all([
         source.history(projectId, thread.sessionId),
         store.getState().catalog ?? window.lure.chat.levels(),
       ]);
+      if (current(projectId).model !== pending) return;
       store.setState({ catalog });
       const { active, ...history } = snapshot;
       patch(projectId, {
@@ -262,6 +264,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         );
       }
     } catch (error) {
+      if (current(projectId).model !== pending) return;
       const reason = interruptionReason(error);
       patch(projectId, {
         loading: false,
@@ -302,7 +305,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   }
   async function selectSession(projectId: string, sessionId: string | null) {
     let thread = current(projectId);
-    if (thread.loading) return;
+    if (thread.loading && thread.sessionId === sessionId) return;
     // 从未打开过的项目直接点加号时，先取回其最近使用的模型和权限。
     if (
       sessionId === null &&
@@ -344,6 +347,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     patch(projectId, {
       sessionId,
       sourceMessage: undefined,
+      loading: false,
       agentId: undefined,
       agentDrafts: saved?.agentDrafts,
       managing: false,

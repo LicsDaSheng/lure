@@ -5,6 +5,7 @@ import type { Settings } from '../repositories';
 import type { Library } from '../repositories/library';
 import type { Host } from '../runtime/host';
 import type { ChatService } from './chat';
+import type { FileService } from './files';
 import { ProjectFailure, type ProjectService } from './projects';
 import { ProxyFailure, type ProxyService } from './proxy';
 export function service(
@@ -16,9 +17,13 @@ export function service(
   proxy?: ProxyService,
   library?: Library,
   exportMarkdown?: (text: string) => Promise<boolean>,
+  files?: FileService,
 ) {
   return async (cmd: Command) => {
     switch (cmd.op) {
+      case 'files.run':
+        if (!files) throw new ProjectFailure('unavailable');
+        return files.run(cmd.params);
       case 'library.distill': {
         const { projectId, providerId, modelId, body } = cmd.params;
         if (!models || !projects?.list().some((p) => p.id === projectId))

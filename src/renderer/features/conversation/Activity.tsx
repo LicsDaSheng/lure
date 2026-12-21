@@ -1,7 +1,8 @@
 import { ChevronRight, ListChecks } from 'lucide-react';
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import { duration } from '../../../../plugins/tools/coding-words';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
+import { useExpansion } from '../../../../plugins/tools/expansion';
 import { cardFor } from '../../../../plugins/tools/web';
 import type { ToolRecord } from '../../../shared/chat';
 import type { Row } from './conversation-model';
@@ -27,7 +28,7 @@ export const Activity = memo(
     progress?: Progress;
     load?: LoadToolDetail;
   }) {
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useExpansion(`group:${steps[0]?.id}`, false);
     const calls = useActivitySummary(steps);
     const first = steps[0];
     if (!first) return null;

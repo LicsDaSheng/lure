@@ -138,6 +138,7 @@ export const sessionList = z.array(
     title: z.string(),
     updated: z.int().min(0).max(8_640_000_000_000_000).optional(),
     activity: z.enum(['running', 'failed', 'recovery', 'completed']).optional(),
+    workspaceId: z.uuid().optional(),
     worktreePath: z.string().min(1).optional(),
   }),
 );

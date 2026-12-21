@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { selectModel, setup } from './Conversation.test.setup';
 
@@ -165,5 +171,70 @@ test('所有成员归档后隐藏状态栏，历史报告仍能打开原成员',
     sessionId,
     Number.MAX_SAFE_INTEGER,
     agent.id,
+  );
+});
+
+test('独立子代理的目录树和轨迹文件只访问子工作树，回到主对话后恢复项目目录', async () => {
+  const { chat, projectId } = setup(undefined, undefined, 1, true);
+  const button = (name: string) => screen.getByRole('button', { name });
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  const list = vi.fn().mockResolvedValue({ entries: [], truncated: false });
+  const read = vi.fn().mockResolvedValue({ text: '子工作树内容' });
+  Object.assign(window.lure.files, { list, read });
+  vi.mocked(chat.source.older).mockResolvedValue({
+    truncated: false,
+    messages: [
+      { id: '1', role: 'user', text: '检查实现' },
+      {
+        id: '2',
+        role: 'tool',
+        name: 'read',
+        path: 'main.ts',
+        status: 'success',
+        preview: '子对话文件',
+        text: '已读取',
+      },
+    ],
+  });
+  act(() => {
+    chat.store.setState({
+      sessions: [{ id: 'parent', projectId, title: '主对话' }],
+    });
+    chat.patch(projectId, {
+      sessionId: 'parent',
+      snapshot: {
+        state: 'idle',
+        truncated: false,
+        messages: [],
+        agents: [{ ...agent, state: 'idle', workspaceId: 'isolated' }],
+      },
+    });
+  });
+  fireEvent.click(button('展开右侧栏'));
+  expect(list).toHaveBeenCalledWith({ projectId, workspaceId: projectId }, '');
+  fireEvent.click(screen.getByRole('button', { name: /打开子代理 审查员/ }));
+  await screen.findByText('检查实现');
+  expect(list).toHaveBeenLastCalledWith(
+    { projectId, workspaceId: 'isolated' },
+    '',
+  );
+  fireEvent.click(screen.getByRole('tab', { name: '轨迹' }));
+  const trace = screen.getByRole('region', { name: '轨迹记录' });
+  fireEvent.click(within(trace).getByRole('button', { name: /main.ts/ }));
+  fireEvent.click(button('打开文件'));
+  await screen.findByText('子工作树内容');
+  expect(read).toHaveBeenCalledWith(
+    { projectId, workspaceId: 'isolated' },
+    'main.ts',
+  );
+  fireEvent.click(button('定位到对话'));
+  expect(screen.getByRole('log', { name: '子代理对话' })).toBeDefined();
+  fireEvent.click(button('返回主对话'));
+  fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith(
+      { projectId, workspaceId: projectId },
+      '',
+    ),
   );
 });

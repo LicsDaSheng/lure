@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useId,
+  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -28,6 +29,8 @@ import { useSlices } from './useSlices';
 
 export type TraceProps = {
   model: ConversationModel;
+  openFile?: (path: string) => void;
+  locate?: (turn: string) => void;
   loadDetail: LoadToolDetail;
   older?: { label: string; loading: boolean; load: () => void };
 };
@@ -145,14 +148,24 @@ function TraceDetail({
   entry,
   loadDetail,
   close,
+  inspect,
+  jump,
 }: {
   id: string;
   entry: TraceEntry;
   loadDetail: LoadToolDetail;
   close: () => void;
+  inspect?: () => void;
+  jump?: () => void;
 }) {
   const { kind, turn, call, subcall, modelId, durationMs, tool, imageCount } =
     entry;
+  useLayoutEffect(() => {
+    document
+      .getElementById(id)
+      ?.querySelector('button')
+      ?.focus({ preventScroll: true });
+  }, [id]);
   return (
     <section
       className="trace-detail"
@@ -181,6 +194,18 @@ function TraceDetail({
           <X size={16} aria-hidden="true" />
         </button>
       </header>
+      <div className="trace-actions">
+        {jump && (
+          <button type="button" onClick={jump}>
+            定位到对话
+          </button>
+        )}
+        {inspect && (
+          <button type="button" onClick={inspect}>
+            打开文件
+          </button>
+        )}
+      </div>
       <div className="trace-detail-content">
         {modelId && <p>{modelId}</p>}
         {imageCount && <MessageImages id={entry.id} count={imageCount} />}
@@ -229,7 +254,13 @@ const Segment = memo(function Segment({
   );
 });
 
-export function TraceView({ model, loadDetail, older }: TraceProps) {
+export function TraceView({
+  model,
+  loadDetail,
+  older,
+  openFile,
+  locate,
+}: TraceProps) {
   const id = useId();
   const [overview, showOverview] = useState(true);
   const [context, showContext] = useState(true);
@@ -264,10 +295,21 @@ export function TraceView({ model, loadDetail, older }: TraceProps) {
   if (open && !detail) setOpen(false);
   function closeDetail() {
     setOpen(false);
-    document
-      .getElementById(`${id}-${selected}`)
-      ?.focus({ preventScroll: true });
+    const row = document.getElementById(`${id}-${selected}`);
+    row?.focus({ preventScroll: true });
+    if (row && document.activeElement !== row)
+      requestAnimationFrame(() => row.focus({ preventScroll: true }));
   }
+  const path = detail?.tool?.path;
+  const canInspect =
+    !!path && ['read', 'edit', 'write'].includes(detail?.tool?.name ?? '');
+  const turn =
+    detail &&
+    layout.turns.find((rows) =>
+      rows.some(
+        (row) => row.id === detail.id || detail.id.endsWith(`:${row.id}`),
+      ),
+    )?.[0]?.id;
   const progress = progressFor(layout);
   return (
     <div className="trace-view">
@@ -411,6 +453,8 @@ export function TraceView({ model, loadDetail, older }: TraceProps) {
             entry={detail}
             loadDetail={loadDetail}
             close={closeDetail}
+            inspect={canInspect && openFile ? () => openFile(path) : undefined}
+            jump={turn && locate ? () => locate(turn) : undefined}
           />
         )}
       </fieldset>

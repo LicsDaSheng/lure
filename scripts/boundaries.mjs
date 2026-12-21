@@ -76,6 +76,8 @@ for (const file of files) {
         ? [scope, 'shared'].includes(dest) ||
           (scope === 'renderer' && id.endsWith('/assets/logo.svg'))
         : conversationRpc ||
+          (scope === 'renderer' && id === '@tanstack/react-virtual') ||
+          (scope === 'main' && id === '@parcel/watcher') ||
           allowed[scope].includes(id.split('/')[0]) ||
           (['main', 'agent'].includes(scope) && isBuiltin(id));
       if (!valid) throw Error(`${file} 禁止依赖 ${id}`);

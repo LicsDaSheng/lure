@@ -14,6 +14,7 @@ import {
 import {
   channel,
   events,
+  fileEvents,
   libraryEvents,
   modelEvents,
 } from '../shared/constants';
@@ -28,6 +29,7 @@ import { authorized, entryUrl } from './security/origin';
 import { service } from './services';
 import { ChatService } from './services/chat';
 import { ConversationRpc } from './services/conversation-rpc';
+import { FileService } from './services/files';
 import { ProjectService } from './services/projects';
 import { ProxyService } from './services/proxy';
 import { createWindow } from './windows';
@@ -134,6 +136,10 @@ async function start() {
     reads.finish,
     library,
   );
+  const files = new FileService(chat.workspaces, (token) => {
+    if (win && !win.isDestroyed() && !quitting)
+      win.webContents.send(fileEvents, token);
+  });
   const handle = controller(
     service(
       settings,
@@ -155,6 +161,7 @@ async function start() {
         await writeFile(filePath, text, { mode: 0o600 });
         return true;
       },
+      files,
     ),
   );
   await reads.start(handle);
@@ -204,7 +211,15 @@ async function start() {
       return;
     }
     win = createWindow(url);
+    win.webContents.on(
+      'did-start-navigation',
+      (_e, _url, inPlace, mainFrame) => {
+        if (mainFrame && !inPlace) void files.stop();
+      },
+    );
+    win.webContents.on('render-process-gone', () => void files.stop());
     win.once('closed', () => {
+      void files.stop();
       win = undefined;
       models.cancelLogin();
     });
@@ -223,7 +238,11 @@ async function start() {
     chat.close();
     models.close();
     projects.close();
-    void Promise.allSettled([host.close(), reads.close()]).finally(() => {
+    void Promise.allSettled([
+      host.close(),
+      reads.close(),
+      files.stop(),
+    ]).finally(() => {
       db.close();
       app.quit();
     });

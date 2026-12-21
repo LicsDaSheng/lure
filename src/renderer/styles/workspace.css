@@ -122,23 +122,10 @@
 .workspace-conversation-header {
   min-width: 0; user-select: none;
 }
-.workspace-conversation-header h1, .workspace-tabs { app-region: drag; }
+.workspace-conversation-header h1 { app-region: drag; }
 .workspace-conversation-header h1 {
   padding-inline: var(--gutter); line-height: 46px; font-size: 14px; font-weight: 600; color: var(--heading);
 }
-.workspace-tabs:not([hidden]) {
-  display: flex; gap: 28px; padding-inline: var(--gutter); border-bottom: 1px solid var(--divider);
-}
-.workspace-tabs button {
-  position: relative; height: 36px; font-weight: 500; color: var(--muted-foreground); app-region: no-drag;
-}
-.workspace-tabs button:hover { color: var(--heading); }
-.workspace-tabs button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.workspace-tabs button[aria-selected=true] { color: var(--primary); }
-.workspace-tabs button[aria-selected=true]::after {
-  content: ''; position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: currentColor;
-}
-.workspace-conversation > :is(.workspace-thread, [role=tabpanel], [role=region]) { min-height: 0; min-width: 0; }
 .workspace-thread:not([hidden]) { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .conversation-empty { place-self: center; margin: auto; padding: 12px; text-align: center; }
 .conversation-empty svg { margin: 0 auto 12px; color: var(--primary); }

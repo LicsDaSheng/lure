@@ -139,21 +139,32 @@ export class Sessions extends Repository {
   summaries() {
     return this.db
       .prepare(
-        `SELECT s.id,s.projectId,s.title,s.updated,w.path AS worktreePath,
+        `SELECT s.id,s.projectId,s.title,s.updated,s.workspaceId,w.path AS worktreePath,
                 CASE WHEN s.status='failed' THEN 'failed' END AS activity FROM sessions s
          LEFT JOIN workspaces w ON w.id=s.workspaceId AND w.kind='worktree'
          JOIN projects p ON p.id=s.projectId WHERE p.status='active'
          ORDER BY s.updated DESC,s.rowid DESC`,
       )
       .all()
-      .map(({ id, projectId, title, updated, worktreePath, activity }) => ({
-        id,
-        projectId,
-        title,
-        updated,
-        ...(worktreePath && { worktreePath }),
-        ...(activity && { activity }),
-      }));
+      .map(
+        ({
+          id,
+          projectId,
+          title,
+          updated,
+          workspaceId,
+          worktreePath,
+          activity,
+        }) => ({
+          id,
+          projectId,
+          title,
+          updated,
+          ...(workspaceId !== projectId && { workspaceId }),
+          ...(worktreePath && { worktreePath }),
+          ...(activity && { activity }),
+        }),
+      );
   }
   get(project: string, id?: string) {
     return id === undefined

@@ -1,5 +1,5 @@
 import { ChevronRight, LoaderCircle } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import {
   type CardProps,
   cardFor,
@@ -7,6 +7,7 @@ import {
   InputBlock,
 } from './coding-cards';
 import { duration } from './coding-words';
+import { useExpansion } from './expansion';
 import { FullToolContent } from './use-tool-content';
 
 export {
@@ -24,7 +25,7 @@ export const ToolCard = memo(function ToolCard({
   full = false,
   defaultOpen = full,
 }: CardProps & { defaultOpen?: boolean; full?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useExpansion(`tool:${message.id}`, defaultOpen);
   const card = cardFor(message.name);
   const Detail =
     card.detail ?? (message.preview !== undefined ? GenericDetail : undefined);
