@@ -1,4 +1,5 @@
 import {
+  ListTree,
   LoaderCircle,
   MessageCircle,
   PanelRightOpen,
@@ -21,6 +22,8 @@ export function TabBar({
   keep,
   move,
   create,
+  tracing,
+  toggleTrace,
   showTools,
   busy,
 }: {
@@ -33,6 +36,8 @@ export function TabBar({
   keep: (id: string) => void;
   move: (id: string, to: string) => void;
   create: () => void;
+  tracing?: boolean;
+  toggleTrace?: () => void;
   showTools?: () => void;
   busy: boolean;
 }) {
@@ -194,6 +199,20 @@ export function TabBar({
         <Plus size={17} />
       </button>
       <div className="window-drag" />
+      {toggleTrace && (
+        <button
+          className="workbench-icon"
+          id="trace-toggle"
+          type="button"
+          title={tracing ? '关闭轨迹' : '查看轨迹'}
+          aria-label="轨迹"
+          aria-pressed={tracing}
+          aria-controls="active-content"
+          onClick={toggleTrace}
+        >
+          <ListTree size={17} aria-hidden="true" />
+        </button>
+      )}
       {showTools && (
         <button
           className="workbench-icon"

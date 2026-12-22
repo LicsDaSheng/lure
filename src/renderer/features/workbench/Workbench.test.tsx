@@ -120,9 +120,7 @@ test('引用路径只返回同一工作树的已打开对话，不覆盖已有�
   const tabs = createTabs();
   tabs.chat('p', null);
   tabs.file('p', 'p', 'a b.md');
-  const { result } = renderHook(() =>
-    useWorkbenchTabs(project, chat, tabs, false),
-  );
+  const { result } = renderHook(() => useWorkbenchTabs(project, chat, tabs));
   expect(result.current.citeFile).toBeUndefined();
   act(() => tabs.file('p', 'tree', 'a b.md'));
   act(() => result.current.citeFile?.());

@@ -189,7 +189,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
   view.unmount();
 });
 
-it('无提供商直接进入模型设置；返回工作区后可从右侧菜单再进入', async () => {
+it('无提供商直接进入模型设置；返回工作区后可从左侧菜单再进入', async () => {
   window.lure = {
     files: {
       list: async () => ({ entries: [], truncated: false }),
@@ -455,7 +455,7 @@ async function renderTwoProjects(
       watch: () => () => {},
     },
     environment: vi.fn(),
-    library: { run: vi.fn(), distill: vi.fn() },
+    library: { run: async () => ({ items: [], total: 0 }), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
     projects: { ...projectBridge, list: async () => projects },
@@ -476,6 +476,32 @@ async function renderTwoProjects(
     second: sidebar.getByRole('button', { name: '项目乙' }),
   };
 }
+
+it('搜索设置只筛选导航，回车打开结果，清空搜索不影响右侧草稿', async () => {
+  const { sidebar } = await renderTwoProjects();
+  fireEvent.click(sidebar.getByRole('button', { name: '设置' }));
+  const menu = within(screen.getByRole('navigation', { name: '设置菜单' }));
+  const search = menu.getByRole('searchbox', { name: '搜索设置' });
+  const query = (value: string) =>
+    fireEvent.change(search, { target: { value } });
+  query('  deepseek ');
+  expect(menu.queryByRole('button', { name: '通用设置' })).toBeNull();
+  expect(screen.getByRole('heading', { name: '通用设置' })).toBeDefined();
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(
+    menu.getByRole('button', { name: '模型设置', current: 'page' }),
+  ).toBeDefined();
+  expect(menu.getByRole('button', { name: '通用设置' })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 兼容模式' }));
+  fireEvent.change(screen.getByLabelText('名称'), {
+    target: { value: '草稿' },
+  });
+  query('无此项');
+  expect(menu.getByText('未找到相关设置')).toBeDefined();
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(menu.getByRole('button', { name: '已归档项目' })).toBeDefined();
+  expect(screen.getByDisplayValue('草稿')).toBeDefined();
+});
 
 it('通用设置默认一档，调整后已有对话立即按新档位显示，不重载历史', async () => {
   const { history } = await renderTwoProjects();
@@ -685,11 +711,15 @@ it('右栏打开时对话可继续编辑，切换面板后记住宽度并可收�
   fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
   const aside = screen.getByRole('complementary', { name: '工作区工具' });
   const tools = within(aside);
-  expect(
-    tools.getByRole('tab', { name: '文件', selected: true }),
-  ).toBeDefined();
-  fireEvent.click(tools.getByRole('tab', { name: '轨迹' }));
-  expect(tools.getByRole('region', { name: '轨迹记录' })).toBeDefined();
+  const files = tools.getByRole('tab', { name: '文件', selected: true });
+  const notes = tools.getByRole('tab', { name: '笔记' });
+  expect(tools.getAllByRole('tab')).toEqual([files, notes]);
+  fireEvent.keyDown(files, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(notes);
+  fireEvent.keyDown(notes, { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(files);
+  fireEvent.keyDown(files, { key: 'End' });
+  expect(tools.getByRole('tabpanel', { name: '项目笔记' })).toBeDefined();
   expect(screen.getByRole('log')).toBeDefined();
   fireEvent.keyDown(tools.getByRole('button', { name: '调整右侧栏宽度' }), {
     key: 'ArrowLeft',
@@ -697,7 +727,7 @@ it('右栏打开时对话可继续编辑，切换面板后记住宽度并可收�
   fireEvent.click(tools.getByRole('button', { name: '收起右侧栏' }));
   fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
   expect(
-    tools.getByRole('tab', { name: '轨迹', selected: true }),
+    tools.getByRole('tab', { name: '笔记', selected: true }),
   ).toBeDefined();
   expect(JSON.parse(localStorage.getItem('lure.tools') ?? '{}').width).toBe(
     330,
@@ -705,6 +735,23 @@ it('右栏打开时对话可继续编辑，切换面板后记住宽度并可收�
   expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe(
     '草稿',
   );
+});
+
+it('旧轨迹偏好回退为收起的文件面板，保留宽度并继续显示对话', async () => {
+  localStorage.setItem(
+    'lure.tools',
+    JSON.stringify({ panel: 'trace', open: true, width: 420 }),
+  );
+  await renderTwoProjects();
+  expect(screen.getByRole('log')).toBeDefined();
+  expect(
+    screen.queryByRole('complementary', { name: '工作区工具' }),
+  ).toBeNull();
+  expect(JSON.parse(localStorage.getItem('lure.tools') ?? '{}')).toEqual({
+    panel: 'files',
+    open: false,
+    width: 420,
+  });
 });
 
 it('对话按项目开标签；关闭只移除标签并回到最近使用的对话', async () => {

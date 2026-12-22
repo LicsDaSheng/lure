@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { Project } from '../../../shared/projects';
 import type { ChatStore } from '../conversation/store';
@@ -9,7 +9,6 @@ export function useWorkbenchTabs(
   project: Project,
   chat: ChatStore,
   tabs: Tabs,
-  displayTrace: boolean,
 ) {
   const id = project.id;
   const group = useStore(tabs.store, (s) => s[id]);
@@ -22,6 +21,7 @@ export function useWorkbenchTabs(
   const loading = useStore(chat.store, (s) => s.threads[id]?.loading);
   const workspace = useStore(chat.store, (s) => s.threads[id]?.workspace);
   const source = useStore(chat.store, (s) => s.threads[id]?.sourceMessage);
+  const focusRequest = useStore(chat.store, (s) => s.threads[id]?.focusRequest);
   const session = sessions.find(
     (item) => item.projectId === id && item.id === sessionId,
   );
@@ -32,8 +32,16 @@ export function useWorkbenchTabs(
     return agents?.find((a) => a.id === thread.agentId);
   });
   const title = session?.title ?? project.name;
-  const traceTitle = agent ? `${title} · ${agent.name}` : title;
   const showChat = !group || active?.kind === 'chat';
+  const chatTab = group?.items.find(
+    (tab) => tab.kind === 'chat' && tab.sessionId === sessionId,
+  );
+  // 预览文件时保留原对话的轨迹详情；切换会话或关闭对话标签时退出。
+  const [traceTab, setTraceTab] = useState<Tab>();
+  if (traceTab && traceTab !== chatTab) setTraceTab(undefined);
+  useLayoutEffect(() => {
+    if (focusRequest) setTraceTab(undefined);
+  }, [focusRequest]);
 
   // 新对话首次发送时原位替换草稿，不抢占其他正在浏览的标签。
   const previous = useRef(sessionId);
@@ -64,8 +72,9 @@ export function useWorkbenchTabs(
 
   // 来源高亮会停留数秒，只在收到新定位请求时切换标签，不锁住用户的下一次选择。
   useLayoutEffect(() => {
-    if (source && sessionId && tabs.get(id).active !== chatKey(sessionId))
-      tabs.chat(id, sessionId);
+    if (!source || !sessionId) return;
+    setTraceTab(undefined);
+    if (tabs.get(id).active !== chatKey(sessionId)) tabs.chat(id, sessionId);
   }, [source, id, sessionId, tabs]);
   const pending = workspace?.kind === 'new' && !session?.workspaceId;
   useEffect(() => {
@@ -88,36 +97,6 @@ export function useWorkbenchTabs(
           : id);
   const workspaceId = file?.workspaceId ?? (showChat ? chatWorkspace : id);
 
-  // 文件只关联同一工作目录里最近访问的会话，优先采用独立子代理的目录。
-  const related = file
-    ? group?.recent
-        .toReversed()
-        .map((key) => group.items.find((t) => t.id === key))
-        .find(
-          (t) =>
-            t?.kind === 'chat' &&
-            t.sessionId &&
-            sessions.some(
-              (s) =>
-                s.id === t.sessionId &&
-                (s.id === sessionId ? chatWorkspace : (s.workspaceId ?? id)) ===
-                  file.workspaceId,
-            ),
-        )
-    : active;
-  const traceSession = related?.kind === 'chat' ? related.sessionId : undefined;
-  useEffect(() => {
-    if (
-      displayTrace &&
-      file &&
-      traceSession &&
-      traceSession !== sessionId &&
-      !loading &&
-      !source
-    )
-      void chat.selectSession(id, traceSession);
-  }, [displayTrace, file, traceSession, sessionId, loading, source, chat, id]);
-
   // 文件标签可跨工作树保留，只向同一工作区仍然打开的主对话插入相对路径。
   const citeFile =
     file &&
@@ -125,7 +104,7 @@ export function useWorkbenchTabs(
     !agent &&
     file.workspaceId === chatWorkspace &&
     sessionId !== undefined &&
-    group?.items.some((tab) => tab.id === chatKey(sessionId))
+    chatTab
       ? () => {
           const draft = chat.store.getState().threads[id]?.draft ?? '';
           tabs.chat(id, sessionId);
@@ -160,8 +139,13 @@ export function useWorkbenchTabs(
     showChat,
     pending,
     workspaceId,
-    traceSession,
-    traceTitle,
+    tracing: !!traceTab,
+    traceTitle: agent ? `${title} · ${agent.name}` : title,
+    toggleTrace:
+      chatTab && chatTab === active
+        ? () => setTraceTab(traceTab ? undefined : chatTab)
+        : undefined,
+    closeTrace: () => setTraceTab(undefined),
     citeFile,
     activate,
     close,

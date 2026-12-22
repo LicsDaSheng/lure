@@ -40,6 +40,13 @@ const snapshot: ChatSnapshot = {
   ],
 };
 
+function openTrace() {
+  fireEvent.click(screen.getByRole('button', { name: '轨迹', pressed: false }));
+  const trace = within(screen.getByRole('region', { name: '轨迹' }));
+  const list = within(trace.getByRole('region', { name: '轨迹记录' }));
+  return { trace, list };
+}
+
 test('可见思考、并行工具与纯工具回复按模型调用计数，引用和压缩不引入用户轮次', () => {
   const entries = traceEntries(
     [
@@ -69,78 +76,70 @@ test('可见思考、并行工具与纯工具回复按模型调用计数，引�
   expect(entries.filter((e) => e.kind === 'context')).toHaveLength(2);
 });
 
-test('轨迹不受精简模式限制，支持概览定位、详情、显示列和搜索，返回对话保留草稿', async () => {
+test('顶部轨迹按钮隐藏对话与输入，再次点击恢复原节点和草稿', async () => {
   const { chat, projectId } = setup(undefined, undefined, 1, true);
   await screen.findByRole('button', { name: '切换项目：示例' });
-  act(() =>
-    chat.patch(projectId, { sessionId: 'a', snapshot, draft: '继续检查' }),
-  );
-  fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
-  expect(
-    within(screen.getByRole('tablist', { name: '工具面板' }))
-      .getAllByRole('tab')
-      .map((tab) => tab.textContent),
-  ).toEqual(['文件', '轨迹', '笔记']);
-  const tab = screen.getByRole('tab', { name: '轨迹' });
-  fireEvent.click(tab);
-  fireEvent.keyDown(tab, { key: 'ArrowRight' });
-  expect(screen.getByRole('tab', { name: '笔记', selected: true })).toBe(
-    document.activeElement,
-  );
-  fireEvent.keyDown(document.activeElement as HTMLElement, {
-    key: 'ArrowLeft',
-  });
-  expect(tab.getAttribute('aria-selected')).toBe('true');
-  expect(screen.getByRole('log')).toBeDefined();
-  const list = within(screen.getByRole('region', { name: '轨迹记录' }));
+  act(() => chat.patch(projectId, { sessionId: 'a', snapshot }));
+  const log = screen.getByRole('log');
+  const input = screen.getByRole('textbox', { name: '消息' });
+  fireEvent.change(input, { target: { value: '继续检查' } });
+  openTrace();
+  for (const node of [log, input]) {
+    expect(node.isConnected).toBe(true);
+    expect(node.closest('[inert][aria-hidden="true"]')).not.toBeNull();
+  }
+  expect(screen.queryByRole('log')).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '消息' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '轨迹', pressed: true }));
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
+  expect(screen.getByRole('log')).toBe(log);
+  expect(screen.getByRole('textbox', { name: '消息' })).toBe(input);
+  expect(input.closest('[inert]')).toBeNull();
+  expect(input).toHaveProperty('value', '继续检查');
+});
+
+test('精简模式下轨迹直接显示轮次和时长，关闭详情恢复焦点', async () => {
+  const { chat, projectId } = setup(undefined, undefined, 1, true);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  act(() => chat.patch(projectId, { sessionId: 'a', snapshot }));
+  const { trace, list } = openTrace();
+  for (const name of ['时长', '轮次', '调用', '子调用', '轨迹选项'])
+    expect(trace.queryByRole('button', { name })).toBeNull();
+  expect(trace.queryByRole('searchbox')).toBeNull();
+  expect(trace.queryByRole('group', { name: '轨迹概览' })).toBeNull();
   expect(list.getByText(/初始系统提示词/)).toBeDefined();
   expect(list.getByText(/123 字符/)).toBeDefined();
-  expect(list.getByText('先读取源码')).toBeDefined();
   expect(list.getByText('第 1 轮')).toBeDefined();
-  for (const name of ['时长', '调用', '子调用'])
-    fireEvent.click(screen.getByRole('button', { name }));
-  expect(list.getByText('调用 2')).toBeDefined();
-  expect(list.getByText('子 2')).toBeDefined();
-  expect(list.getAllByText('2.0s')).toHaveLength(2);
-  const segment = screen.getByRole('button', { name: /定位工具.*main.ts/ });
-  fireEvent.click(segment);
+  expect(list.queryByText(/^(调用|子调用|子) \d+$/)).toBeNull();
+  const reply = list.getByRole('button', { name: /先读取源码/ });
   const row = list.getByRole('button', { name: /main.ts/ });
-  expect(document.activeElement).toBe(row);
+  expect(within(reply).getByText('2.0s')).toBeDefined();
+  expect(within(row).getByText('15ms')).toBeDefined();
   expect(screen.queryByRole('region', { name: '轨迹详情' })).toBeNull();
   fireEvent.click(row);
-  const panel = screen.getByRole('region', { name: '轨迹详情' });
+  const panel = trace.getByRole('region', { name: '轨迹详情' });
   expect(row.getAttribute('aria-expanded')).toBe('true');
   expect(row.getAttribute('aria-controls')).toBe(panel.id);
   expect(list.queryByRole('article')).toBeNull();
   expect(
     within(panel).getByRole('article').querySelector('details')?.open,
   ).toBe(true);
+  expect(within(panel).getByText('子调用 1')).toBeDefined();
   expect(panel.textContent).toContain(tool.preview);
-  const reply = list.getByRole('button', { name: /先读取源码/ });
   fireEvent.click(reply);
-  const detail = within(screen.getByRole('region', { name: '轨迹详情' }));
+  const detail = within(trace.getByRole('region', { name: '轨迹详情' }));
   expect(row.getAttribute('aria-expanded')).toBe('false');
   expect(detail.getByText('先读取源码')).toBeDefined();
   expect(detail.getByText('test-model')).toBeDefined();
+  expect(detail.getByText('调用 1')).toBeDefined();
   expect(detail.getByText('2.0s')).toBeDefined();
   expect(detail.queryByRole('article')).toBeNull();
   fireEvent.click(detail.getByRole('button', { name: '关闭轨迹详情' }));
   expect(document.activeElement).toBe(reply);
   expect(screen.queryByRole('region', { name: '轨迹详情' })).toBeNull();
-  fireEvent.click(row);
-  const search = screen.getByRole('searchbox', { name: '搜索轨迹' });
-  fireEvent.change(search, { target: { value: 'enoent' } });
-  expect(list.getAllByRole('button')).toHaveLength(1);
-  expect(screen.queryByRole('region', { name: '轨迹详情' })).toBeNull();
-  expect(list.getByText(/other.ts/)).toBeDefined();
-  fireEvent.change(search, { target: { value: '没有这段话' } });
-  expect(list.getByText('没有匹配的记录')).toBeDefined();
-  fireEvent.keyDown(tab, { key: 'ArrowLeft' });
+  fireEvent.click(screen.getByRole('button', { name: '关闭轨迹' }));
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
   expect(screen.getByRole('log')).toBeDefined();
-  expect(
-    (screen.getByRole('textbox', { name: '消息' }) as HTMLTextAreaElement)
-      .value,
-  ).toBe('继续检查');
 });
 
 test('工具与全局指令只在点击后加载历史原文，项目指令和移除记录不请求正文', async () => {
@@ -177,10 +176,8 @@ test('工具与全局指令只在点击后加载历史原文，项目指令和�
       },
     }),
   );
-  fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
-  fireEvent.click(screen.getByRole('tab', { name: '轨迹' }));
-  const list = within(screen.getByRole('region', { name: '轨迹记录' }));
-  const panel = () => screen.getByRole('region', { name: '轨迹详情' });
+  const { trace, list } = openTrace();
+  const panel = () => trace.getByRole('region', { name: '轨迹详情' });
   const label = `工具与全局指令 · ${prompt.contextChars} 字符`;
   expect(load).not.toHaveBeenCalled();
   fireEvent.click(list.getByText(label));
@@ -203,7 +200,7 @@ test('工具与全局指令只在点击后加载历史原文，项目指令和�
   expect(load).toHaveBeenCalledTimes(2);
 });
 
-test('右侧详情直接展示长文本和工具内容，切换记录不复用上一个工具的分页', async () => {
+test('轨迹详情展示长文本和工具内容，切换记录不复用分页，Esc 逐级退出', async () => {
   const { chat, projectId } = setup(undefined, undefined, 1, true);
   await screen.findByRole('button', { name: '切换项目：示例' });
   const ref = { entryId: 7, callId: 'read', kind: 'read' as const };
@@ -226,10 +223,8 @@ test('右侧详情直接展示长文本和工具内容，切换记录不复用�
       },
     }),
   );
-  fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
-  fireEvent.click(screen.getByRole('tab', { name: '轨迹' }));
-  const list = within(screen.getByRole('region', { name: '轨迹记录' }));
-  const panel = () => screen.getByRole('region', { name: '轨迹详情' });
+  const { trace, list } = openTrace();
+  const panel = () => trace.getByRole('region', { name: '轨迹详情' });
   fireEvent.click(list.getByRole('button', { name: /说明/ }));
   expect(panel().querySelector('pre')?.textContent).toBe(text);
   expect(load).not.toHaveBeenCalled();
@@ -246,11 +241,15 @@ test('右侧详情直接展示长文本和工具内容，切换记录不复用�
   fireEvent.click(other);
   expect(screen.queryByRole('region', { name: '轨迹详情' })).toBeNull();
   fireEvent.click(other);
-  fireEvent.keyDown(other, { key: 'Escape' });
+  fireEvent.keyDown(panel(), { key: 'Escape' });
   expect(screen.queryByRole('region', { name: '轨迹详情' })).toBeNull();
+  expect(document.activeElement).toBe(other);
+  fireEvent.keyDown(other, { key: 'Escape' });
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
+  expect(screen.getByRole('log')).toBeDefined();
 });
 
-test('轨迹加载更早记录，接收不改变布局的增量帧并在切换会话时清空', async () => {
+test('轨迹加载更早记录并接收增量帧，切换会话退出轨迹且不继承详情', async () => {
   const { chat, projectId } = setup(undefined, undefined, 4, true);
   await screen.findByRole('button', { name: '切换项目：示例' });
   act(() =>
@@ -279,13 +278,14 @@ test('轨迹加载更早记录，接收不改变布局的增量帧并在切换�
       run,
     }),
   );
-  fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
-  fireEvent.click(screen.getByRole('tab', { name: '轨迹' }));
-  const list = within(screen.getByRole('region', { name: '轨迹记录' }));
+  const { list } = openTrace();
   fireEvent.click(list.getByRole('button', { name: '加载更早的消息' }));
   await list.findByText('历史提问');
   expect(older).toHaveBeenCalledWith(projectId, 'a', 10);
-  expect(list.getByText('第 3 轮')).toBeDefined();
+  for (const [index, name] of [/历史提问/, /检查入口/, /当前提问/].entries())
+    expect(list.getByRole('button', { name }).textContent).toContain(
+      `第 ${index + 1} 轮`,
+    );
   fireEvent.click(list.getByRole('button', { name: /开始回答/ }));
   const detail = screen.getByRole('region', { name: '轨迹详情' });
   const thread = chat.store.getState().threads[projectId];
@@ -297,20 +297,30 @@ test('轨迹加载更早记录，接收不改变布局的增量帧并在切换�
   );
   expect(list.getByText('开始回答问题')).toBeDefined();
   expect(within(detail).getByText('开始回答问题')).toBeDefined();
+  fireEvent.click(list.getByRole('button', { name: /检查入口/ }));
   act(() =>
-    chat.patch(projectId, { sessionId: 'b', run: undefined, snapshot }),
+    chat.patch(projectId, {
+      sessionId: 'b',
+      run: undefined,
+      snapshot: {
+        ...snapshot,
+        messages: [{ id: '1', role: 'user', text: '另一条提问' }],
+      },
+    }),
   );
   expect(
-    screen.getByRole('tab', { name: '另一条' }).getAttribute('aria-selected'),
-  ).toBe('true');
-  expect(screen.getByRole('searchbox', { name: '搜索轨迹' })).toBeDefined();
-  expect(
-    screen.getByRole('tab', { name: '轨迹', selected: true }),
+    screen.getByRole('tab', { name: '另一条', selected: true }),
   ).toBeDefined();
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
+  expect(screen.getByRole('log').textContent).toContain('另一条提问');
+  const { list: current } = openTrace();
+  expect(current.queryByText('历史提问')).toBeNull();
+  expect(current.getByText('另一条提问')).toBeDefined();
+  expect(current.getByText('第 1 轮')).toBeDefined();
   expect(screen.queryByRole('region', { name: '轨迹详情' })).toBeNull();
 });
 
-test('从轨迹打开工具文件，在文件标签中保留关联对话并能定位回原轮次', async () => {
+test('从轨迹打开文件后停留在文件标签，切回原标签可从详情定位到对话', async () => {
   const { chat, projectId } = setup(undefined, undefined, 1, true);
   await screen.findByRole('button', { name: '切换项目：示例' });
   const read = vi.fn().mockResolvedValue({ text: '文件内容' });
@@ -329,14 +339,8 @@ test('从轨迹打开工具文件，在文件标签中保留关联对话并能�
     });
     chat.patch(projectId, { sessionId: 'a', snapshot });
   });
-  fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
-  fireEvent.click(screen.getByRole('tab', { name: '轨迹' }));
-  fireEvent.click(
-    within(screen.getByRole('region', { name: '轨迹记录' })).getByRole(
-      'button',
-      { name: /main.ts/ },
-    ),
-  );
+  const { list } = openTrace();
+  fireEvent.click(list.getByRole('button', { name: /main.ts/ }));
   fireEvent.click(screen.getByRole('button', { name: '打开文件' }));
   expect(await screen.findByText('文件内容')).toBeDefined();
   expect(read).toHaveBeenCalledWith(
@@ -346,9 +350,15 @@ test('从轨迹打开工具文件，在文件标签中保留关联对话并能�
   expect(
     screen.getByRole('tab', { name: 'main.ts', selected: true }),
   ).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: '定位到对话' }));
+  expect(screen.queryByRole('button', { name: '轨迹' })).toBeNull();
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: '检查源码' }));
+  const detail = within(screen.getByRole('region', { name: '轨迹详情' }));
+  expect(detail.getByRole('article').textContent).toContain(tool.preview);
+  fireEvent.click(detail.getByRole('button', { name: '定位到对话' }));
   expect(
     screen.getByRole('tab', { name: '检查源码', selected: true }),
   ).toBeDefined();
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
   expect(screen.getByRole('log')).toBeDefined();
 });

@@ -1,9 +1,4 @@
-import {
-  FolderTree,
-  ListTree,
-  NotebookText,
-  PanelRightClose,
-} from 'lucide-react';
+import { FolderTree, NotebookText, PanelRightClose } from 'lucide-react';
 import {
   type ReactNode,
   useCallback,
@@ -14,7 +9,6 @@ import {
 
 const panels = [
   ['files', '文件', FolderTree],
-  ['trace', '轨迹', ListTree],
   ['notes', '笔记', NotebookText],
 ] as const;
 export type Panel = (typeof panels)[number][0];
@@ -26,7 +20,7 @@ function preferences(): { panel: Panel; open: boolean; width: number } {
     const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
     return {
       panel: panels.find(([name]) => name === saved.panel)?.[0] ?? 'files',
-      open: saved.open === true,
+      open: saved.panel !== 'trace' && saved.open === true,
       width: Number.isFinite(saved.width) ? limit(saved.width) : 320,
     };
   } catch {
@@ -78,10 +72,10 @@ export function RightSidebar({
             const index = panels.findIndex(([id]) => id === tools.panel);
             const next = (
               {
-                ArrowRight: (index + 1) % 3,
-                ArrowLeft: (index + 2) % 3,
+                ArrowRight: (index + 1) % panels.length,
+                ArrowLeft: (index + panels.length - 1) % panels.length,
                 Home: 0,
-                End: 2,
+                End: panels.length - 1,
               } as Record<string, number>
             )[e.key];
             if (next === undefined) return;

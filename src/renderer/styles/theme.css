@@ -4,6 +4,13 @@
 
   --background: #f5f5fa;
   --sidebar: #f7f7fb;
+  --settings-sidebar: #f9f9fa;
+  --settings-selected: #e8eaec;
+  --settings-muted: #5d5f62;
+  --settings-divider: #e6e6e7;
+  --settings-accent: #0868f5;
+  --settings-track: #e3e3e4;
+  --settings-thumb: #ffffff;
   --sidebar-gradient: linear-gradient(to bottom, color-mix(in srgb, var(--primary) 5%, var(--sidebar)), var(--sidebar) 74%);
   --sidebar-action: color-mix(in srgb, var(--content) 82%, transparent);
   --sidebar-action-hover: var(--content);
@@ -77,6 +84,13 @@
 
   --background: #111112;
   --sidebar: #262a32;
+  --settings-sidebar: #1c1d20;
+  --settings-selected: var(--selected);
+  --settings-muted: var(--muted-foreground);
+  --settings-divider: var(--divider);
+  --settings-accent: #78abff;
+  --settings-track: var(--disabled);
+  --settings-thumb: #ffffff;
   --sidebar-gradient: linear-gradient(to bottom, #2d3340, var(--sidebar) 35% 68%, #2d303a);
   --sidebar-action: #3a404a;
   --sidebar-action-hover: #444a55;

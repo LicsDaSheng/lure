@@ -1,22 +1,10 @@
 @import 'tailwindcss';
 @import './theme.css';
-/* macOS 的窗口控制按钮由系统绘制，设置页避开左上角。 */
-.macos #root:has(> .settings-page) { height: 100dvh; padding-top: 46px; }
-.macos .settings-page { height: 100%; overflow-y: auto; padding-top: 8px; }
-.macos #root:has(> .settings-page)::before {
-  content: ''; position: fixed; inset: 0 0 auto; height: 46px; app-region: drag;
-}
+@import './settings.css';
 body {background:var(--background);color:var(--foreground);font-family:system-ui,sans-serif}
 p {color:var(--muted-foreground)}
 [role=alert] {color:var(--error)}
-.settings-page :is(h1, h2, h3, strong) {color:var(--heading)}
-.settings-page :is(input, textarea)::placeholder {color:var(--placeholder)}
-.panel {background:var(--content);border:1px solid var(--border);border-radius:16px}
-.row {display:flex;align-items:center;gap:16px;padding:24px}
-.row + .row {border-top:1px solid var(--divider)}
-.row svg {color:var(--primary)}
 h2 {font-weight:600}
-.row p {font-size:14px;margin-top:4px}
 button {display:flex;align-items:center;gap:8px;cursor:pointer;min-height:32px}
 button:focus-visible {outline:3px solid var(--ring);outline-offset:4px}
 button:disabled {cursor:wait}
@@ -26,9 +14,13 @@ button:disabled {cursor:wait}
 [role=switch] span[data-state=checked] {transform:translateX(20px)}
 @media(prefers-reduced-motion:no-preference){[role=switch] span {transition:transform 140ms ease-out}}
 
-.model-panel { padding: 20px; display: grid; gap: 16px; }
-.model-panel p { font-size: 0.875rem; }
-.model-options, .model-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.settings-row [role=switch] { flex: none; width: 32px; min-height: 20px; padding: 2px; background: var(--settings-track); }
+.settings-row [role=switch][data-state=checked] { background: var(--settings-accent); }
+.settings-row [role=switch] span { width: 16px; height: 16px; background: var(--settings-thumb); }
+.settings-row [role=switch] span[data-state=checked] { transform: translateX(12px); }
+.settings-row [role=switch]:disabled { opacity: .55; }
+
+.model-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .model-button { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; padding: 5px 11px; min-height: 36px; justify-content: center; font-size: 0.875rem; }
 .model-button:where(:hover:not(:disabled)) { background: var(--hover); border-color: var(--primary); }
 .model-button[aria-pressed='true'], .model-retry { background: var(--selected); border-color: var(--primary); color: var(--primary); font-weight: 600; }
@@ -50,30 +42,6 @@ button:disabled {cursor:wait}
 .model-list button { flex-shrink: 0; }
 .model-wrap { overflow-wrap: anywhere; min-width: 0; }
 
-.settings-page { max-width: 1040px; margin-inline: auto; padding: clamp(16px, 4vw, 40px); }
-.settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
-.settings-header h1 { font-size: 1.75rem; font-weight: 600; }
-.settings-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(126px, 24%, 172px); gap: clamp(10px, 2vw, 20px); align-items: start; }
-.settings-content { grid-column: 1; grid-row: 1; min-width: 0; }
-.settings-menu { grid-column: 2; grid-row: 1; display: grid; padding: 6px; gap: 4px; }
-.settings-menu-item { width: 100%; display: flex; align-items: center; justify-content: start; gap: 7px; border-radius: 8px; min-height: 40px; padding: 6px 8px; white-space: nowrap; font-size: 0.875rem; }
-.settings-menu-item svg { flex-shrink: 0; }
-.settings-menu-item:hover { background: var(--hover); }
-.settings-menu-item[aria-current='page'] { background: var(--selected); color: var(--primary); font-weight: 600; }
-.settings-section-heading h2 { font-size: 1.25rem; }
-.settings-section-heading p { margin-top: 4px; }
-.settings-general .settings-section-heading { padding: 20px; border-bottom: 1px solid var(--divider); }
-.settings-general h3 { font-weight: 600; }
-.settings-detail { flex-wrap: wrap; }
-.settings-detail .grow { flex: 1 1 200px; }
-.settings-detail select { border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px 10px; font-size: 14px; background: var(--input); color: var(--foreground); }
-.settings-detail select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.settings-message { padding: 0 20px 16px; }
-
-.proxy-settings { border-top: 1px solid var(--divider); }
-.proxy-settings .row { flex-wrap: wrap; padding: 20px; gap: 12px; }
-.proxy-settings .grow { flex: 1 1 180px; }
-.proxy-toggle { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; cursor: pointer; }
-.proxy-toggle input { accent-color: var(--primary); width: 18px; height: 18px; }
-.proxy-fields { padding: 0 20px 20px; gap: 12px; font-size: 0.875rem; }
-.proxy-fields input { display: block; margin-top: 6px; font-weight: 400; }
+.settings-page .model-button { min-height: 30px; padding: 4px 10px; border-radius: 9px; font-size: 13px; font-weight: 500; }
+.settings-page .model-button[aria-pressed='true'] { color: var(--heading); }
+.settings-page .proxy-fields .model-actions { justify-content: flex-end; }

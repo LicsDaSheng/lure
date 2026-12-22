@@ -1,6 +1,6 @@
-import { Network } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ProxySettings, proxySettings } from '../../../shared/proxy';
+import { SettingSwitch } from './SettingSwitch';
 
 const fields = [
   { name: 'httpProxy', label: 'HTTP 代理', example: 'http://127.0.0.1:7890' },
@@ -90,31 +90,23 @@ export function NetworkProxy() {
     }
   }
   return (
-    <form
-      className="proxy-settings"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void apply('save');
-      }}
-    >
-      <div className="row">
-        <Network aria-hidden="true" />
-        <div className="grow">
-          <h3>网络代理</h3>
-          <p>用于模型列表、对话和 Codex 令牌请求，不改变系统浏览器设置。</p>
-        </div>
-        <label className="proxy-toggle">
-          <input
-            type="checkbox"
-            checked={draft?.enabled ?? false}
-            disabled={!draft || !!busy}
-            onChange={(event) => edit({ enabled: event.target.checked })}
-          />
-          启用网络代理
-        </label>
-      </div>
-      {draft && (
-        <div className="model-form proxy-fields">
+    <section className="settings-group">
+      <h2>网络</h2>
+      <SettingSwitch
+        label="启用网络代理"
+        description="用于模型列表、对话和 Codex 令牌请求。保存后生效，不改变系统浏览器设置。"
+        checked={draft?.enabled ?? false}
+        disabled={!draft || !!busy}
+        onCheckedChange={(enabled) => edit({ enabled })}
+      />
+      {draft && (draft.enabled || saved?.enabled) && (
+        <form
+          className="model-form proxy-fields"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void apply('save');
+          }}
+        >
           {draft.enabled && (
             <>
               <p>
@@ -163,7 +155,7 @@ export function NetworkProxy() {
               {busy === 'save' ? '正在保存…' : '保存代理设置'}
             </button>
           </div>
-        </div>
+        </form>
       )}
       {notice && (
         <p
@@ -173,6 +165,6 @@ export function NetworkProxy() {
           {notice.text}
         </p>
       )}
-    </form>
+    </section>
   );
 }

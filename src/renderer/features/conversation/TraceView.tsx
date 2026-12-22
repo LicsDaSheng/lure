@@ -1,4 +1,4 @@
-import { ArrowRight, Clock3, Ellipsis, Rows2, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import {
   memo,
   useCallback,
@@ -19,52 +19,32 @@ import { ToolCard } from '../../../../plugins/tools/web';
 import { MessageImages } from './ChatImages';
 import type { ConversationModel } from './conversation-model';
 import { progressFor } from './progress';
-import {
-  matchesTrace,
-  type TraceEntry,
-  traceEntries,
-  traceLabels,
-} from './trace-model';
+import { type TraceControls, TracePanel } from './TracePanel';
+import { type TraceEntry, traceEntries, traceLabels } from './trace-model';
 import { useSlices } from './useSlices';
 
 export type TraceProps = {
   model: ConversationModel;
-  openFile?: (path: string) => void;
-  locate?: (turn: string) => void;
   loadDetail: LoadToolDetail;
   older?: { label: string; loading: boolean; load: () => void };
 };
 
-const columns = [
-  ['time', '时长', '显示模型和工具的实际耗时'],
-  ['turn', '轮次', '显示用户输入轮次'],
-  ['call', '调用', '显示每轮的模型调用序号'],
-  ['subcall', '子调用', '显示同次模型调用内的工具序号'],
-] as const;
-const defaults = { time: false, turn: true, call: false, subcall: false };
-
-type Selection = {
-  prefix: string;
-  selected: boolean;
-  select: (id: string) => void;
-};
-
 // Spread the projected fields so a streaming delta doesn't redraw every past row.
 const TraceRow = memo(function TraceRow({
-  columns,
   selected,
   prefix,
   expanded,
   setOpen,
   select,
   ...entry
-}: TraceEntry &
-  Selection & {
-    columns: typeof defaults;
-    expanded: boolean;
-    setOpen: (open: boolean) => void;
-  }) {
-  const { kind, turn, call, subcall, durationMs, text, tool, result } = entry;
+}: TraceEntry & {
+  prefix: string;
+  selected: boolean;
+  select: (id: string) => void;
+  expanded: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const { kind, turn, call, durationMs, text, tool, result } = entry;
   return (
     <div
       className="trace-entry"
@@ -84,22 +64,12 @@ const TraceRow = memo(function TraceRow({
           setOpen(!expanded);
         }}
       >
-        {columns.time && (
-          <span className="trace-time">
-            {durationMs !== undefined && duration(durationMs)}
-          </span>
-        )}
-        {columns.turn && (
-          <span className="trace-turn">
-            {turn ? `第 ${turn} 轮` : call && <i />}
-          </span>
-        )}
-        {columns.call && (
-          <span className="trace-index">{call && `调用 ${call}`}</span>
-        )}
-        {columns.subcall && (
-          <span className="trace-index">{subcall && `子 ${subcall}`}</span>
-        )}
+        <span className="trace-time">
+          {durationMs !== undefined && duration(durationMs)}
+        </span>
+        <span className="trace-turn">
+          {turn ? `第 ${turn} 轮` : call && <i />}
+        </span>
         <span className="trace-label">
           <span>{traceLabels[kind]}</span>
         </span>
@@ -174,6 +144,16 @@ function TraceDetail({
       aria-label="轨迹详情"
     >
       <header className="trace-detail-header">
+        <button
+          type="button"
+          className="trace-detail-close"
+          aria-label="关闭轨迹详情"
+          title="返回轨迹列表 (Esc)"
+          onClick={close}
+        >
+          <ArrowLeft size={16} aria-hidden="true" />
+          返回列表
+        </button>
         <span className="trace-label">
           <span>{traceLabels[kind]}</span>
         </span>
@@ -184,15 +164,6 @@ function TraceDetail({
         {!tool && durationMs !== undefined && (
           <span>{duration(durationMs)}</span>
         )}
-        <button
-          type="button"
-          className="trace-detail-close"
-          aria-label="关闭轨迹详情"
-          title="关闭轨迹详情 (Esc)"
-          onClick={close}
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
       </header>
       <div className="trace-actions">
         {jump && (
@@ -224,48 +195,16 @@ function TraceDetail({
   );
 }
 
-const Segment = memo(function Segment({
-  prefix,
-  selected,
-  select,
-  id,
-  kind,
-  text,
-  durationMs,
-  turn,
-}: Selection &
-  Pick<TraceEntry, 'id' | 'kind' | 'text' | 'durationMs' | 'turn'>) {
-  const title = `${traceLabels[kind]} · ${text.slice(0, 80)}${durationMs !== undefined ? ` · ${duration(durationMs)}` : ''}`;
-  return (
-    <button
-      type="button"
-      aria-label={`定位${title}`}
-      title={title}
-      data-kind={kind}
-      data-turn={turn}
-      aria-pressed={selected}
-      onClick={() => {
-        select(id);
-        const row = document.getElementById(`${prefix}-${id}`);
-        row?.focus({ preventScroll: true });
-        row?.scrollIntoView?.({ block: 'center' });
-      }}
-    />
-  );
-});
-
 export function TraceView({
   model,
   loadDetail,
   older,
   openFile,
   locate,
-}: TraceProps) {
+  title,
+  close,
+}: TraceProps & TraceControls) {
   const id = useId();
-  const [overview, showOverview] = useState(true);
-  const [context, showContext] = useState(true);
-  const [visible, setVisible] = useState(defaults);
-  const [search, setSearch] = useState('');
   const [selected, select] = useState<string>();
   const [open, setOpen] = useState(false);
   const layout = useSyncExternalStore(
@@ -282,15 +221,8 @@ export function TraceView({
     () => traceEntries(messages, truncated),
     [messages, truncated],
   );
-  const query = search.trim().toLowerCase();
-  const filtered = entries.filter(
-    (entry) =>
-      (context || (entry.kind !== 'context' && entry.kind !== 'system')) &&
-      matchesTrace(entry, query),
-  );
-  // 概览只负责定位；打开详情后，定位和流式更新都跟随同一条记录。
   const detail = open
-    ? filtered.find((entry) => entry.id === selected)
+    ? entries.find((entry) => entry.id === selected)
     : undefined;
   if (open && !detail) setOpen(false);
   function closeDetail() {
@@ -312,152 +244,55 @@ export function TraceView({
     )?.[0]?.id;
   const progress = progressFor(layout);
   return (
-    <div className="trace-view">
-      <div className="trace-toolbar">
-        {columns.map(([key, label, title]) => {
-          const Icon = key === 'time' ? Clock3 : Rows2;
-          return (
-            <button
-              type="button"
-              key={key}
-              title={title}
-              aria-pressed={visible[key]}
-              onClick={() => setVisible({ ...visible, [key]: !visible[key] })}
-            >
-              <Icon size={12} aria-hidden="true" />
-              {label}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          aria-label="轨迹选项"
-          popoverTarget={`${id}-options`}
-        >
-          <Ellipsis size={16} />
-        </button>
-        <div popover="auto" className="trace-options" id={`${id}-options`}>
-          <label>
-            <input
-              type="checkbox"
-              checked={overview}
-              onChange={() => showOverview(!overview)}
-            />
-            显示轨迹概览
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={context}
-              onChange={() => showContext(!context)}
-            />
-            显示系统与上下文
-          </label>
-        </div>
-        <label className="trace-search">
-          <Search size={14} aria-hidden="true" />
-          <input
-            type="search"
-            placeholder="搜索"
-            aria-label="搜索轨迹"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {query && (
-            <span>
-              {filtered.length}/{entries.length}
-            </span>
-          )}
-        </label>
-      </div>
-      {overview && filtered.length > 0 && (
-        <fieldset className="trace-overview" aria-label="轨迹概览">
-          <div className="trace-tracks">
-            <span>输入</span>
-            <span>模型</span>
-            <span>工具</span>
-          </div>
-          <div className="trace-segments">
-            {filtered.map((entry) => (
-              <Segment
-                key={entry.id}
-                id={entry.id}
-                prefix={id}
-                kind={entry.kind}
-                text={entry.text}
-                durationMs={entry.durationMs}
-                turn={entry.turn}
-                selected={selected === entry.id}
-                select={select}
-              />
-            ))}
-          </div>
-        </fieldset>
-      )}
-      <fieldset
-        className="trace-body"
-        aria-label="轨迹浏览"
-        onKeyDown={(event) => {
-          if (
-            detail &&
-            event.key === 'Escape' &&
-            !event.defaultPrevented &&
-            event.target instanceof Element &&
-            !event.target.closest('dialog')
-          )
-            closeDetail();
-        }}
-      >
-        <section className="trace-list" aria-label="轨迹记录">
-          {older && (
-            <button
-              className="trace-older"
-              type="button"
-              disabled={older.loading}
-              onClick={older.load}
-            >
-              {older.label}
-            </button>
-          )}
-          {filtered.map((entry) => (
-            <TraceRow
-              key={entry.id}
-              {...entry}
-              columns={visible}
-              selected={selected === entry.id}
-              expanded={detail?.id === entry.id}
-              prefix={id}
-              select={select}
-              setOpen={setOpen}
-            />
-          ))}
-          {!filtered.length && (
-            <p className="trace-empty">
-              {query ? '没有匹配的记录' : '暂无轨迹记录'}
-            </p>
-          )}
-          {layout.running && (
-            <p className="trace-live" role="status">
-              {layout.executing
-                ? '正在执行工具…'
-                : layout.thinking
-                  ? '正在思考…'
-                  : progress.label}
-            </p>
-          )}
-        </section>
-        {detail && (
-          <TraceDetail
-            key={detail.id}
-            id={`${id}-detail`}
-            entry={detail}
-            loadDetail={loadDetail}
-            close={closeDetail}
-            inspect={canInspect && openFile ? () => openFile(path) : undefined}
-            jump={turn && locate ? () => locate(turn) : undefined}
-          />
+    <TracePanel
+      title={title}
+      close={close}
+      back={detail ? closeDetail : undefined}
+    >
+      <section className="trace-list" aria-label="轨迹记录">
+        {older && (
+          <button
+            className="trace-older"
+            type="button"
+            disabled={older.loading}
+            onClick={older.load}
+          >
+            {older.label}
+          </button>
         )}
-      </fieldset>
-    </div>
+        {entries.map((entry) => (
+          <TraceRow
+            key={entry.id}
+            {...entry}
+            selected={selected === entry.id}
+            expanded={detail?.id === entry.id}
+            prefix={id}
+            select={select}
+            setOpen={setOpen}
+          />
+        ))}
+        {!entries.length && <p className="trace-empty">暂无轨迹记录</p>}
+        {layout.running && (
+          <p className="trace-live" role="status">
+            {layout.executing
+              ? '正在执行工具…'
+              : layout.thinking
+                ? '正在思考…'
+                : progress.label}
+          </p>
+        )}
+      </section>
+      {detail && (
+        <TraceDetail
+          key={detail.id}
+          id={`${id}-detail`}
+          entry={detail}
+          loadDetail={loadDetail}
+          close={closeDetail}
+          inspect={canInspect && openFile ? () => openFile(path) : undefined}
+          jump={turn && locate ? () => locate(turn) : undefined}
+        />
+      )}
+    </TracePanel>
   );
 }

@@ -484,12 +484,9 @@ export function ModelManagement({
     setEditor({ kind, provider });
   }
   return (
-    <section
-      className="panel model-panel"
-      aria-labelledby="model-settings-title"
-    >
+    <section className="model-panel" aria-labelledby="model-settings-title">
       <header className="settings-section-heading">
-        <h2 id="model-settings-title">模型设置</h2>
+        <h1 id="model-settings-title">模型设置</h1>
         <p>
           {empty
             ? '连接提供商后即可同步模型列表。'
@@ -512,7 +509,7 @@ export function ModelManagement({
       {data && (
         <>
           <fieldset className="model-options">
-            <legend className="sr-only">选择模型提供商</legend>
+            <legend>选择模型提供商</legend>
             {options.map((item) => (
               <button
                 key={item.kind}

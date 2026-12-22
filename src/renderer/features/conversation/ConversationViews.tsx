@@ -1,11 +1,10 @@
 import { type ContextType, type ReactNode, useContext } from 'react';
-import { createPortal } from 'react-dom';
 import { OpenAgent } from '../../../../plugins/subagents/web';
 import { LoadImage } from './ChatImages';
-import { TraceOutlet } from './TracePanel';
+import { TraceContext } from './TracePanel';
 import { type TraceProps, TraceView } from './TraceView';
 
-// 主、子对话共用同一个出口，各自保留模型、图片、分页与工具详情的读取边界。
+// 轨迹覆盖当前主、子对话，不卸载原消息和输入框，保留滚动位置与展开状态。
 export function ConversationViews({
   children,
   openAgent,
@@ -16,24 +15,22 @@ export function ConversationViews({
   openAgent?: (id: number) => void;
   loadImage: ContextType<typeof LoadImage>;
 }) {
-  const outlet = useContext(TraceOutlet);
+  const trace = useContext(TraceContext);
   return (
     <>
-      <div className="conversation-body" id="chat-panel">
+      <div
+        className="conversation-body"
+        id="chat-panel"
+        inert={!!trace}
+        aria-hidden={!!trace}
+      >
         <OpenAgent.Provider value={openAgent}>{children}</OpenAgent.Provider>
       </div>
-      {outlet &&
-        createPortal(
-          <LoadImage.Provider value={loadImage}>
-            <TraceView
-              key={outlet.sessionId}
-              {...props}
-              openFile={outlet.openFile}
-              locate={outlet.locate}
-            />
-          </LoadImage.Provider>,
-          outlet.target,
-        )}
+      {trace && (
+        <LoadImage.Provider value={loadImage}>
+          <TraceView {...props} {...trace} />
+        </LoadImage.Provider>
+      )}
     </>
   );
 }
