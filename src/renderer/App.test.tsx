@@ -248,12 +248,7 @@ it('无提供商直接进入模型设置；返回工作区后可从左侧菜单�
   );
 });
 
-it('在左侧新增并选择项目，项目栏底部提供设置入口', async () => {
-  const open = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
-    id: 'example',
-    name: '示例项目',
-    path: '/tmp/example',
-  });
+function renderProjectList(projects: Partial<Bridge['projects']>) {
   window.lure = {
     files: {
       list: async () => ({ entries: [], truncated: false }),
@@ -265,13 +260,55 @@ it('在左侧新增并选择项目，项目栏底部提供设置入口', async (
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
-    projects: { ...projectBridge, open },
+    projects: { ...projectBridge, ...projects },
     models: modelBridge(),
     settings: settingsBridge(),
     system: { health: async () => ({ main: true, agent: true }) },
     agent: { subscribe: () => () => {} },
   };
   render(<App />);
+}
+
+it('同名同路径的本地和 SSH 项目在侧栏、项目选择和对话状态中使用不同图标', async () => {
+  const local = { id: 'local', name: 'demo', path: '/demo' };
+  const remote = {
+    ...local,
+    id: 'remote',
+    machine: { id: crypto.randomUUID(), name: 'gpu-box' },
+  };
+  renderProjectList({ list: async () => [local, remote] });
+  const sidebar = within(
+    await screen.findByRole('complementary', { name: '项目列表' }),
+  );
+  const folder = await sidebar.findByRole('button', { name: 'demo' });
+  const server = sidebar.getByRole('button', { name: 'demo · gpu-box' });
+  const status = () => screen.getByRole('region', { name: '项目与 Git 状态' });
+  expect(folder.querySelector('.lucide-folder-open')).not.toBeNull();
+  expect(status().querySelector('.lucide-folder')).not.toBeNull();
+  expect(server.querySelector('.lucide-server')).not.toBeNull();
+  expect(server.title).toBe('SSH · gpu-box · /demo');
+
+  fireEvent.click(server);
+  await sidebar.findByRole('button', { name: '空白对话', current: true });
+  expect(folder.querySelector('.lucide-folder')).not.toBeNull();
+  expect(server.querySelector('.lucide-server')).not.toBeNull();
+  expect(status().querySelector('.lucide-server')).not.toBeNull();
+  const picker = within(screen.getByLabelText('选择项目'));
+  expect(
+    picker.getByTitle('/demo').querySelector('.lucide-folder'),
+  ).not.toBeNull();
+  expect(
+    picker.getByTitle(server.title).querySelector('.lucide-server'),
+  ).not.toBeNull();
+});
+
+it('在左侧新增并选择项目，项目栏底部提供设置入口', async () => {
+  const open = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
+    id: 'example',
+    name: '示例项目',
+    path: '/tmp/example',
+  });
+  renderProjectList({ open });
   const projects = await screen.findByRole('complementary', {
     name: '项目列表',
   });

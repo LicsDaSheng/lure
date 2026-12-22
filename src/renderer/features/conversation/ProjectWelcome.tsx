@@ -1,7 +1,12 @@
-import { Check, Folder, Plus, Search } from 'lucide-react';
+import { Check, Plus, Search } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import logo from '../../../../assets/logo.svg';
 import type { Project } from '../../../shared/projects';
+import {
+  ProjectIcon,
+  projectLabel,
+  projectLocation,
+} from '../projects/ProjectIdentity';
 
 export type ProjectWelcomeProps = {
   project: Project;
@@ -43,8 +48,8 @@ export function ProjectWelcome({
           className="welcome-project"
           popoverTarget={id}
           aria-haspopup="dialog"
-          aria-label={`切换项目：${project.name}`}
-          title={project.path}
+          aria-label={`切换项目：${projectLabel(project)}`}
+          title={projectLocation(project)}
         >
           {project.name}
         </button>{' '}
@@ -108,15 +113,12 @@ export function ProjectWelcome({
               <button
                 key={item.id}
                 type="button"
-                title={
-                  item.machine
-                    ? `${item.machine.name} · ${item.path}`
-                    : item.path
-                }
+                title={projectLocation(item)}
+                aria-label={projectLabel(item)}
                 aria-pressed={selected}
                 onClick={() => choose(item)}
               >
-                <Folder size={15} aria-hidden="true" />
+                <ProjectIcon project={item} size={15} />
                 <span>{item.name}</span>
                 {selected && <Check size={15} aria-hidden="true" />}
               </button>

@@ -1,6 +1,7 @@
 import { ArchiveRestore } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Project } from '../../../shared/projects';
+import { ProjectIcon, projectLocation } from '../projects/ProjectIdentity';
 
 export function ArchivedProjects() {
   const [projects, setProjects] = useState<Project[]>();
@@ -63,8 +64,11 @@ export function ArchivedProjects() {
           {projects.map((project) => (
             <li key={project.id}>
               <div className="model-wrap">
-                <h3>{project.name}</h3>
-                <p>{project.path}</p>
+                <h3 className="model-actions">
+                  <ProjectIcon project={project} size={16} />
+                  {project.name}
+                </h3>
+                <p>{projectLocation(project)}</p>
               </div>
               <button
                 className="model-button"
