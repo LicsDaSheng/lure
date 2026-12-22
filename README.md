@@ -9,7 +9,9 @@
 </p>
 
 <p align="center">
+  <a href="#特性">特性</a> ·
   <a href="#快速试用"><strong>快速试用</strong></a> ·
+  <a href="#使用指南">使用指南</a> ·
   <a href="https://github.com/LicsDaSheng/lure/releases">查看发布版本</a> ·
   <a href="https://github.com/LicsDaSheng/lure/issues">反馈建议</a> ·
   <a href="https://github.com/LicsDaSheng/lure">⭐ Star Lure</a>
@@ -21,54 +23,190 @@ Lure 是一款本地优先的 AI 编程桌面工作区。打开本地 Git 仓库
 
 *示例项目：一句话描述搜索结果乱序的问题，展开执行记录，就能看到 Agent 读了什么、改了哪几行、跑了哪条测试命令。*
 
-## 用 Lure 开发的一天
+## 特性
 
-### 新功能写到一半，线上来了个 Bug
+演示使用示例数据，点击右侧图片可查看完整截图。
 
-不用先把手头的改动藏起来。新开一个对话，在输入框上方选「新建 Worktree」，再选基准分支。原目录里没提交的修改留在原处，两个任务可以同时运行，切换对话也不会打断它们。
+<table>
+<tr>
+<td width="50%" valign="middle">
 
-![在 atlas-web 的新对话中选择从 main 新建 Worktree，准备修复搜索结果乱序](assets/lure-worktree.png)
+### 并行 Worktree
 
-### 测试还在跑，想起一个边界条件
+新功能写到一半，线上来了个 Bug？从 `main` 新建 Worktree 并行修复，不影响原目录里未提交的改动。
 
-直接补一句「也测一下连续点击两次的情况」，或用「后续执行」把代码审查排到当前任务之后。回来时先看结论，再按需展开文件修改、命令输出和失败原因，核对 Agent 的判断。
+[新建 Worktree →](#从指定分支新建-worktree)
 
-任务多时，点击左侧「项目」旁的「排序与筛选」，勾选「仅运行中」。折叠的项目会显示运行中的任务数，展开后能看到哪些对话正在生成。取消筛选后，还能看到已完成未读、执行失败或等待恢复的对话。
+</td>
+<td width="50%">
+  <a href="assets/lure-worktree.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/worktree.webp" type="image/webp" />
+    <img src="assets/lure-worktree.png" alt="在 atlas-web 的新对话中从 main 新建 Worktree，准备修复搜索结果乱序" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-![筛选运行中的对话，给当前任务补充连续点击的测试，再将代码审查排到后续执行](assets/lure-task-queue.png)
+### 任务队列
 
-### Agent 说测试通过了，想核对原始输出
+测试还在跑？直接补一句「也测一下连续点击」，再把代码审查排到这轮任务之后。
 
-点击对话区右上角的「展开右侧栏」，切到「轨迹」。点击概览中的色块定位记录，再点记录查看详情。例如，打开 `pnpm test search` 这条记录，就能核对退出码和通过的测试数。按 `Esc` 或点击 × 返回列表。
+[安排后续任务 →](#补充当前任务或排队执行)
 
-![在轨迹中定位 pnpm test search，再查看命令详情：退出码为 0，4 项测试全部通过](assets/lure-trace.png)
+</td>
+<td width="50%">
+  <a href="assets/lure-task-queue.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/task-queue.webp" type="image/webp" />
+    <img src="assets/lure-task-queue.png" alt="给当前任务补充连续点击两次的测试，再将代码审查排到后续执行" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-「轨迹」按顺序展示已加载的输入、模型回复和工具结果，不受对话详细程度影响。可搜索文本和工具预览，或显示耗时、轮次、每轮模型调用序号及同次调用内的工具序号。概览按记录等宽排列，不代表实际时长。点击上下文中的「工具与全局指令」可查看该次调用时的指令原文。「项目指令」仍只显示字数。需要查找更早内容时，先点击「加载更早的消息」。
+### SSH 远程开发
 
-### 下次碰到同一个坑，不再翻聊天记录
+Agent 在你的电脑上调用模型，通过 SSH 在 GPU 服务器上改参数、跑训练、查显存。数据集不必下载到本机。
 
-在右侧栏切到「笔记」，就能一边看对话，一边搜索和编辑项目笔记。切换标签不会丢失未发送的消息或未保存的笔记草稿。按 `⌘ + Shift + N`（Windows / Linux 用 `Ctrl + Shift + N`）可打开或收起笔记，按 `Esc` 从笔记返回对话。
+[连接服务器 →](#通过-ssh-添加远程项目)
 
-在目录中可以切换笔记、按标签筛选或继续编辑多份草稿。草稿保存在本机应用的浏览器存储中，清除应用数据会移除草稿。按 `⌘ / Ctrl + S` 保存笔记，保存后才会生成新版本。出现冲突时可以对照最新版手动合并，也可以转为新笔记。
+</td>
+<td width="50%">
+  <a href="assets/lure-remote-gpu.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/remote-gpu.webp" type="image/webp" />
+    <img src="assets/lure-remote-gpu.png" alt="在 gpu-box 上将 batch_size 从 32 调到 8，查看配置差异、单步训练命令和峰值显存" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-![按「搜索」标签筛选项目笔记，打开置顶笔记查看乱序问题的复现步骤、修复要点和回归测试](assets/lure-notes.png)
+### 执行轨迹
 
-展开「笔记设置」可调整本项目的 Agent 笔记工具权限，默认允许读取、新建和修改。选择「读取和新建」后，工具无法修改已有笔记。此设置只约束笔记工具，用户主动添加的引用仍会随对话发送。移入回收站后历史正文仍保留在本机，永久删除不会清除草稿和已发送的对话内容。
+Agent 说「测试通过」？在轨迹中找到对应命令，直接核对原始输出、退出码和通过的测试数。
 
-笔记保存在本机，不用提交到仓库。同一项目的其他对话和 Worktree 都能引用。通用的排查方法还可以提炼为**全局知识**，供其他项目复用。点击左侧「全局知识」即可搜索、编辑或发布知识。
+[查看执行详情 →](#在轨迹中核对命令输出)
 
-### 在本机调用模型，在 GPU 服务器上改代码
+</td>
+<td width="50%">
+  <a href="assets/lure-trace.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/trace.webp" type="image/webp" />
+    <img src="assets/lure-trace.png" alt="在轨迹中定位 pnpm test search，查看退出码 0 和 4 项测试通过的输出" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-训练代码和数据集都在 GPU 服务器上？通过 SSH 打开项目，不用先把整个仓库和数据集下载到本机。
+### CodeMode 批量操作
 
-- **你的电脑**运行 Lure 和 Agent，使用本机配置向模型服务发起请求。无需在服务器上配置模型 API Key。
-- **远程服务器**以 SSH 登录账号的权限读写项目文件、执行 Git 命令和运行训练脚本。
+让 Agent 用一段脚本检查多个包，只列出缺少测试脚本的路径。展开卡片就能看到脚本、每次文件读取和最终结果。
 
-例如，遇到显存不足时，可以在远程项目的对话里说：
+[试用 CodeMode →](#用-codemode-批量处理项目文件)
 
-> 把 `configs/train.yaml` 里的 `batch_size` 从 32 调到 8，只跑一步训练，告诉我峰值显存。
+</td>
+<td width="50%">
+  <a href="assets/lure-codemode.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/codemode.webp" type="image/webp" />
+    <img src="assets/lure-codemode.png" alt="展开 CodeMode 卡片，查看 JavaScript 和 5 次文件读取，找出缺少 test 脚本的 docs 和 utils 包" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-![远程项目示例：在 gpu-box 上修改训练配置，查看文件差异、单步训练命令和峰值显存](assets/lure-remote-gpu.png)
+### 多模型切换
+
+接入 OpenAI Codex、DeepSeek 或兼容 OpenAI 的网关。为每个对话选择模型，按任务需要调整思考强度。
+
+[配置模型与代理 →](#连接模型)
+
+</td>
+<td width="50%">
+  <a href="assets/lure-models.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/models.webp" type="image/webp" />
+    <img src="assets/lure-models.png" alt="在对话中选择 OpenAI Codex 模型、思考强度和快速模式" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 项目笔记
+
+把复现步骤和回归测试存成项目笔记。换个对话或 Worktree，按标签就能找到，不用翻聊天记录。
+
+[管理项目笔记 →](#整理项目笔记)
+
+</td>
+<td width="50%">
+  <a href="assets/lure-notes.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/notes.webp" type="image/webp" />
+    <img src="assets/lure-notes.png" alt="按搜索标签筛选项目笔记，打开置顶的搜索结果乱序复现与回归测试笔记" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 选段引用
+
+把 Agent 的代码导览保存为笔记。下次提问时，只选中相关的两行调用链发给模型，不必粘贴整篇导览。
+
+[保存并引用回答 →](#把回答保存为笔记并引用选段)
+
+</td>
+<td width="50%">
+  <a href="assets/lure-note-reference.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/note-reference.webp" type="image/webp" />
+    <img src="assets/lure-note-reference.png" alt="将地点搜索调用链保存为项目笔记，再选取其中两行添加到新对话" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 全局知识
+
+把排查方法发布为全局知识。换个项目再提到「请求乱序」，Lure 会在本机匹配相关条目，供你预览和引用。
+
+[跨项目复用知识 →](#匹配和引用全局知识)
+
+</td>
+<td width="50%">
+  <a href="assets/lure-knowledge.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/knowledge.webp" type="image/webp" />
+    <img src="assets/lure-knowledge.png" alt="输入搜索结果乱序的问题，预览两条相关知识的匹配词和适用条件" width="100%" />
+  </picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 跨项目搜索
+
+记得任务名，忘了在哪个仓库？输入关键词就能搜索项目名、路径和对话标题，折叠的旧对话也能找到。
+
+[找回历史对话 →](#快速找回对话)
+
+</td>
+<td width="50%">
+  <a href="assets/lure-session-search.png"><picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/session-search.webp" type="image/webp" />
+    <img src="assets/lure-session-search.png" alt="在侧栏搜索关键词，找回原本折叠的对话「搜索框支持键盘导航」" width="100%" />
+  </picture></a>
+</td>
+</tr>
+</table>
+
+**更多特性**
+
+- **子代理**：把代码排查和测试审查分给不同的子代理，在主对话里查看进度、追问或停止任务。
+- **文件预览**：在对话旁打开只读文件标签，点击「引用路径」把文件的相对路径插入输入框。
+- **工作区终端**：在当前工作区运行命令，关闭面板后终端仍会继续运行。暂不支持 Windows 终端。
+- **端口转发**：通过 SSH 把远程服务转发到本机 `127.0.0.1`，在本机浏览器里预览远程应用。
+- **项目 MCP 服务**：按项目配置使用标准输入输出（stdio）的 MCP 服务，服务在项目所在的机器上启动。
 
 ## 快速试用
 
@@ -113,13 +251,29 @@ pnpm dev
 
 点击对话输入框下方的模型入口，按提供商选择模型，在右侧调整思考强度。悬停只预览，点击立即生效，按 Esc 或点击外部关闭。新选模型默认使用「中」，若不支持则取可用档位的中间项。
 
-![在模型设置中选择 OpenAI Codex，再在对话里选择模型、思考强度和快速模式](assets/lure-models.png)
-
 支持快速模式的 Codex 模型可在右侧切换 **⚡ 1.5×**。新对话或切换模型时默认关闭，发送后随对话保存。快速模式向 Codex 请求优先处理，不改变思考强度，会消耗更多额度；实际提速取决于模型和账号权限。
 
 > **只打开可信项目。** Agent 默认可以用你的系统权限读写文件、执行命令和访问网络，无需逐次确认。Worktree 用于分隔代码改动，不是安全沙箱。对话和笔记保存在本机，但发送给模型的上下文可能包含代码、工具输出和引用的资料。
 
+### 从指定分支新建 Worktree
+
+打开一个至少有一次提交的 Git 仓库，新建对话。在输入框上方将「本地目录」切换为「新建 Worktree」，再选基准分支，例如 `main`。发送第一条消息时，Lure 会从所选提交创建独立分支和工作目录，不会复制原目录里未提交的改动。
+
+如果要在另一个对话里继续同一份改动，选择「复用已有 Worktree」。两个对话会共享这个目录，注意不要同时修改同一个文件。
+
+### 补充当前任务或排队执行
+
+任务运行时，输入新要求，按执行时机选择发送方式：
+
+- **补充当前任务**（`Enter`）：例如「也测一下连续点击两次的情况」。
+- **后续执行**（macOS 用 `⌥ + Enter`，Windows / Linux 用 `Alt + Enter`）：例如「测试通过后，审查这次改动，重点检查异常处理」。
+
+点击左侧「项目」旁的「排序与筛选」，勾选「仅运行中」。折叠的项目会显示运行中的任务数，展开后能看到哪些对话正在生成。取消筛选后，还能看到已完成未读、执行失败或等待恢复的对话。
+
 ### 通过 SSH 添加远程项目
+
+- **你的电脑**运行 Lure 和 Agent，使用本机配置向模型服务发起请求。无需在服务器上配置模型 API Key。
+- **远程服务器**以 SSH 登录账号的权限读写项目文件、执行 Git 命令和运行训练脚本。
 
 1. 在本机配置好系统 SSH 或 SSH Agent，确认能免密登录目标服务器，例如 `ssh gpu-box`。
 2. 点击左侧「项目」旁的「SSH 机器」，填写主机名或 SSH 别名。已有机器时，先点「添加机器」。
@@ -128,17 +282,33 @@ pnpm dev
 
 ![在「SSH 机器」中填写 gpu-box，测试连接后添加远程目录 /srv/projects/atlas-vision](assets/lure-ssh.png)
 
-> 模型请求从本机发出，但 Agent 读取的远程代码和命令输出仍可能随请求发送给所选模型服务。
+连接 GPU 服务器后，遇到训练显存不足时，可以在远程项目的对话里说：
+
+> 把 `configs/train.yaml` 里的 `batch_size` 从 32 调到 8，只跑一步训练，告诉我峰值显存。
+
+模型请求从本机发出，但 Agent 读取的远程代码和命令输出仍可能随请求发送给所选模型服务。
+
+### 在轨迹中核对命令输出
+
+在对话区右上角点击「轨迹」。如果使用 0.6.0 版，先展开右侧栏，再切到「轨迹」。找到 `pnpm test search` 对应的工具记录，点击查看命令、退出码和测试输出。点击「定位到对话」可跳回对应消息，按 `Esc` 返回记录列表。
+
+「轨迹」按顺序展示已加载的输入、模型回复和工具结果，不受对话详细程度影响。可以按轮次和耗时核对每一步，也可以点击上下文中的「工具与全局指令」查看该次调用时的指令原文。「项目指令」只显示字数。需要查找更早内容时，先点击「加载更早的消息」。
 
 ### 用 CodeMode 批量处理项目文件
 
 项目和 Worktree 对话默认提供 CodeMode。试试「用 codemode 批量检查各包的 package.json，只列出没有 test 脚本的路径」。展开 CodeMode 卡片可查看原始 JavaScript、子调用状态和脚本输出。
 
-![展开 CodeMode 卡片，查看 JavaScript 和 5 次文件读取，输出显示 docs 与 utils 两个包缺少 test 脚本](assets/lure-codemode.png)
-
 脚本在独立 QuickJS Worker 中运行，默认限时 60 秒，最长 300 秒。它仍可通过现有工具在项目所在机器上写文件、执行命令；停止或失败不会撤销已完成的操作。子调用摘要不等于完整输出或文件 Diff，中断后未确认的操作需要自行核对。
 
-### 第一次，试着让 Lure 带你读代码
+### 整理项目笔记
+
+在右侧栏切到「笔记」，就能一边看对话，一边搜索和编辑项目笔记。按 `⌘ + Shift + N`（Windows / Linux 用 `Ctrl + Shift + N`）可打开或收起笔记，按 `Esc` 从笔记返回对话。笔记保存在本机，不用提交到仓库。
+
+在目录中可以按标签筛选或继续编辑多份草稿。切换标签不会丢失未发送的消息或未保存的笔记草稿。草稿保存在本机应用的浏览器存储中，清除应用数据会移除草稿。按 `⌘ / Ctrl + S` 保存笔记，保存后才会生成新版本。出现冲突时可以对照最新版手动合并，也可以转为新笔记。
+
+展开「笔记设置」可调整本项目的 Agent 笔记工具权限，默认允许读取、新建和修改。选择「读取和新建」后，工具无法修改已有笔记。此设置只约束笔记工具，用户主动添加的引用仍会随对话发送。移入回收站后历史正文仍保留在本机，永久删除不会清除草稿和已发送的对话内容。
+
+### 把回答保存为笔记并引用选段
 
 点击左侧「项目」旁带加号的文件夹图标，选择一个熟悉的本地仓库。在新对话中选好模型，试试这条消息：
 
@@ -148,17 +318,13 @@ pnpm dev
 
 下次在同一项目里开新对话时，点击输入框里的「引用资料」，在「项目笔记」里搜索这份导览。点击标题预览全文，也可以拖选一段，再点「添加引用」。光标会回到输入框，已有草稿不变。空白时可以点「总结要点」或「给出方案」填入可编辑的问题。点击引用标签可核对内容，点 × 可移除。
 
-![将「地点搜索调用链」保存为项目笔记，再选取其中两行添加到新对话](assets/lure-note-reference.png)
+### 匹配和引用全局知识
 
-输入问题并稍作停顿，Lure 会在本机根据当前消息匹配已发布的全局知识。有匹配时，点击「查看 N 条相关知识」，核对匹配词、适用条件和正文，再决定是否添加。消息超过 2000 字时不会自动匹配，仍可在「引用资料」中手动搜索全局知识。匹配和预览不会调用模型，只有确认添加的资料才会作为引用随本条消息发送。
-
-![输入框已引用项目笔记选段，按消息推荐的两条全局知识分别列出匹配词和适用条件](assets/lure-knowledge.png)
+点击左侧「全局知识」即可搜索、编辑或发布知识。输入问题并稍作停顿，Lure 会在本机根据当前消息匹配已发布的全局知识。有匹配时，点击「查看 N 条相关知识」，核对匹配词、适用条件和正文，再决定是否添加。消息超过 2000 字时不会自动匹配，仍可在「引用资料」中手动搜索全局知识。匹配和预览不会调用模型，只有确认添加的资料才会作为引用随本条消息发送。
 
 ### 快速找回对话
 
 每个项目默认显示最近 6 个对话，当前选中和运行中的对话也会保留在列表里。点击「展开其余 N 个对话」查看全部，或用放大镜搜索项目名称、路径和对话标题。搜索范围包含已折叠的对话。
-
-![侧栏默认显示最近 6 个对话，输入「搜索」后还能找到原本折叠的「搜索框支持键盘导航」](assets/lure-session-search.png)
 
 点击侧栏右上角的按钮可收起侧栏，给代码差异留出更多空间。拖动侧栏右边缘可调整宽度，双击恢复默认宽度。
 
