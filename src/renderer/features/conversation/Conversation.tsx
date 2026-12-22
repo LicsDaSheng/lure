@@ -18,11 +18,13 @@ import {
   type QueuedMessage,
   supportsImages,
 } from '../../../shared/chat';
+import type { FileScope } from '../../../shared/files';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import { WorkspaceTools } from '../environment/WorkspaceTools';
 import { ReferenceChips } from '../library/References';
 import type { Position } from '../workbench/tabs';
+import { ChatFiles } from './ChatFiles';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
@@ -78,9 +80,13 @@ export function Conversation({
   ready,
   configure,
   position,
+  fileScope,
+  workspaceRoot,
   ...welcome
 }: ProjectWelcomeProps & {
   position?: Position;
+  fileScope?: FileScope;
+  workspaceRoot?: string;
   chat: ChatStore;
   detail: TranscriptDetail;
   models?: ModelSnapshot;
@@ -608,7 +614,7 @@ export function Conversation({
             首次发送时创建独立分支，不包含未提交的修改。
           </p>
         )}
-        {thread.imageError && <p role="alert">{thread.imageError}</p>}
+        {thread.attachmentError && <p role="alert">{thread.attachmentError}</p>}
         {attachments.length > 0 && selected && catalog && vision !== true && (
           <p role="alert">
             {vision === undefined
@@ -660,7 +666,7 @@ export function Conversation({
             onChange={(event) =>
               chat.patch(projectId, {
                 draft: event.target.value,
-                imageError: undefined,
+                attachmentError: undefined,
               })
             }
             onKeyDown={(event) => {
@@ -677,6 +683,18 @@ export function Conversation({
             }}
           />
           <div className="chat-controls">
+            <ChatFiles
+              key={`${projectId}:${sessionId}:${fileScope?.workspaceId}`}
+              chat={chat}
+              input={input}
+              scope={
+                sessionId === undefined || thread.loading
+                  ? undefined
+                  : fileScope
+              }
+              root={workspaceRoot}
+              remote={welcome.project.machine?.name}
+            />
             <ModelPicker
               key={sessionId}
               groups={groups}

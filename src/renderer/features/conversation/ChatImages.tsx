@@ -38,9 +38,22 @@ export function pasteImages(
   const images = files.filter((file) => file.type.startsWith('image/'));
   if (!images.length) return;
   event.preventDefault();
+  addAttachments(chat, projectId, images);
+}
+
+// 混选时图片校验和包含路径的草稿一起提交，避免只添加部分文件。
+export function addAttachments(
+  chat: ChatStore,
+  projectId: string,
+  images: File[],
+  draft?: string,
+) {
   const attachments =
     chat.store.getState().threads[projectId]?.attachments ?? [];
-  const error = (imageError: string) => chat.patch(projectId, { imageError });
+  const error = (attachmentError: string) => {
+    chat.patch(projectId, { attachmentError });
+    return false;
+  };
   if (attachments.length + images.length > maxImages)
     return error(`每条消息最多添加 ${maxImages} 张图片。`);
   if (images.some((file) => !imageType.safeParse(file.type).success))
@@ -48,12 +61,14 @@ export function pasteImages(
   if (images.some((file) => file.size > maxImageBytes))
     return error('每张图片不能超过 20 MB。');
   chat.patch(projectId, {
-    imageError: undefined,
+    attachmentError: undefined,
+    ...(draft !== undefined && { draft }),
     attachments: [
       ...attachments,
       ...images.map((file) => ({ id: crypto.randomUUID(), file })),
     ],
   });
+  return true;
 }
 
 const Picture = memo(function Picture({
@@ -123,7 +138,7 @@ const DraftPicture = memo(function DraftPicture({
         attachments: current.flatMap((item) =>
           item !== attachment ? [item] : next ? [next] : [],
         ),
-        ...(!next && { imageError: undefined }),
+        ...(!next && { attachmentError: undefined }),
       });
     },
     [chat, projectId, attachment],

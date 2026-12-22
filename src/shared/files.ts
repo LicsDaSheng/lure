@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// 跨进程路径一律使用相对路径，根目录只允许出现在目录查询中。
+// 工作区文件接口一律使用相对路径，根目录只允许出现在目录查询中。
 export const relativeFile = z
   .string()
   .min(1)
@@ -52,6 +52,8 @@ export type FileListing = z.infer<typeof fileListing>;
 export type FileContent = z.infer<typeof fileContent>;
 export type FileScope = { projectId: string; workspaceId: string };
 export interface FileBridge {
+  // 仅解析用户选择的系统文件，不提供按任意绝对路径读文件的接口。
+  pathForFile(file: File): string;
   list(scope: FileScope, path: string): Promise<FileListing>;
   search(scope: FileScope, query: string): Promise<FileListing>;
   read(scope: FileScope, path: string): Promise<FileContent>;

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { chatSnapshot, sessionList, thinkingCatalog } from '../shared/chat';
 import {
   channel,
@@ -60,6 +60,7 @@ if (typeof window !== 'undefined')
   });
 const api: Bridge = {
   files: {
+    pathForFile: (file) => webUtils.getPathForFile(file),
     list: async (scope, path) =>
       fileListing.parse(
         await invoke('files.run', { ...scope, action: 'list', path }),

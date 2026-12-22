@@ -1,0 +1,37 @@
+.chat-attach {
+  flex: none;
+  width: 30px;
+  min-height: 30px;
+  margin-right: auto;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+.chat-attach:disabled,
+.chat-file-confirm:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.chat-attach:hover:not(:disabled) {
+  color: var(--heading);
+  background: var(--hover);
+}
+.chat-file-choices {
+  height: min(36vh, 320px);
+  margin: 10px 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.chat-file-choices > button {
+  width: 100%;
+  text-align: left;
+}
+.chat-file-choices > button svg {
+  flex: none;
+}
+.chat-file-choices > button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
