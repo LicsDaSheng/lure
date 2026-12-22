@@ -110,8 +110,7 @@
   min-width: 0;
   gap: 7px;
 }
-.workbench-tab [role="tab"] > span,
-.trace-title {
+.workbench-tab [role="tab"] > span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -135,6 +134,10 @@
 .tab-close:hover {
   background: var(--hover);
   color: var(--heading);
+}
+.workbench-icon[aria-pressed="true"] {
+  color: var(--primary);
+  background: var(--selected);
 }
 .tab-unread {
   width: 6px;

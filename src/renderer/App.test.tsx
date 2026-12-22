@@ -455,7 +455,7 @@ async function renderTwoProjects(
       watch: () => () => {},
     },
     environment: vi.fn(),
-    library: { run: vi.fn(), distill: vi.fn() },
+    library: { run: async () => ({ items: [], total: 0 }), distill: vi.fn() },
     proxy: proxyBridge,
     chat,
     projects: { ...projectBridge, list: async () => projects },
@@ -711,11 +711,15 @@ it('右栏打开时对话可继续编辑，切换面板后记住宽度并可收�
   fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
   const aside = screen.getByRole('complementary', { name: '工作区工具' });
   const tools = within(aside);
-  expect(
-    tools.getByRole('tab', { name: '文件', selected: true }),
-  ).toBeDefined();
-  fireEvent.click(tools.getByRole('tab', { name: '轨迹' }));
-  expect(tools.getByRole('region', { name: '轨迹记录' })).toBeDefined();
+  const files = tools.getByRole('tab', { name: '文件', selected: true });
+  const notes = tools.getByRole('tab', { name: '笔记' });
+  expect(tools.getAllByRole('tab')).toEqual([files, notes]);
+  fireEvent.keyDown(files, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(notes);
+  fireEvent.keyDown(notes, { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(files);
+  fireEvent.keyDown(files, { key: 'End' });
+  expect(tools.getByRole('tabpanel', { name: '项目笔记' })).toBeDefined();
   expect(screen.getByRole('log')).toBeDefined();
   fireEvent.keyDown(tools.getByRole('button', { name: '调整右侧栏宽度' }), {
     key: 'ArrowLeft',
@@ -723,7 +727,7 @@ it('右栏打开时对话可继续编辑，切换面板后记住宽度并可收�
   fireEvent.click(tools.getByRole('button', { name: '收起右侧栏' }));
   fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
   expect(
-    tools.getByRole('tab', { name: '轨迹', selected: true }),
+    tools.getByRole('tab', { name: '笔记', selected: true }),
   ).toBeDefined();
   expect(JSON.parse(localStorage.getItem('lure.tools') ?? '{}').width).toBe(
     330,
@@ -731,6 +735,23 @@ it('右栏打开时对话可继续编辑，切换面板后记住宽度并可收�
   expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe(
     '草稿',
   );
+});
+
+it('旧轨迹偏好回退为收起的文件面板，保留宽度并继续显示对话', async () => {
+  localStorage.setItem(
+    'lure.tools',
+    JSON.stringify({ panel: 'trace', open: true, width: 420 }),
+  );
+  await renderTwoProjects();
+  expect(screen.getByRole('log')).toBeDefined();
+  expect(
+    screen.queryByRole('complementary', { name: '工作区工具' }),
+  ).toBeNull();
+  expect(JSON.parse(localStorage.getItem('lure.tools') ?? '{}')).toEqual({
+    panel: 'files',
+    open: false,
+    width: 420,
+  });
 });
 
 it('对话按项目开标签；关闭只移除标签并回到最近使用的对话', async () => {

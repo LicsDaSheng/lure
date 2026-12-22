@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { Conversation } from '../conversation/Conversation';
-import { TraceOutlet, TracePanel } from '../conversation/TracePanel';
+import { TraceContext } from '../conversation/TracePanel';
 import { type LibraryNavigation, LibraryWorkspace } from '../library/Library';
 import { FileExplorer } from './FileExplorer';
 import { FileViewer } from './FileViewer';
@@ -29,7 +29,6 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
   const { project, chat, models } = props;
   const id = project.id;
   const frame = useRef<HTMLDivElement>(null);
-  const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     if (!frame.current || typeof ResizeObserver === 'undefined') return;
@@ -40,7 +39,6 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
     return () => observer.disconnect();
   }, []);
   const drawer = width > 0 && width < tools.width + 520;
-  const displayTrace = tools.open && tools.panel === 'trace';
   const {
     group,
     file,
@@ -53,13 +51,15 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
     showChat,
     pending,
     workspaceId,
-    traceSession,
+    tracing,
     traceTitle,
+    toggleTrace,
+    closeTrace,
     citeFile,
     activate,
     close,
     root,
-  } = useWorkbenchTabs(project, chat, tabs, displayTrace);
+  } = useWorkbenchTabs(project, chat, tabs);
   const notes = tools.open && tools.panel === 'notes';
   const show = tools.show;
   const showNotes = useCallback(
@@ -93,10 +93,14 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
   function openFile(path: string, permanent = false) {
     if (workspaceId) tabs.file(id, workspaceId, path, permanent);
   }
+  function exitTrace() {
+    closeTrace();
+    frame.current
+      ?.querySelector<HTMLButtonElement>('#trace-toggle')
+      ?.focus({ preventScroll: true });
+  }
   function locate(turn: string) {
-    if (!traceSession) return;
-    tabs.chat(id, traceSession);
-    if (drawer) show();
+    exitTrace();
     const node = Array.from(
       frame.current?.querySelectorAll<HTMLElement>('.chat-turn') ?? [],
     ).find((el) => el.dataset.turnId === turn);
@@ -154,6 +158,8 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
                 move={(from, to) => tabs.move(id, from, to)}
                 create={() => props.onChoose(id)}
                 busy={!!loading}
+                tracing={tracing}
+                toggleTrace={toggleTrace}
                 showTools={!tools.open ? () => choose(tools.panel) : undefined}
               />
             )}
@@ -167,15 +173,12 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
                 inert={!showChat}
                 aria-hidden={!showChat}
               >
-                <TraceOutlet.Provider
+                <TraceContext.Provider
                   value={
-                    target &&
-                    displayTrace &&
-                    sessionId &&
-                    traceSession === sessionId
+                    tracing
                       ? {
-                          target,
-                          sessionId,
+                          title: traceTitle,
+                          close: exitTrace,
                           openFile: workspaceId ? inspect : undefined,
                           locate,
                         }
@@ -190,7 +193,7 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
                         : undefined
                     }
                   />
-                </TraceOutlet.Provider>
+                </TraceContext.Provider>
               </div>
               {file && files.scope && (
                 <FileViewer
@@ -223,13 +226,6 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
           ) : (
             <RightSidebar tools={tools} choose={choose}>
               {panel}
-              {displayTrace && (
-                <TracePanel
-                  target={setTarget}
-                  title={traceTitle}
-                  linked={!!traceSession && traceSession === sessionId}
-                />
-              )}
               {tree &&
                 (files.scope ? (
                   <FileExplorer

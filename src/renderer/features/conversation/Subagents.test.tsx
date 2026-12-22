@@ -218,7 +218,12 @@ test('独立子代理的目录树和轨迹文件只访问子工作树，回到�
     { projectId, workspaceId: 'isolated' },
     '',
   );
-  fireEvent.click(screen.getByRole('tab', { name: '轨迹' }));
+  const log = screen.getByRole('log', { name: '子代理对话' });
+  const input = screen.getByRole('textbox', { name: '子代理消息' });
+  fireEvent.change(input, { target: { value: '继续核查' } });
+  fireEvent.click(button('轨迹'));
+  expect(screen.queryByRole('log')).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '子代理消息' })).toBeNull();
   const trace = screen.getByRole('region', { name: '轨迹记录' });
   fireEvent.click(within(trace).getByRole('button', { name: /main.ts/ }));
   fireEvent.click(button('打开文件'));
@@ -227,10 +232,20 @@ test('独立子代理的目录树和轨迹文件只访问子工作树，回到�
     { projectId, workspaceId: 'isolated' },
     'main.ts',
   );
-  fireEvent.click(button('定位到对话'));
-  expect(screen.getByRole('log', { name: '子代理对话' })).toBeDefined();
+  expect(
+    screen.getByRole('tab', { name: 'main.ts', selected: true }),
+  ).toBeDefined();
+  expect(screen.queryByRole('button', { name: '轨迹' })).toBeNull();
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: '主对话' }));
+  const detail = within(screen.getByRole('region', { name: '轨迹详情' }));
+  expect(detail.getByRole('article').textContent).toContain('子对话文件');
+  fireEvent.click(detail.getByRole('button', { name: '定位到对话' }));
+  expect(screen.queryByRole('region', { name: '轨迹' })).toBeNull();
+  expect(screen.getByRole('log', { name: '子代理对话' })).toBe(log);
+  expect(screen.getByRole('textbox', { name: '子代理消息' })).toBe(input);
+  expect(input).toHaveProperty('value', '继续核查');
   fireEvent.click(button('返回主对话'));
-  fireEvent.click(screen.getByRole('tab', { name: '文件' }));
   await waitFor(() =>
     expect(list).toHaveBeenLastCalledWith(
       { projectId, workspaceId: projectId },

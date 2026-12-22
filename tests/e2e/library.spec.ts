@@ -447,7 +447,7 @@ test('离线草稿隔离、导出与回收、全局审核和拒绝建议', async
     await expect(chatTab).toHaveText('新对话');
     await button('展开右侧栏').click();
     const panels = page.getByRole('tablist', { name: '工具面板' });
-    await expect(panels.getByRole('tab')).toHaveText(['文件', '轨迹', '笔记']);
+    await expect(panels.getByRole('tab')).toHaveText(['文件', '笔记']);
     await expect(chatTab).toHaveAttribute('aria-selected', 'true');
     await panels.getByRole('tab', { name: '文件' }).press('ArrowLeft');
     await expect(notesTab).toBeFocused();
