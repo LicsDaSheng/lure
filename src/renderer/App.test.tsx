@@ -189,7 +189,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
   view.unmount();
 });
 
-it('无提供商直接进入模型设置；返回工作区后可从右侧菜单再进入', async () => {
+it('无提供商直接进入模型设置；返回工作区后可从左侧菜单再进入', async () => {
   window.lure = {
     files: {
       list: async () => ({ entries: [], truncated: false }),
@@ -476,6 +476,32 @@ async function renderTwoProjects(
     second: sidebar.getByRole('button', { name: '项目乙' }),
   };
 }
+
+it('搜索设置只筛选导航，回车打开结果，清空搜索不影响右侧草稿', async () => {
+  const { sidebar } = await renderTwoProjects();
+  fireEvent.click(sidebar.getByRole('button', { name: '设置' }));
+  const menu = within(screen.getByRole('navigation', { name: '设置菜单' }));
+  const search = menu.getByRole('searchbox', { name: '搜索设置' });
+  const query = (value: string) =>
+    fireEvent.change(search, { target: { value } });
+  query('  deepseek ');
+  expect(menu.queryByRole('button', { name: '通用设置' })).toBeNull();
+  expect(screen.getByRole('heading', { name: '通用设置' })).toBeDefined();
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(
+    menu.getByRole('button', { name: '模型设置', current: 'page' }),
+  ).toBeDefined();
+  expect(menu.getByRole('button', { name: '通用设置' })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 兼容模式' }));
+  fireEvent.change(screen.getByLabelText('名称'), {
+    target: { value: '草稿' },
+  });
+  query('无此项');
+  expect(menu.getByText('未找到相关设置')).toBeDefined();
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(menu.getByRole('button', { name: '已归档项目' })).toBeDefined();
+  expect(screen.getByDisplayValue('草稿')).toBeDefined();
+});
 
 it('通用设置默认一档，调整后已有对话立即按新档位显示，不重载历史', async () => {
   const { history } = await renderTwoProjects();

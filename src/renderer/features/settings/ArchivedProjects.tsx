@@ -37,9 +37,9 @@ export function ArchivedProjects() {
   }
 
   return (
-    <section className="panel model-panel" aria-labelledby="archived-title">
+    <section className="model-panel" aria-labelledby="archived-title">
       <header className="settings-section-heading">
-        <h2 id="archived-title">已归档项目</h2>
+        <h1 id="archived-title">已归档项目</h1>
         <p>归档只隐藏工作区中的项目，不会删除本地文件或历史对话。</p>
       </header>
       {error && (

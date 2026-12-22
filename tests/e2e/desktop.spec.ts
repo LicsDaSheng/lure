@@ -81,8 +81,8 @@ test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退�
         name: '模型设置',
         exact: true,
       });
-      await expectColor(current, 'background-color', '--selected');
-      await expectColor(current, 'color', '--primary');
+      await expectColor(current, 'background-color', '--settings-selected');
+      await expectColor(current, 'color', '--heading');
       expect(
         await page.evaluate(() => [
           typeof Reflect.get(window, 'require'),
@@ -169,7 +169,7 @@ test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退�
   }
 });
 
-test('首次直接进入模型设置、右侧菜单与兼容网关连接', async () => {
+test('首次直接进入模型设置、左侧菜单与兼容网关连接', async () => {
   const dir = temp();
   const received: { url?: string; auth?: string }[] = [];
   const server = createServer((req, res) => {
@@ -200,8 +200,9 @@ test('首次直接进入模型设置、右侧菜单与兼容网关连接', async
       ).toHaveAttribute('aria-current', 'page');
       const menuBox = await menu.boundingBox();
       const sectionBox = await modelSection.boundingBox();
+      expect(menuBox).toMatchObject({ x: 0, y: 0 });
       expect(
-        menuBox && sectionBox && menuBox.x >= sectionBox.x + sectionBox.width,
+        menuBox && sectionBox && menuBox.x + menuBox.width <= sectionBox.x,
       ).toBe(true);
       await expect(page.getByRole('switch')).toHaveCount(0);
       await page.getByRole('button', { name: 'OpenAI 兼容模式' }).click();
@@ -224,7 +225,25 @@ test('首次直接进入模型设置、右侧菜单与兼容网关连接', async
       await expect(
         menu.getByRole('button', { name: '通用设置' }),
       ).toHaveAttribute('aria-current', 'page');
+      await page.setViewportSize({ width: 480, height: 480 });
+      await page.getByRole('switch', { name: '启用网络代理' }).click();
+      const save = page.getByRole('button', { name: '保存代理设置' });
+      await save.scrollIntoViewIfNeeded();
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(
+        menu.getByRole('button', { name: '返回工作区' }),
+      ).toBeInViewport({ ratio: 1 });
+      expect(
+        await page
+          .locator('.settings-content')
+          .evaluate(
+            (el) => el.scrollTop > 0 && el.scrollWidth === el.clientWidth,
+          ),
+      ).toBe(true);
       await menu.getByRole('button', { name: '模型设置' }).click();
+      await expect(
+        page.getByRole('heading', { name: '模型设置' }),
+      ).toBeInViewport({ ratio: 1 });
       await expect(
         page.getByRole('button', { name: 'DeepSeek' }),
       ).toBeVisible();

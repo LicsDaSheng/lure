@@ -1,0 +1,106 @@
+.settings-page {
+  --titlebar: 0px;
+  --primary: var(--settings-accent);
+  --primary-hover: color-mix(in srgb, var(--primary) 84%, var(--heading));
+  --ring: var(--settings-accent);
+  --selected: var(--settings-selected);
+  --muted-foreground: var(--settings-muted);
+  --divider: var(--settings-divider);
+  display: grid;
+  grid-template: minmax(0, 1fr) / clamp(152px, 22.5vw, 274px) minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--settings-sidebar);
+  color: var(--foreground);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.settings-page :is(input, textarea)::placeholder { color: var(--placeholder); }
+.settings-page :is(button, select):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.settings-menu, .settings-pane { display: flex; flex-direction: column; min-width: 0; }
+/* 原生窗口按钮与拖拽区不跟随两栏滚动。 */
+.macos .settings-page { --titlebar: 46px; }
+.macos .settings-menu::before, .macos .settings-pane::before {
+  content: ''; flex: none; height: var(--titlebar); app-region: drag;
+}
+.settings-menu-groups, .settings-content {
+  flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent;
+}
+
+.settings-menu { user-select: none; color: var(--heading); }
+.settings-menu svg { flex: none; stroke-width: 1.7; }
+.settings-menu button { padding: 4px 9px; border-radius: 10px; text-align: left; }
+.settings-menu button:hover { background: var(--hover); }
+.settings-back { align-self: start; margin: 16px 6px 14px; font-weight: 500; }
+.macos .settings-back { margin-top: 0; }
+.settings-search {
+  display: flex; align-items: center; gap: 8px; margin-inline: 6px 8px;
+  min-height: 32px; padding-inline: 12px 8px; border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 17%, transparent);
+  color: var(--muted-foreground);
+}
+.settings-search:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+.settings-search input { flex: 1; min-width: 0; color: var(--foreground); outline: none; font-size: 13px; }
+.settings-menu-groups { padding: 17px 8px 24px 6px; }
+.settings-menu-group + .settings-menu-group { margin-top: 22px; }
+.settings-menu-group h2, .settings-menu-groups > p {
+  margin: 0 8px 8px; color: var(--subtle-foreground); font-weight: 500;
+}
+.settings-menu-item { width: 100%; }
+.settings-menu .settings-menu-item[aria-current='page'] {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 2px var(--primary-hover);
+}
+
+.settings-pane {
+  overflow: hidden; border-radius: 12px 0 0 12px;
+  background: var(--content); box-shadow: 0 0 0 1px var(--divider);
+}
+.settings-content { padding: calc(clamp(64px, 11vh, 112px) - var(--titlebar)) 6vw 56px; }
+.settings-content > section { max-width: 768px; margin-inline: auto; }
+.settings-content :is(h1, h2, h3, strong, legend) { color: var(--heading); }
+.settings-section-heading { margin-bottom: clamp(30px, 5vh, 40px); }
+.settings-section-heading h1 { font-size: 24px; line-height: 1.35; font-weight: 500; }
+.settings-section-heading p { margin-top: 5px; font-size: 14px; font-weight: 500; }
+.settings-group + .settings-group { margin-top: clamp(24px, 5vh, 52px); }
+.settings-group h2, .model-options legend { padding-bottom: 14px; font-weight: 600; }
+.settings-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px 24px;
+  padding-block: 13px; border-top: 1px solid var(--divider); font-size: 13px;
+}
+.settings-row > div:first-child { min-width: 0; max-width: 590px; }
+.settings-row h3 { font-weight: 600; }
+.settings-row label { cursor: pointer; }
+.settings-row p { margin-top: 4px; }
+.settings-detail { flex-wrap: wrap; }
+.settings-detail > div:first-child { flex: 1 1 210px; }
+.settings-select { position: relative; margin-left: auto; }
+.settings-select select {
+  appearance: none; cursor: pointer; font-weight: 500; padding: 4px 28px 4px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--content);
+}
+.settings-select select:hover { background: var(--hover); }
+.settings-select svg {
+  pointer-events: none; position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
+  color: var(--muted-foreground);
+}
+.settings-message { margin-block: 10px; }
+.settings-group .proxy-fields { gap: 12px; font-size: 13px; }
+.proxy-fields input { display: block; margin-top: 6px; font-weight: 400; }
+
+.model-panel > :not(header) + * { margin-top: 20px; }
+.model-options { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.model-options legend { width: 100%; margin-bottom: 16px; border-bottom: 1px solid var(--divider); }
+.model-panel .model-card {
+  border: none; border-radius: 0; border-top: 1px solid var(--divider);
+  padding: 18px 0 0; gap: 10px; overflow-wrap: anywhere;
+}
+.model-panel .model-list li { padding-block: 13px; }
+.model-panel .model-list p, .model-panel .model-card p { font-size: 13px; }
+.model-panel .model-list :is(h3, strong) { font-weight: 550; }
+
+@media (max-width: 720px) {
+  .settings-content { padding-inline: 16px; }
+  .settings-row { column-gap: 12px; }
+  .settings-menu button { gap: 6px; }
+}

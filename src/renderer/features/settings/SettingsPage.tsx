@@ -1,26 +1,128 @@
-import * as Switch from '@radix-ui/react-switch';
 import {
   Archive,
   ArrowLeft,
-  BookOpen,
+  ChevronDown,
   Cpu,
-  MessagesSquare,
-  Moon,
-  SlidersHorizontal,
-  Sun,
+  Search,
+  Settings,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { Preferences } from '../../../shared/ipc';
 import { ModelManagement } from '../models/ModelManagement';
 import type { useModelSnapshot } from '../models/useModelSnapshot';
 import { ArchivedProjects } from './ArchivedProjects';
 import { NetworkProxy } from './NetworkProxy';
+import { SettingSwitch } from './SettingSwitch';
 
-export type SettingsSection = 'general' | 'models' | 'archived';
-const sections = [
-  { key: 'general', title: '通用设置', icon: SlidersHorizontal },
-  { key: 'models', title: '模型设置', icon: Cpu },
-  { key: 'archived', title: '已归档项目', icon: Archive },
+const groups = [
+  {
+    title: '应用',
+    items: [
+      {
+        key: 'general',
+        title: '通用设置',
+        icon: Settings,
+        keywords:
+          '常规 权限 Agent 检索全局知识 外观与对话 深色模式 主题 对话详细程度 启用网络代理 HTTP HTTPS',
+      },
+      {
+        key: 'models',
+        title: '模型设置',
+        icon: Cpu,
+        keywords:
+          '模型提供商 OpenAI Codex ChatGPT DeepSeek OpenAI 兼容模式 API Key 网关 授权',
+      },
+    ],
+  },
+  {
+    title: '数据管理',
+    items: [
+      {
+        key: 'archived',
+        title: '已归档项目',
+        icon: Archive,
+        keywords: '恢复项目',
+      },
+    ],
+  },
 ] as const;
+
+export type SettingsSection = (typeof groups)[number]['items'][number]['key'];
+
+type Navigation = {
+  section: SettingsSection;
+  select: (section: SettingsSection) => void;
+  leave: () => void;
+};
+
+function SettingsMenu({
+  section,
+  select,
+  leave,
+  skip,
+}: Navigation & { skip: boolean }) {
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const results = groups
+    .map(({ title, items }) => ({
+      title,
+      items: items.filter((item) =>
+        `${title} ${item.title} ${item.keywords}`.toLowerCase().includes(term),
+      ),
+    }))
+    .filter((group) => group.items.length);
+
+  function open(key: SettingsSection) {
+    setQuery('');
+    select(key);
+  }
+
+  return (
+    <nav className="settings-menu" aria-label="设置菜单">
+      <button className="settings-back" type="button" onClick={leave}>
+        <ArrowLeft size={16} aria-hidden="true" />
+        {skip ? '稍后配置' : '返回工作区'}
+      </button>
+      <label className="settings-search">
+        <Search size={15} aria-hidden="true" />
+        <input
+          type="search"
+          spellCheck={false}
+          aria-label="搜索设置"
+          placeholder="搜索"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Escape') setQuery('');
+            const first = results[0]?.items[0];
+            if (event.key === 'Enter' && term && first) open(first.key);
+          }}
+        />
+      </label>
+      <div className="settings-menu-groups">
+        {results.map(({ title, items }) => (
+          <div className="settings-menu-group" key={title}>
+            <h2>{title}</h2>
+            {items.map(({ key, title, icon: Icon }) => (
+              <button
+                key={key}
+                className="settings-menu-item"
+                type="button"
+                aria-current={section === key ? 'page' : undefined}
+                onClick={() => open(key)}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {title}
+              </button>
+            ))}
+          </div>
+        ))}
+        {!results.length && <p role="status">未找到相关设置</p>}
+      </div>
+    </nav>
+  );
+}
 
 const detailOptions = [
   {
@@ -46,142 +148,113 @@ const detailOptions = [
   },
 ] as const;
 
+type GeneralProps = {
+  preferences: Preferences | undefined;
+  saving: boolean;
+  failed: boolean;
+  change: (patch: Partial<Preferences>) => void;
+};
+
+function GeneralSettings({
+  preferences,
+  saving,
+  failed,
+  change,
+}: GeneralProps) {
+  const dark = preferences?.theme === 'dark';
+  const detail = preferences?.transcriptDetail ?? 1;
+  return (
+    <section aria-labelledby="general-settings-title">
+      <header className="settings-section-heading">
+        <h1 id="general-settings-title">通用设置</h1>
+        <p>管理应用权限、外观、对话和网络偏好</p>
+      </header>
+      {failed && (
+        <p className="settings-message" role="alert">
+          偏好读写失败，请检查数据目录权限。
+        </p>
+      )}
+      <section className="settings-group">
+        <h2>权限</h2>
+        <SettingSwitch
+          label="Agent 检索全局知识"
+          description="所有项目的 Agent 可按需读取已审核的知识，检索结果可能发送给所选模型。关闭后仍可手动引用。"
+          checked={preferences?.agentKnowledge ?? true}
+          disabled={!preferences || saving}
+          onCheckedChange={(agentKnowledge) => change({ agentKnowledge })}
+        />
+      </section>
+      <section className="settings-group">
+        <h2>外观与对话</h2>
+        <SettingSwitch
+          label="深色模式"
+          description={`当前主题：${dark ? 'Graphite Dark' : 'Lavender Light'}`}
+          checked={dark}
+          disabled={!preferences || saving}
+          onCheckedChange={(checked) =>
+            change({ theme: checked ? 'dark' : 'light' })
+          }
+        />
+        <div className="settings-row settings-detail">
+          <div>
+            <h3>
+              <label htmlFor="transcript-detail">对话详细程度</label>
+            </h3>
+            <p id="transcript-description">
+              {
+                detailOptions.find((option) => option.value === detail)
+                  ?.description
+              }
+            </p>
+          </div>
+          <div className="settings-select">
+            <select
+              id="transcript-detail"
+              aria-describedby="transcript-description"
+              value={detail}
+              disabled={!preferences || saving}
+              onChange={(event) => {
+                const option = detailOptions.find(
+                  (item) => item.value === Number(event.target.value),
+                );
+                if (option) change({ transcriptDetail: option.value });
+              }}
+            >
+              {detailOptions.map(({ value, name }) => (
+                <option key={value} value={value}>
+                  {value} 档 · {name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} aria-hidden="true" />
+          </div>
+        </div>
+      </section>
+      <NetworkProxy />
+    </section>
+  );
+}
+
 export function SettingsPage({
   section,
   select,
   leave,
   models,
-  preferences,
-  saving,
-  failed,
-  change,
-}: {
-  section: SettingsSection;
-  select: (section: SettingsSection) => void;
-  leave: () => void;
-  models: ReturnType<typeof useModelSnapshot>;
-  preferences: Preferences | undefined;
-  saving: boolean;
-  failed: boolean;
-  change: (patch: Partial<Preferences>) => void;
-}) {
-  const dark = preferences?.theme === 'dark';
-  const detail = preferences?.transcriptDetail ?? 1;
-  const empty = models.data?.providers.length === 0;
+  ...general
+}: Navigation &
+  GeneralProps & { models: ReturnType<typeof useModelSnapshot> }) {
   return (
-    <main className="settings-page">
-      <header className="settings-header">
-        <h1>设置</h1>
-        <button className="model-button" type="button" onClick={leave}>
-          <ArrowLeft size={16} aria-hidden="true" />
-          {section === 'models' && empty ? '稍后配置' : '返回工作区'}
-        </button>
-      </header>
-      <div className="settings-layout">
-        <nav className="panel settings-menu" aria-label="设置菜单">
-          {sections.map(({ key, title, icon: Icon }) => (
-            <button
-              key={key}
-              className="settings-menu-item"
-              type="button"
-              aria-current={section === key ? 'page' : undefined}
-              onClick={() => select(key)}
-            >
-              <Icon size={17} aria-hidden="true" />
-              {title}
-            </button>
-          ))}
-        </nav>
-        <div className="settings-content">
+    <main className="settings-page" aria-label="设置">
+      <SettingsMenu
+        section={section}
+        select={select}
+        leave={leave}
+        skip={section === 'models' && models.data?.providers.length === 0}
+      />
+      <div className="settings-pane">
+        <div className="settings-content" key={section}>
           {section === 'general' ? (
-            <section
-              className="panel settings-general"
-              aria-labelledby="general-settings-title"
-            >
-              <header className="settings-section-heading">
-                <h2 id="general-settings-title">通用设置</h2>
-              </header>
-              <div className="row">
-                {dark ? (
-                  <Moon aria-hidden="true" />
-                ) : (
-                  <Sun aria-hidden="true" />
-                )}
-                <div className="grow">
-                  <h3>深色模式</h3>
-                  <p>{dark ? 'Graphite Dark' : 'Lavender Light'}</p>
-                </div>
-                <Switch.Root
-                  aria-label="深色模式"
-                  checked={dark}
-                  disabled={!preferences || saving}
-                  onCheckedChange={(checked) =>
-                    change({ theme: checked ? 'dark' : 'light' })
-                  }
-                >
-                  <Switch.Thumb />
-                </Switch.Root>
-              </div>
-              <div className="row settings-detail">
-                <MessagesSquare aria-hidden="true" />
-                <div className="grow">
-                  <h3>
-                    <label htmlFor="transcript-detail">对话详细程度</label>
-                  </h3>
-                  <p id="transcript-description">
-                    {
-                      detailOptions.find((option) => option.value === detail)
-                        ?.description
-                    }
-                  </p>
-                </div>
-                <select
-                  id="transcript-detail"
-                  aria-describedby="transcript-description"
-                  value={detail}
-                  disabled={!preferences || saving}
-                  onChange={(event) => {
-                    const option = detailOptions.find(
-                      (item) => item.value === Number(event.target.value),
-                    );
-                    if (option) change({ transcriptDetail: option.value });
-                  }}
-                >
-                  {detailOptions.map(({ value, name }) => (
-                    <option key={value} value={value}>
-                      {value} 档 · {name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="row">
-                <BookOpen aria-hidden="true" />
-                <div className="grow">
-                  <h3>Agent 检索全局知识</h3>
-                  <p id="knowledge-description">
-                    所有项目的 Agent
-                    可按需读取已审核的知识，检索结果可能发送给所选模型。关闭后仍可手动引用。
-                  </p>
-                </div>
-                <Switch.Root
-                  aria-label="Agent 检索全局知识"
-                  aria-describedby="knowledge-description"
-                  checked={preferences?.agentKnowledge ?? true}
-                  disabled={!preferences || saving}
-                  onCheckedChange={(agentKnowledge) =>
-                    change({ agentKnowledge })
-                  }
-                >
-                  <Switch.Thumb />
-                </Switch.Root>
-              </div>
-              {failed && (
-                <p className="settings-message" role="alert">
-                  偏好读写失败，请检查数据目录权限。
-                </p>
-              )}
-              <NetworkProxy />
-            </section>
+            <GeneralSettings {...general} />
           ) : section === 'archived' ? (
             <ArchivedProjects />
           ) : (
