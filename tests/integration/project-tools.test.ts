@@ -349,6 +349,36 @@ test('长命令在运行中更新输出，不等退出，状态不变也能收�
   );
 });
 
+test('项目引用和外部绝对路径原样发给模型，read 后才返回文件正文', async () => {
+  const projectRoot = realpathSync(temp());
+  const relative = 'local file.txt';
+  const external = join(realpathSync(temp()), 'external.txt');
+  writeFileSync(join(projectRoot, relative), '项目文件正文');
+  writeFileSync(external, '外部文件正文');
+  const text = `对比 @"${relative}" 和 @${JSON.stringify(external)}`;
+  const bodies = gateway([
+    ['read', { path: relative }],
+    ['read', { path: external }],
+  ]);
+  await sendChat(
+    temp(),
+    { ...input, text },
+    new AbortController().signal,
+    vi.fn(),
+    false,
+    { projectRoot },
+  );
+  expect(bodies).toHaveLength(2);
+  const user = bodies[0]?.messages.find((m) => m.role === 'user');
+  expect(user?.content).toBe(text);
+  expect(JSON.stringify(bodies[0])).not.toMatch(/项目文件正文|外部文件正文/);
+  const results = JSON.stringify(
+    bodies[1]?.messages.filter((m) => m.role === 'tool'),
+  );
+  expect(results).toContain('项目文件正文');
+  expect(results).toContain('外部文件正文');
+});
+
 test('跨目录读写和编辑支持绝对路径与上级路径，历史保留调用路径', async () => {
   const workspace = realpathSync(temp());
   const root = join(workspace, 'project');

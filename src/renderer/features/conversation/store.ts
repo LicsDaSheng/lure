@@ -75,7 +75,7 @@ type Thread = {
   draft: string;
   references?: Reference[];
   attachments: Attachment[];
-  imageError?: string;
+  attachmentError?: string;
   error?: string;
   loading?: boolean;
   olderStatus?: 'loading' | 'failed';
@@ -360,7 +360,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       draft: saved?.draft ?? '',
       attachments: saved?.attachments ?? [],
       references: saved?.references,
-      imageError: undefined,
+      attachmentError: undefined,
       choice: saved?.choice ?? (sessionId === null ? initialChoice : undefined),
       error: saved?.error,
       snapshot:
@@ -576,7 +576,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       references:
         action || continuing || target ? before.references : undefined,
       ...(target && { agentDrafts: { ...before.agentDrafts, [target]: '' } }),
-      imageError: undefined,
+      attachmentError: undefined,
       error: undefined,
       run: {
         id: runId,
@@ -760,7 +760,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
             attachments: latest.attachments.filter(
               (item) => !attachments.includes(item),
             ),
-            imageError: undefined,
+            attachmentError: undefined,
           }),
       });
     } catch (error) {

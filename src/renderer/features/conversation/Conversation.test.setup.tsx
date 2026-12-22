@@ -10,6 +10,7 @@ import { afterEach, vi } from 'vitest';
 
 import type { Bridge, TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
+import type { Project } from '../../../shared/projects';
 import type { LibraryNavigation } from '../library/Library';
 import { useTools } from '../workbench/RightSidebar';
 import { createTabs } from '../workbench/tabs';
@@ -90,6 +91,7 @@ export function setup(
   providers = models.providers,
   detail: TranscriptDetail = 4,
   withTabs = false,
+  machine?: Project['machine'],
 ) {
   const projectId = crypto.randomUUID();
   const usage = vi.fn<Bridge['models']['usage']>().mockResolvedValue({
@@ -157,8 +159,8 @@ export function setup(
   const renderChat = (id: string, level = detail) => (
     <Conversation
       key={id}
-      project={{ id, name: '示例', path: '/demo' }}
-      projects={[{ id, name: '示例', path: '/demo' }]}
+      project={{ id, name: '示例', path: '/demo', machine }}
+      projects={[{ id, name: '示例', path: '/demo', machine }]}
       onChoose={vi.fn()}
       onAdd={vi.fn()}
       adding={false}
