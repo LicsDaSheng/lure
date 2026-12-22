@@ -29,7 +29,9 @@ async function start(remote = false) {
     true,
     remote ? { id: crypto.randomUUID(), name: 'GPU' } : undefined,
   );
-  await screen.findByRole('button', { name: '切换项目：示例' });
+  await screen.findByRole('button', {
+    name: remote ? '切换项目：示例 · GPU' : '切换项目：示例',
+  });
   selectModel();
   const input = screen.getByLabelText('消息') as HTMLTextAreaElement;
   const pathForFile = vi.fn<FileBridge['pathForFile']>(
