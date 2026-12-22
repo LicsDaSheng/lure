@@ -63,7 +63,8 @@ jobs:
           node-version-file: .nvmrc
           architecture: ${{ matrix.arch }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # Re-run Electron's installer: pnpm's side-effects cache flattens macOS framework symlinks.
+      - run: pnpm install --frozen-lockfile --config.side-effects-cache=false
         env:
           # Override .npmrc only for Electron installation. Builder tools use their own release repositories.
           npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
