@@ -18,7 +18,7 @@ import {
   conversationChannel,
   portLink,
 } from '../../src/shared/conversation-rpc';
-import type { Bridge } from '../../src/shared/ipc';
+import type { Bridge, WorkerCommand } from '../../src/shared/ipc';
 import { attachmentText, excerpt } from '../../src/shared/library';
 import { temp } from '../fixtures/temp';
 
@@ -58,6 +58,10 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
   await models.refresh(providerId);
   const bus = new EventEmitter();
   const parent = new EventEmitter();
+  const requests = new Map<string, string>();
+  parent.on('message', ({ data }: { data: WorkerCommand }) => {
+    if (data.type === 'chat-send') requests.set(data.dir, data.requestId);
+  });
   const worker = Object.assign(new EventEmitter(), {
     kill: vi.fn(),
     postMessage: (data: unknown) =>
@@ -577,6 +581,43 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       sessionId: first,
       active: { id: runA, partial: '正在输出', stopping: false },
     });
+    // 在 Worker 边界注入重试帧，不依赖模型退避时钟。
+    const frame = {
+      type: 'chat-progress',
+      requestId: requests.get(join(root, 'sessions', first)),
+      partial: '正在输出',
+    };
+    const retry = {
+      phase: 'waiting',
+      attempt: 1,
+      maxRetries: 3,
+      retryAt: Date.now() + 2000,
+      reason: 'service',
+    };
+    worker.emit('message', { ...frame, retry });
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: runA, retry }),
+      ),
+    );
+    worker.emit('message', frame);
+    expect((await api.chat.history(id, first)).active?.retry).toEqual(retry);
+    const list = await api.chat.list();
+    expect(list.find((s) => s.id === first)).toMatchObject({
+      activity: 'running',
+      retrying: true,
+    });
+    expect(list.find((s) => s.id === fresh.sessionId)).not.toHaveProperty(
+      'retrying',
+    );
+    worker.emit('message', { ...frame, retry: null });
+    expect((await api.chat.history(id, first)).active?.retry).toBeNull();
+    expect((await api.chat.list()).some((s) => s.retrying)).toBe(false);
+    worker.emit('message', { ...frame, retry });
+    worker.emit('message', { ...frame, mainIdle: true });
+    expect((await api.chat.history(id, first)).active?.retry).toBeNull();
+    expect((await api.chat.list()).some((s) => s.retrying)).toBe(false);
+    worker.emit('message', { ...frame, mainIdle: false });
     const withdrawn = {
       ...target,
       runId: runA,
@@ -587,7 +628,18 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     expect(
       (await api.chat.history(id, fresh.sessionId)).active?.queued,
     ).toBeUndefined();
-    await api.chat.stop(id, runA, first);
+    worker.emit('message', { ...frame, retry });
+    const stopping = api.chat.stop(id, runA, first);
+    // 捕获 Worker 确认之前的停止态，新窗口不能再看到退避中的请求。
+    const stoppingView = chat.history(id, first);
+    expect(chat.list().find((s) => s.id === first)).not.toHaveProperty(
+      'retrying',
+    );
+    expect((await stoppingView).active).toMatchObject({
+      stopping: true,
+      retry: null,
+    });
+    await stopping;
     await expect(api.chat.queue(withdrawn)).rejects.toThrow('invalid');
     expect(await a).toMatchObject({ state: 'aborted', skippedFollowUps: 1 });
     const stopped = await api.chat.history(id, first);

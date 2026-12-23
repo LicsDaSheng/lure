@@ -349,6 +349,36 @@ test('长命令在运行中更新输出，不等退出，状态不变也能收�
   );
 });
 
+test('项目引用和外部绝对路径原样发给模型，read 后才返回文件正文', async () => {
+  const projectRoot = realpathSync(temp());
+  const relative = 'local file.txt';
+  const external = join(realpathSync(temp()), 'external.txt');
+  writeFileSync(join(projectRoot, relative), '项目文件正文');
+  writeFileSync(external, '外部文件正文');
+  const text = `对比 @"${relative}" 和 @${JSON.stringify(external)}`;
+  const bodies = gateway([
+    ['read', { path: relative }],
+    ['read', { path: external }],
+  ]);
+  await sendChat(
+    temp(),
+    { ...input, text },
+    new AbortController().signal,
+    vi.fn(),
+    false,
+    { projectRoot },
+  );
+  expect(bodies).toHaveLength(2);
+  const user = bodies[0]?.messages.find((m) => m.role === 'user');
+  expect(user?.content).toBe(text);
+  expect(JSON.stringify(bodies[0])).not.toMatch(/项目文件正文|外部文件正文/);
+  const results = JSON.stringify(
+    bodies[1]?.messages.filter((m) => m.role === 'tool'),
+  );
+  expect(results).toContain('项目文件正文');
+  expect(results).toContain('外部文件正文');
+});
+
 test('跨目录读写和编辑支持绝对路径与上级路径，历史保留调用路径', async () => {
   const workspace = realpathSync(temp());
   const root = join(workspace, 'project');
@@ -798,11 +828,45 @@ test('模型临时故障自动重试成功，不重复执行已完成的工具',
   const projectRoot = realpathSync(temp());
   writeFileSync(join(projectRoot, 'a'), '内容');
   const bodies = gateway([['read', { path: 'a' }]], 1, new Set([2]));
-  const result = await run(projectRoot);
+  const progress = vi.fn();
+  const dir = temp();
+  const result = chatSnapshot.parse(await run(projectRoot, dir, progress));
   expect(result.state).toBe('idle');
+  const retries = progress.mock.calls.flatMap(([frame]) =>
+    frame.retry !== undefined ? [frame.retry] : [],
+  );
+  expect(retries).toEqual([
+    {
+      phase: 'waiting',
+      attempt: 1,
+      maxRetries: 3,
+      retryAt: expect.any(Number),
+      reason: 'service',
+    },
+    { phase: 'retrying', attempt: 1, maxRetries: 3 },
+    null,
+  ]);
+  expect(JSON.stringify(progress.mock.calls)).not.toContain(
+    'Service temporarily unavailable',
+  );
+  expect(result.messages.at(-1)).toMatchObject({ modelCall: { retries: 1 } });
+  expect((await readChat(dir)).messages).toEqual(result.messages);
   expect(bodies).toHaveLength(3);
   expect(bodies[2]?.messages).toEqual(bodies[1]?.messages);
   expect(result.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+});
+
+test('退避时停止会取消下一次模型请求，不显示失败和继续入口', async () => {
+  const bodies = gateway([], 0, new Set([1]));
+  const cancel = new AbortController();
+  const result = await sendChat(temp(), input, cancel.signal, (frame) => {
+    if (frame.retry?.phase === 'waiting') cancel.abort();
+  });
+  expect(result.state).toBe('aborted');
+  expect(result.failure).toBeUndefined();
+  expect(result.continueId).toBeUndefined();
+  expect(result.retries).toBeUndefined();
+  expect(bodies).toHaveLength(1);
 });
 
 test('模型自动重试耗尽后可重开会话手动继续，不重发输入或重跑工具', async () => {
@@ -812,8 +876,15 @@ test('模型自动重试耗尽后可重开会话手动继续，不重发输入�
   const bodies = gateway([['read', { path: 'a' }]], 1, new Set([2, 3, 4, 5]));
   const result = await run(projectRoot, dir);
   expect(bodies).toHaveLength(5);
-  expect(result).toMatchObject({ state: 'failed', failure: 'model_error' });
+  const failure = {
+    state: 'failed',
+    failure: 'model_error',
+    modelError: 'service',
+    retries: 3,
+  };
+  expect(result).toMatchObject(failure);
   const history = await readChat(dir);
+  expect(history).toMatchObject(failure);
   const continueId = history.continueId;
   expect(continueId).toEqual(expect.any(String));
   expect(continueId).toBe(result.continueId);
@@ -828,6 +899,10 @@ test('模型自动重试耗尽后可重开会话手动继续，不重发输入�
     { projectRoot },
   );
   expect(continued.state).toBe('idle');
+  expect(continued.retries).toBeUndefined();
+  expect(continued.messages.at(-1)).not.toMatchObject({
+    modelCall: { retries: expect.any(Number) },
+  });
   expect(bodies).toHaveLength(6);
   expect(bodies.slice(1).map((body) => body.messages)).toEqual(
     Array.from({ length: 5 }, () => bodies[1]?.messages),

@@ -44,6 +44,13 @@ const proxyBridge: Bridge['proxy'] = {
   update: async (input) => input,
   test: vi.fn(),
 };
+const fileBridge = (): Bridge['files'] => ({
+  pathForFile: vi.fn(),
+  list: async () => ({ entries: [], truncated: false }),
+  search: vi.fn(),
+  read: vi.fn(),
+  watch: () => () => {},
+});
 const projectBridge: Bridge['projects'] = {
   list: async () => [],
   setStatus: vi.fn(),
@@ -96,12 +103,7 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
 it('进程离线仍可切换主题，卸载释放监听', async () => {
   const off = vi.fn();
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
@@ -130,12 +132,7 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
 it('断线提示可重试，保存失败不更改主题', async () => {
   let offline = () => {};
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
@@ -191,12 +188,7 @@ it('断线提示可重试，保存失败不更改主题', async () => {
 
 it('无提供商直接进入模型设置；返回工作区后可从左侧菜单再进入', async () => {
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
@@ -248,30 +240,62 @@ it('无提供商直接进入模型设置；返回工作区后可从左侧菜单�
   );
 });
 
-it('在左侧新增并选择项目，项目栏底部提供设置入口', async () => {
-  const open = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
-    id: 'example',
-    name: '示例项目',
-    path: '/tmp/example',
-  });
+function renderProjectList(projects: Partial<Bridge['projects']>) {
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
     chat: chatBridge(),
-    projects: { ...projectBridge, open },
+    projects: { ...projectBridge, ...projects },
     models: modelBridge(),
     settings: settingsBridge(),
     system: { health: async () => ({ main: true, agent: true }) },
     agent: { subscribe: () => () => {} },
   };
   render(<App />);
+}
+
+it('同名同路径的本地和 SSH 项目在侧栏、项目选择和对话状态中使用不同图标', async () => {
+  const local = { id: 'local', name: 'demo', path: '/demo' };
+  const remote = {
+    ...local,
+    id: 'remote',
+    machine: { id: crypto.randomUUID(), name: 'gpu-box' },
+  };
+  renderProjectList({ list: async () => [local, remote] });
+  const sidebar = within(
+    await screen.findByRole('complementary', { name: '项目列表' }),
+  );
+  const folder = await sidebar.findByRole('button', { name: 'demo' });
+  const server = sidebar.getByRole('button', { name: 'demo · gpu-box' });
+  const status = () => screen.getByRole('region', { name: '项目与 Git 状态' });
+  expect(folder.querySelector('.lucide-folder-open')).not.toBeNull();
+  expect(status().querySelector('.lucide-folder')).not.toBeNull();
+  expect(server.querySelector('.lucide-server')).not.toBeNull();
+  expect(server.title).toBe('SSH · gpu-box · /demo');
+
+  fireEvent.click(server);
+  await sidebar.findByRole('button', { name: '空白对话', current: true });
+  expect(folder.querySelector('.lucide-folder')).not.toBeNull();
+  expect(server.querySelector('.lucide-server')).not.toBeNull();
+  expect(status().querySelector('.lucide-server')).not.toBeNull();
+  const picker = within(screen.getByLabelText('选择项目'));
+  expect(
+    picker.getByTitle('/demo').querySelector('.lucide-folder'),
+  ).not.toBeNull();
+  expect(
+    picker.getByTitle(server.title).querySelector('.lucide-server'),
+  ).not.toBeNull();
+});
+
+it('在左侧新增并选择项目，项目栏底部提供设置入口', async () => {
+  const open = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
+    id: 'example',
+    name: '示例项目',
+    path: '/tmp/example',
+  });
+  renderProjectList({ open });
   const projects = await screen.findByRole('complementary', {
     name: '项目列表',
   });
@@ -309,12 +333,7 @@ it('归档需确认，失败不隐藏项目，成功后可从设置查看并恢�
     })
     .mockRejectedValueOnce(Error('busy'));
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
@@ -387,12 +406,7 @@ it('侧栏区分生成和未读状态，查看完成的对话后不再提示', a
     };
   };
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,
@@ -448,12 +462,7 @@ async function renderTwoProjects(
     truncated: false,
   }));
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: async () => ({ items: [], total: 0 }), distill: vi.fn() },
     proxy: proxyBridge,
@@ -571,7 +580,13 @@ it('侧栏精简列表保留选中和运行中的对话，搜索含折叠项且�
       title: `修复 ${i}`,
       updated: now - i * 60000,
     })),
-    { id: 'job', projectId: 'a', title: '运行测试', activity: 'running' },
+    {
+      id: 'job',
+      projectId: 'a',
+      title: '运行测试',
+      activity: 'running',
+      retrying: true,
+    },
     { id: 'other', projectId: 'b', title: 'Deploy', activity: 'recovery' },
   ]);
   const click = (name: string) =>
@@ -606,6 +621,7 @@ it('侧栏精简列表保留选中和运行中的对话，搜索含折叠项且�
   click('排序与筛选');
   fireEvent.click(sidebar.getByLabelText('仅运行中'));
   expect(sidebar.getByText('运行测试')).toBeDefined();
+  expect(sidebar.getByRole('img', { name: '模型重试中' })).toBeDefined();
   expect(sidebar.queryByText('修复 0')).toBeNull();
   expect(sidebar.queryByText('项目乙')).toBeNull();
   expect(history).toHaveBeenCalledOnce();
@@ -660,12 +676,7 @@ it('项目下新建对话不发送，切换历史保留各自的草稿', async (
     truncated: false,
   });
   window.lure = {
-    files: {
-      list: async () => ({ entries: [], truncated: false }),
-      search: vi.fn(),
-      read: vi.fn(),
-      watch: () => () => {},
-    },
+    files: fileBridge(),
     environment: vi.fn(),
     library: { run: vi.fn(), distill: vi.fn() },
     proxy: proxyBridge,

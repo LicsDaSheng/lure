@@ -208,6 +208,7 @@ test.each(['threshold', 'overflow', 'background'] as const)(
       text: summary,
     });
     expect(frames.some((f) => f.context?.compacting === reason)).toBe(true);
+    expect(frames.some((f) => f.retry)).toBe(false);
     expect(requests.filter((r) => r === 'compact')).toHaveLength(1);
     expect(requests.filter((r) => r === 'answer')).toHaveLength(
       mode === 'overflow' ? 5 : 4,

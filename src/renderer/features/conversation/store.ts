@@ -75,7 +75,7 @@ type Thread = {
   draft: string;
   references?: Reference[];
   attachments: Attachment[];
-  imageError?: string;
+  attachmentError?: string;
   error?: string;
   loading?: boolean;
   olderStatus?: 'loading' | 'failed';
@@ -103,15 +103,25 @@ function mergeLatest(previous: ChatSnapshot | undefined, latest: ChatSnapshot) {
     olderEntryId: previous.olderEntryId,
   };
 }
+function isRetrying(run?: ActiveRun) {
+  return !!run?.retry && !run.stopping && !run.mainIdle;
+}
 export function createChatStore(source: ConversationSource = window.lure.chat) {
   const store = createStore<{
     threads: Record<string, Thread>;
     sessions: SessionList;
     running: string[];
+    retrying: Set<string>;
     unread: Set<string>;
     listFailed?: boolean;
     catalog?: ThinkingCatalog;
-  }>(() => ({ threads: {}, sessions: [], running: [], unread: new Set() }));
+  }>(() => ({
+    threads: {},
+    sessions: [],
+    running: [],
+    retrying: new Set(),
+    unread: new Set(),
+  }));
   function markRead(id: string) {
     if (!store.getState().unread.has(id)) return;
     const unread = new Set(store.getState().unread);
@@ -139,6 +149,16 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   }
   const local = new Map<string, SessionList[number]>();
   let revision = 0;
+  function retryingSessions() {
+    const previous = store.getState().retrying;
+    const ids: string[] = [];
+    for (const { thread } of jobs.values())
+      if (thread.sessionId && isRetrying(thread.model.run))
+        ids.push(thread.sessionId);
+    return ids.length === previous.size && ids.every((id) => previous.has(id))
+      ? previous
+      : new Set(ids);
+  }
   function publish(sessions = store.getState().sessions) {
     const ids = new Set(sessions.map((s) => s.id));
     store.setState({
@@ -147,6 +167,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         ...sessions,
       ],
       running: [...jobs.values()].map((j) => j.thread.sessionId ?? ''),
+      retrying: retryingSessions(),
     });
   }
   async function refresh() {
@@ -360,7 +381,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       draft: saved?.draft ?? '',
       attachments: saved?.attachments ?? [],
       references: saved?.references,
-      imageError: undefined,
+      attachmentError: undefined,
       choice: saved?.choice ?? (sessionId === null ? initialChoice : undefined),
       error: saved?.error,
       snapshot:
@@ -379,19 +400,23 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     const visible = current(job.projectId).model === job.thread.model;
     const before = job.thread.model.run;
     job.thread = apply(job.thread, changes);
-    // Token, queue and tool frames are model-local. Zustand only publishes composer/UI changes.
-    if (
+    // Token, queue and tool frames are model-local. The sidebar only needs retry transitions.
+    const retryChanged =
+      isRetrying(before) !== isRetrying(job.thread.model.run);
+    const localOnly =
       changes.run &&
       Object.keys(changes).length === 1 &&
       before?.stopping === changes.run.stopping &&
       before?.mainIdle === changes.run.mainIdle &&
-      before?.agents === changes.run.agents
-    )
-      return;
-    if (visible)
-      store.setState((state) => ({
+      before?.agents === changes.run.agents;
+    const publishThread = visible && !localOnly;
+    if (!publishThread && !retryChanged) return;
+    store.setState((state) => ({
+      ...(retryChanged && { retrying: retryingSessions() }),
+      ...(publishThread && {
         threads: { ...state.threads, [job.projectId]: job.thread },
-      }));
+      }),
+    }));
   }
   async function reconcileProgress(
     projectId: string,
@@ -421,6 +446,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         sequence,
         partial,
         thought,
+        retry,
         records,
         replacements,
         agents,
@@ -451,6 +477,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
             next = next.slice();
             for (const [i, item] of replacements) next[i] = item;
           }
+          const nextRetry = retry === undefined ? run.retry : retry;
           update(runId, {
             run: {
               ...run,
@@ -458,6 +485,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
               stopping: !!stopping,
               partial,
               thought: thought === undefined ? run.thought : thought,
+              retry: stopping || mainIdle ? null : nextRetry,
               records: next,
               agents: agents ?? run.agents,
               mainIdle: mainIdle ?? run.mainIdle,
@@ -466,8 +494,12 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
             },
           });
           if (
+            !stopping &&
             sequence > run.sequence + 1 &&
-            (!records || !queued || thought === undefined)
+            (!records ||
+              !queued ||
+              thought === undefined ||
+              retry === undefined)
           )
             void reconcileProgress(projectId, sessionId, runId);
         }
@@ -576,7 +608,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       references:
         action || continuing || target ? before.references : undefined,
       ...(target && { agentDrafts: { ...before.agentDrafts, [target]: '' } }),
-      imageError: undefined,
+      attachmentError: undefined,
       error: undefined,
       run: {
         id: runId,
@@ -692,7 +724,9 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       publish(
         store
           .getState()
-          .sessions.map((s) => (s.id === id ? { ...s, activity } : s)),
+          .sessions.map((s) =>
+            s.id === id ? { ...s, activity, retrying: undefined } : s,
+          ),
       );
       void refresh();
     }
@@ -760,7 +794,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
             attachments: latest.attachments.filter(
               (item) => !attachments.includes(item),
             ),
-            imageError: undefined,
+            attachmentError: undefined,
           }),
       });
     } catch (error) {
@@ -841,7 +875,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       sessionId,
     } = current(projectId);
     if (!run || !sessionId || run.stopping) return;
-    update(run.id, { run: { ...run, stopping: true } });
+    update(run.id, { run: { ...run, stopping: true, retry: null } });
     try {
       await window.lure.chat.stop(projectId, run.id, sessionId);
     } catch {

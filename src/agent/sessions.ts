@@ -12,6 +12,7 @@ import { agentTasks } from '../../plugins/subagents/worker';
 import type { ProjectContext } from '../shared/chat';
 import { type RunActivity, trackCommands } from './activity';
 import type { EnvironmentManager } from './environment/manager';
+import { retryPolicy } from './model-retry';
 import { offline } from './models';
 import { projectContextSections } from './project-context';
 import type { ProjectToolPlan } from './project-tools';
@@ -104,10 +105,7 @@ export async function openHarness(
           // 失败后撤回尚未处理的补充和后续消息，不留给下次发送或恢复。
           afterFailedRun: 'withdraw',
           stream: { transport: 'sse', maxRetries: 0, timeoutMs: 120000 },
-          // 常规模型暂时故障由 Durable 退避重试；硬中断后明确恢复只允许再尝试一次。
-          retry: resuming
-            ? { enabled: true, maxRetries: 1, baseDelayMs: 100 }
-            : { enabled: true, maxRetries: 3, baseDelayMs: 2000 },
+          retry: retryPolicy(resuming),
         },
       },
       ctx,

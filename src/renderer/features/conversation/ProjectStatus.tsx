@@ -1,4 +1,4 @@
-import { Folder, GitBranch } from 'lucide-react';
+import { GitBranch } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import type { ModelUsage, ProviderKind } from '../../../shared/models';
 import type {
@@ -6,6 +6,11 @@ import type {
   Project,
   WorkspaceChoice,
 } from '../../../shared/projects';
+import {
+  ProjectIcon,
+  projectLabel,
+  projectLocation,
+} from '../projects/ProjectIdentity';
 import { WorkspacePicker } from './WorkspacePicker';
 
 const labels = {
@@ -179,13 +184,10 @@ export function ProjectStatus({
       <section className="project-status-git" aria-label="项目与 Git 状态">
         <span
           className="project-status-name"
-          title={current?.path ?? project.path}
+          title={projectLocation(project, current?.path)}
         >
-          <Folder size={14} aria-hidden="true" />
-          <span>
-            {project.name}
-            {project.machine && ` · ${project.machine.name}`}
-          </span>
+          <ProjectIcon project={project} size={14} />
+          <span>{projectLabel(project)}</span>
         </span>
         {picker && (
           <WorkspacePicker

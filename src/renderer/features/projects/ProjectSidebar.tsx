@@ -78,9 +78,14 @@ export function ProjectSidebar({
   const [runningOnly, setRunningOnly] = useState(false);
   const [now, setNow] = useState(Date.now);
   const localRuns = useStore(chat.store, (state) => state.running);
+  const localRetries = useStore(chat.store, (state) => state.retrying);
   const running = new Set(localRuns);
-  for (const item of sessions)
-    if (item.activity === 'running') running.add(item.id);
+  const retrying = new Set(localRetries);
+  for (const item of sessions) {
+    if (item.activity !== 'running' || running.has(item.id)) continue;
+    running.add(item.id);
+    if (item.retrying) retrying.add(item.id);
+  }
   const remoteRuns = running.size > localRuns.length;
   useEffect(() => {
     // 刷新窗口后，未打开的在途对话没有本地 job，只同步轻量列表。
@@ -313,6 +318,7 @@ export function ProjectSidebar({
                   }
                   sidebar={sidebar}
                   running={running}
+                  retrying={retrying}
                   filtered={filtered}
                   now={now}
                   allowBlank={match && !runningOnly}

@@ -1,7 +1,8 @@
-import { ListPlus, Play, Square } from 'lucide-react';
+import { CircleAlert, ListPlus, Play, Square } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,11 +19,13 @@ import {
   type QueuedMessage,
   supportsImages,
 } from '../../../shared/chat';
+import type { FileScope } from '../../../shared/files';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import { WorkspaceTools } from '../environment/WorkspaceTools';
 import { ReferenceChips } from '../library/References';
 import type { Position } from '../workbench/tabs';
+import { ChatFiles } from './ChatFiles';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
@@ -30,6 +33,7 @@ import { ConversationViews } from './ConversationViews';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
 import { ModelPicker, modelGroups } from './ModelPicker';
+import { modelFailureMessage, RetryNotice } from './ModelRetry';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
 import { SubagentView } from './SubagentView';
@@ -37,11 +41,12 @@ import { type ChatStore, emptyThread, stopMessages } from './store';
 import { Timeline } from './Timeline';
 import { atBottom } from './useConversationNavigator';
 
-function failureMessage({ failure, turns }: ChatSnapshot) {
+function failureMessage(snapshot: ChatSnapshot) {
+  const { failure, turns } = snapshot;
   if (!failure) return '任务未完成，未收到具体失败原因。';
   return {
     turn_limit: `已达到工具调用上限${turns ? `（${turns} 轮）` : ''}。可从已有结果继续。`,
-    model_error: '模型服务请求失败，未能完成回复。',
+    model_error: modelFailureMessage(snapshot),
     context_overflow:
       '请求超出模型上下文限制。请尝试手动压缩、切换到更大窗口的模型，或新建对话。',
     no_model: '所选模型不可用，请重新选择模型。',
@@ -78,9 +83,13 @@ export function Conversation({
   ready,
   configure,
   position,
+  fileScope,
+  workspaceRoot,
   ...welcome
 }: ProjectWelcomeProps & {
   position?: Position;
+  fileScope?: FileScope;
+  workspaceRoot?: string;
   chat: ChatStore;
   detail: TranscriptDetail;
   models?: ModelSnapshot;
@@ -122,6 +131,7 @@ export function Conversation({
     snapshot?.state === 'idle' &&
     !snapshot.messages.length &&
     !run;
+  const pickerId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -328,10 +338,16 @@ export function Conversation({
       />
     );
   const collaborative = !!run && agents.some((row) => row.state === 'working');
+  const modelFailure =
+    !run && snapshot?.state === 'failed' && snapshot.failure === 'model_error';
+  const canSwitch = groups.some((group) =>
+    group.models.some((item) => item !== selected),
+  );
   return (
     <ConversationViews
       openAgent={openAgent}
       model={model}
+      modelFailure={modelFailure ? modelFailureMessage(snapshot) : undefined}
       loadDetail={loadDetail}
       loadImage={loadImage}
       older={
@@ -418,6 +434,13 @@ export function Conversation({
         onJump={jumpTo}
       />
       <div className="chat-compose-area">
+        <RetryNotice
+          key={`retry:${sessionId}`}
+          model={model}
+          completed={
+            !error && snapshot?.state === 'idle' && !snapshot.stopReason
+          }
+        />
         {error && (
           <div className="model-actions">
             <p role="alert">{error}</p>
@@ -449,24 +472,56 @@ export function Conversation({
           <p role="status">已停止压缩上下文。</p>
         )}
         {!run && snapshot?.state === 'failed' && (
-          <div className="model-actions">
-            <p role="alert">{failureMessage(snapshot)}</p>
-            {snapshot.continueId && (
-              <button
-                type="button"
-                className="model-button model-retry"
-                disabled={!ready || !active}
-                onClick={() => {
-                  if (!choice || !snapshot.continueId) return;
-                  follow.current = true;
-                  void chat.send(projectId, choice, {
-                    continueId: snapshot.continueId,
-                  });
-                }}
-              >
-                继续执行
-              </button>
+          <div
+            className={modelFailure ? 'chat-model-failure' : 'model-actions'}
+          >
+            <p role="alert">
+              {modelFailure && <CircleAlert size={15} aria-hidden="true" />}
+              {failureMessage(snapshot)}
+            </p>
+            {modelFailure && snapshot.continueId && (
+              <p>可以从已有结果继续，无需重新发送消息。</p>
             )}
+            <div className="model-actions">
+              {snapshot.continueId && (
+                <button
+                  type="button"
+                  className="model-button model-retry"
+                  disabled={!ready || !active}
+                  onClick={() => {
+                    if (!choice || !snapshot.continueId) return;
+                    follow.current = true;
+                    void chat.send(projectId, choice, {
+                      continueId: snapshot.continueId,
+                    });
+                  }}
+                >
+                  {modelFailure ? '重试并继续' : '继续执行'}
+                </button>
+              )}
+              {modelFailure && canSwitch && (
+                <button
+                  type="button"
+                  className="model-button"
+                  popoverTarget={pickerId}
+                  aria-haspopup="dialog"
+                  disabled={!catalog}
+                >
+                  切换模型
+                </button>
+              )}
+              {modelFailure &&
+                !!groups.length &&
+                (!canSwitch || snapshot.modelError === 'auth') && (
+                  <button
+                    type="button"
+                    className="model-button"
+                    onClick={configure}
+                  >
+                    前往模型设置
+                  </button>
+                )}
+            </div>
           </div>
         )}
         {!run &&
@@ -608,7 +663,7 @@ export function Conversation({
             首次发送时创建独立分支，不包含未提交的修改。
           </p>
         )}
-        {thread.imageError && <p role="alert">{thread.imageError}</p>}
+        {thread.attachmentError && <p role="alert">{thread.attachmentError}</p>}
         {attachments.length > 0 && selected && catalog && vision !== true && (
           <p role="alert">
             {vision === undefined
@@ -660,7 +715,7 @@ export function Conversation({
             onChange={(event) =>
               chat.patch(projectId, {
                 draft: event.target.value,
-                imageError: undefined,
+                attachmentError: undefined,
               })
             }
             onKeyDown={(event) => {
@@ -677,8 +732,21 @@ export function Conversation({
             }}
           />
           <div className="chat-controls">
+            <ChatFiles
+              key={`${projectId}:${sessionId}:${fileScope?.workspaceId}`}
+              chat={chat}
+              input={input}
+              scope={
+                sessionId === undefined || thread.loading
+                  ? undefined
+                  : fileScope
+              }
+              root={workspaceRoot}
+              remote={welcome.project.machine?.name}
+            />
             <ModelPicker
               key={sessionId}
+              id={pickerId}
               groups={groups}
               selected={selected}
               choice={choice}

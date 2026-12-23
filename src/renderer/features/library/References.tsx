@@ -1,4 +1,4 @@
-import { BookOpen, FileText, Plus, Sparkles, X } from 'lucide-react';
+import { BookOpen, FileText, Sparkles, X } from 'lucide-react';
 import { createContext, useContext, useId, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import {
@@ -63,7 +63,7 @@ function ReferenceBar({
           title="从项目笔记或全局知识中选择资料"
           {...trigger('note')}
         >
-          <Plus size={15} aria-hidden="true" />
+          <BookOpen size={15} aria-hidden="true" />
           引用资料
         </button>
         {!!matches?.length && (

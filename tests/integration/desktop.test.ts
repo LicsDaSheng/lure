@@ -42,6 +42,8 @@ it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', a
   });
   const utilityProcess = { fork: vi.fn(() => worker) };
   vi.stubEnv('LURE_TEST_ROOT', temp());
+  const updates = { stop: vi.fn(), install: vi.fn() };
+  vi.doMock('../../src/main/updates', () => ({ startUpdates: () => updates }));
   vi.doMock('electron', () => ({
     app,
     ipcMain,
@@ -99,13 +101,21 @@ it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', a
     win.emit('closed');
     app.emit('activate');
     expect(windows).toHaveLength(2);
-    app.emit('before-quit', { preventDefault });
+    const preventQuit = vi.fn();
+    app.emit('before-quit', { preventDefault: preventQuit });
+    app.emit('before-quit', { preventDefault: preventQuit });
+    expect(preventQuit).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(app.quit).toHaveBeenCalledOnce());
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'close' });
+    expect(updates.stop).toHaveBeenCalledOnce();
+    expect(updates.install).toHaveBeenCalledOnce();
+    expect(updates.install).toHaveBeenCalledAfter(worker.postMessage);
+    expect(updates.install).toHaveBeenCalledBefore(app.quit);
     expect(ipcMain.removeHandler).toHaveBeenCalledOnce();
     expect(ipcMain.listenerCount(conversationChannel)).toBe(0);
   } finally {
     vi.unstubAllEnvs();
+    vi.doUnmock('../../src/main/updates');
     vi.doUnmock('electron');
   }
 });

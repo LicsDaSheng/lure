@@ -187,6 +187,8 @@ export function Workbench({ tabs, tools, library, ...props }: Props) {
                 >
                   <Conversation
                     {...props}
+                    fileScope={showChat ? files.scope : undefined}
+                    workspaceRoot={root}
                     position={
                       sessionId
                         ? tabs.position(id, chatKey(sessionId))

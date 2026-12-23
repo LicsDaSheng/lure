@@ -3,10 +3,9 @@ import {
   Circle,
   CircleAlert,
   Clock3,
-  Folder,
-  FolderOpen,
   GitFork,
   LoaderCircle,
+  RefreshCw,
   SquarePen,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -15,6 +14,7 @@ import type { SessionList } from '../../../shared/chat';
 import type { Project } from '../../../shared/projects';
 import type { ChatStore } from '../conversation/store';
 import { measureSessionTitle, SessionTitle } from '../sessions/SessionTitle';
+import { ProjectIcon, projectLabel, projectLocation } from './ProjectIdentity';
 import { relativeTime, type Sidebar } from './sidebar';
 
 export function ProjectRow({
@@ -25,6 +25,7 @@ export function ProjectRow({
   expanded,
   sidebar,
   running,
+  retrying,
   now,
   filtered,
   allowBlank,
@@ -39,6 +40,7 @@ export function ProjectRow({
   expanded: boolean;
   sidebar: Sidebar;
   running: Set<string>;
+  retrying: Set<string>;
   now: number;
   filtered: boolean;
   allowBlank: boolean;
@@ -81,8 +83,7 @@ export function ProjectRow({
   const all = filtered || sidebar.all[id] === true;
   const [filterCollapsed, setFilterCollapsed] = useState(false);
   const showSessions = hasSessions && (filtered ? !filterCollapsed : expanded);
-  const FolderIcon =
-    showSessions || (active && !hasSessions) ? FolderOpen : Folder;
+  const projectName = projectLabel(project);
 
   const busy = useStore(chat.store, (state) => {
     const t = state.threads[id];
@@ -99,7 +100,8 @@ export function ProjectRow({
           type="button"
           aria-current={active ? 'true' : undefined}
           aria-expanded={hasSessions ? showSessions : undefined}
-          aria-label={project.name}
+          aria-label={projectName}
+          title={projectLocation(project)}
           aria-description={
             !showSessions && count ? `${count} 个任务运行中` : undefined
           }
@@ -109,8 +111,12 @@ export function ProjectRow({
             else sidebar.toggle('expanded', id, !expanded);
           }}
         >
-          <FolderIcon size={16} aria-hidden="true" />
-          <span className="workspace-project-label" title={project.path}>
+          <ProjectIcon
+            project={project}
+            size={16}
+            open={showSessions || (active && !hasSessions)}
+          />
+          <span className="workspace-project-label">
             {project.name}
             {project.machine && (
               <span className="env-machine">{project.machine.name}</span>
@@ -139,7 +145,7 @@ export function ProjectRow({
         <button
           className="workspace-project-action"
           aria-label="归档项目"
-          title={`归档项目：${project.name}`}
+          title={`归档项目：${projectName}`}
           aria-expanded={!!archive}
           disabled={archive === 'saving'}
           type="button"
@@ -150,7 +156,7 @@ export function ProjectRow({
         <button
           className="workspace-project-action"
           aria-label="新建对话"
-          title={`在 ${project.name} 中新建对话`}
+          title={`在 ${projectName} 中新建对话`}
           disabled={busy}
           type="button"
           onClick={() => open(null)}
@@ -184,10 +190,7 @@ export function ProjectRow({
         </div>
       )}
       {showSessions && (
-        <ul
-          className="workspace-sessions"
-          aria-label={`${project.name} 的对话`}
-        >
+        <ul className="workspace-sessions" aria-label={`${projectName} 的对话`}>
           {blank && (
             <li>
               <button
@@ -206,8 +209,10 @@ export function ProjectRow({
           )}
           {(all ? sessions : compact).map((item) => {
             const state = running.has(item.id) ? 'running' : item.activity;
-            const label =
-              state === 'running'
+            const retry = retrying.has(item.id);
+            const label = retry
+              ? '模型重试中'
+              : state === 'running'
                 ? '生成中'
                 : state === 'failed'
                   ? '执行失败'
@@ -246,7 +251,12 @@ export function ProjectRow({
                       role="img"
                       aria-label={label}
                     >
-                      {state === 'running' ? (
+                      {retry ? (
+                        <RefreshCw
+                          className="workspace-session-spinner"
+                          size={14}
+                        />
+                      ) : state === 'running' ? (
                         <LoaderCircle
                           className="workspace-session-spinner"
                           size={14}

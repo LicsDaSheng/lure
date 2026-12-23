@@ -82,6 +82,11 @@ jobs:
             pnpm exec electron-builder --win nsis --x64 --publish never -c.extraMetadata.version="$VERSION"
           else
             pnpm exec electron-builder --mac dmg "--$ARCH" --publish never -c.extraMetadata.version="$VERSION" -c.mac.identity=-
+            bundles=(release/mac*/Lure.app)
+            bundle=${bundles[0]}
+            test -x "$bundle/Contents/Resources/lure-swap"
+            codesign --verify --deep --strict -R '=identifier "app.lure.desktop"' "$bundle"
+            test "$(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Contents/Info.plist")" = "$VERSION"
           fi
           test -s "release/$FILE"
           test -s "release/$FILE.blockmap"

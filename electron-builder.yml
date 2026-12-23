@@ -9,6 +9,7 @@ files:
   - out/**/*
   - "!**/@earendil-works/pi-env/bin/**/*"
 asar: true
+afterPack: scripts/after-pack.mjs
 # 目标机器不一定与打包机同平台。作为独立资源复制，避免依赖收集器过滤其他系统的可执行文件。
 extraResources:
   - from: node_modules/@earendil-works/pi-env/bin
