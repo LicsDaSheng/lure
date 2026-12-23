@@ -22,7 +22,7 @@ const tool: ToolRecord = {
   preview: 'a',
 };
 
-test('Chord 副本只转发变化的工具，断线重连后从最新状态接续，终态释放在途数据', async () => {
+test('Chord 副本只转发工具和重试的变化，断线重连后从最新状态接续，终态释放在途数据', async () => {
   const service = new ConversationRpc();
   const handle = vi.fn(async () => ({
     state: 'idle',
@@ -52,20 +52,34 @@ test('Chord 副本只转发变化的工具，断线重连后从最新状态接�
   try {
     const other = { ...tool, id: 't2' };
     const records = [tool, other];
-    service.publish({ ...base, records });
+    const retry = {
+      phase: 'waiting',
+      attempt: 1,
+      maxRetries: 3,
+      retryAt: Date.now() + 2000,
+      reason: 'service',
+    } as const;
+    service.publish({ ...base, records, retry });
     const frames: ChatUpdate[] = [];
     const off = client.reads.subscribe((frame) => frames.push(frame));
     const second = vi.fn();
     const unsubscribe = client.reads.subscribe(second);
-    await vi.waitFor(() => expect(frames[0]?.records).toEqual(records));
+    await vi.waitFor(() => expect(frames[0]).toMatchObject({ records, retry }));
     expect(links).toBe(1);
     unsubscribe();
     const changed = { ...tool, preview: 'ab' };
-    service.publish({ ...base, sequence: 2, records: [changed, other] });
+    const retrying = { phase: 'retrying', attempt: 1, maxRetries: 3 } as const;
+    service.publish({
+      ...base,
+      sequence: 2,
+      records: [changed, other],
+      retry: retrying,
+    });
     await vi.waitFor(() =>
       expect(frames[1]?.replacements).toEqual([[0, changed]]),
     );
     expect(frames[1]?.records).toBeUndefined();
+    expect(frames[1]?.retry).toEqual(retrying);
     service.publish({ ...base, sequence: 3, partial: 'ok' });
     await vi.waitFor(() =>
       expect(frames[2]).toEqual({ ...base, sequence: 3, partial: 'ok' }),
@@ -78,11 +92,18 @@ test('Chord 副本只转发变化的工具，断线重连后从最新状态接�
         expect(frames.at(-1)).toMatchObject({
           sequence: 5,
           partial: 'new',
+          retry: retrying,
           records: [changed, records[1]],
         }),
       { timeout: 3000 },
     );
     expect(links).toBe(2);
+    service.publish({ ...base, sequence: 6, retry: null });
+    await vi.waitFor(() => expect(frames.at(-1)?.retry).toBeNull());
+    service.publish({ ...base, sequence: 7, partial: 'done' });
+    await vi.waitFor(() =>
+      expect(frames.at(-1)).toEqual({ ...base, sequence: 7, partial: 'done' }),
+    );
     expect(handle).not.toHaveBeenCalled();
     off();
     service.finish(base.runId);

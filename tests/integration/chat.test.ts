@@ -346,11 +346,14 @@ test('第一轮成功后后续任务失败，返回失败原因且不执行剩�
     expect(result).toMatchObject({
       state: 'failed',
       failure: 'model_error',
+      modelError: 'auth',
       skippedFollowUps: 1,
     });
     expect(request).toHaveBeenCalledTimes(2);
     const history = await readChat(dir);
     expect(history.state).toBe('failed');
+    expect(history.modelError).toBe('auth');
+    expect(history.retries).toBeUndefined();
     expect(
       history.messages.filter((m) => m.role === 'user').map((m) => m.text),
     ).toEqual(['第一轮', '会失败']);

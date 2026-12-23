@@ -23,6 +23,7 @@ async function runningHost() {
   const run = (signal?: AbortSignal, resume = false) => {
     const requestId = crypto.randomUUID();
     const base = { requestId, dir: requestId };
+    const progress = vi.fn();
     const done = host.chat(
       resume
         ? {
@@ -49,6 +50,7 @@ async function runningHost() {
             },
           },
       signal,
+      progress,
     );
     const emit = (frame: object) =>
       worker.emit('message', { ...frame, requestId });
@@ -57,7 +59,7 @@ async function runningHost() {
         type: 'chat-result',
         value: { state, messages: [], truncated: false },
       });
-    return { requestId, done, emit, finish };
+    return { requestId, done, emit, finish, progress };
   };
   const stops = () =>
     worker.postMessage.mock.calls
@@ -99,6 +101,42 @@ it('每个任务独立计时，进展可跨越多次十分钟；重复活动、�
   await expect(a.done).resolves.toMatchObject({ state: 'idle' });
   expect(worker.kill).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('按原样转发重试增量，只有状态变化续期，停止后忽略迟到的重试', async () => {
+  const { run, stops } = await runningHost();
+  const task = run();
+  const frame = { type: 'chat-progress', partial: '' };
+  const retry = {
+    phase: 'waiting',
+    attempt: 1,
+    maxRetries: 3,
+    retryAt: Date.now() + 2000,
+    reason: 'service',
+  };
+  task.emit({ ...frame, retry });
+  task.emit({ ...frame, retry: null });
+  vi.advanceTimersByTime(540_000);
+  const next = { ...retry, attempt: 2, retryAt: Date.now() + 2000 };
+  task.emit({ ...frame, retry: next });
+  vi.advanceTimersByTime(60_000);
+  expect(stops()).toEqual([]);
+  task.emit(frame);
+  task.emit({ ...frame, retry: { ...next } });
+  vi.advanceTimersByTime(540_000);
+  expect(stops()).toHaveLength(1);
+  task.emit({ ...frame, retry: null });
+  expect(task.progress.mock.calls).toStrictEqual([
+    [{ partial: '', retry }],
+    [{ partial: '', retry: null }],
+    [{ partial: '', retry: next }],
+    [{ partial: '' }],
+    [{ partial: '', retry: next }],
+  ]);
+  task.finish('aborted');
+  await expect(task.done).resolves.toMatchObject({
+    stopReason: 'idle_timeout',
+  });
 });
 
 it('显式长命令可静默执行，提前结束后按普通无进度期限处理', async () => {

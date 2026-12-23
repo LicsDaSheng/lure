@@ -118,6 +118,9 @@ export function projectEntries(
   let choice: ChatSnapshot['choice'];
   let prompt: ModelCall['prompt'];
   let overflow = false;
+  // 同一次模型调用的失败尝试和最终回复由同一任务追加。手动继续会换任务，
+  // 不跨任务合计，也不把上下文溢出后的压缩计为网络重试。
+  let failedAttempts: { taskId: number; count: number } | undefined;
   for (const entry of entries) {
     // Durable 用 user 消息携带摘要；它不是用户输入，也不能产生新的导航轮次。
     if (CompactionEntry.is(entry)) {
@@ -168,6 +171,16 @@ export function projectEntries(
           messages.push({ id, role: 'user', ...userSummary(message.content) });
       } else if (message.role === 'assistant') {
         overflow = message.stopReason === 'error' && isContextOverflow(message);
+        const retries =
+          failedAttempts && failedAttempts.taskId === entry.byTaskId
+            ? failedAttempts.count
+            : 0;
+        failedAttempts =
+          entry.byTaskId !== undefined &&
+          !overflow &&
+          message.stopReason === 'error'
+            ? { taskId: entry.byTaskId, count: retries + 1 }
+            : undefined;
         const thought = thoughtOf(message);
         if (thought) messages.push(thought);
         const start = messages.length;
@@ -236,6 +249,9 @@ export function projectEntries(
         if (first?.role === 'assistant' || first?.role === 'tool') {
           first.modelCall = {
             modelId: message.model,
+            ...(retries &&
+              message.stopReason !== 'error' &&
+              message.stopReason !== 'aborted' && { retries }),
             durationMs: message.durationMs,
             prompt,
           };
@@ -394,5 +410,5 @@ export function projectEntries(
   }
   for (const message of messages)
     if (message.role === 'tool' && message.codemode) scriptText(message);
-  return { messages, choice, overflow };
+  return { messages, choice, overflow, failedAttempts };
 }

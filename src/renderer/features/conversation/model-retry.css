@@ -1,0 +1,40 @@
+.chat-model-retry {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--warning);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.chat-model-retry svg {
+  flex: none;
+}
+.chat-model-retry[data-recovered] {
+  color: var(--success);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-model-retry:not([data-recovered]) svg {
+    animation: session-spin 1.6s linear infinite;
+  }
+}
+.chat-model-failure {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--error) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--error) 25%, transparent);
+  border-radius: 12px;
+}
+.chat-model-failure [role="alert"] {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 550;
+}
+.chat-model-failure svg {
+  flex: none;
+}

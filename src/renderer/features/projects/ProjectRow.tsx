@@ -5,6 +5,7 @@ import {
   Clock3,
   GitFork,
   LoaderCircle,
+  RefreshCw,
   SquarePen,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -24,6 +25,7 @@ export function ProjectRow({
   expanded,
   sidebar,
   running,
+  retrying,
   now,
   filtered,
   allowBlank,
@@ -38,6 +40,7 @@ export function ProjectRow({
   expanded: boolean;
   sidebar: Sidebar;
   running: Set<string>;
+  retrying: Set<string>;
   now: number;
   filtered: boolean;
   allowBlank: boolean;
@@ -206,8 +209,10 @@ export function ProjectRow({
           )}
           {(all ? sessions : compact).map((item) => {
             const state = running.has(item.id) ? 'running' : item.activity;
-            const label =
-              state === 'running'
+            const retry = retrying.has(item.id);
+            const label = retry
+              ? '模型重试中'
+              : state === 'running'
                 ? '生成中'
                 : state === 'failed'
                   ? '执行失败'
@@ -246,7 +251,12 @@ export function ProjectRow({
                       role="img"
                       aria-label={label}
                     >
-                      {state === 'running' ? (
+                      {retry ? (
+                        <RefreshCw
+                          className="workspace-session-spinner"
+                          size={14}
+                        />
+                      ) : state === 'running' ? (
                         <LoaderCircle
                           className="workspace-session-spinner"
                           size={14}

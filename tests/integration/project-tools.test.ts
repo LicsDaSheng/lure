@@ -828,11 +828,45 @@ test('模型临时故障自动重试成功，不重复执行已完成的工具',
   const projectRoot = realpathSync(temp());
   writeFileSync(join(projectRoot, 'a'), '内容');
   const bodies = gateway([['read', { path: 'a' }]], 1, new Set([2]));
-  const result = await run(projectRoot);
+  const progress = vi.fn();
+  const dir = temp();
+  const result = chatSnapshot.parse(await run(projectRoot, dir, progress));
   expect(result.state).toBe('idle');
+  const retries = progress.mock.calls.flatMap(([frame]) =>
+    frame.retry !== undefined ? [frame.retry] : [],
+  );
+  expect(retries).toEqual([
+    {
+      phase: 'waiting',
+      attempt: 1,
+      maxRetries: 3,
+      retryAt: expect.any(Number),
+      reason: 'service',
+    },
+    { phase: 'retrying', attempt: 1, maxRetries: 3 },
+    null,
+  ]);
+  expect(JSON.stringify(progress.mock.calls)).not.toContain(
+    'Service temporarily unavailable',
+  );
+  expect(result.messages.at(-1)).toMatchObject({ modelCall: { retries: 1 } });
+  expect((await readChat(dir)).messages).toEqual(result.messages);
   expect(bodies).toHaveLength(3);
   expect(bodies[2]?.messages).toEqual(bodies[1]?.messages);
   expect(result.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+});
+
+test('退避时停止会取消下一次模型请求，不显示失败和继续入口', async () => {
+  const bodies = gateway([], 0, new Set([1]));
+  const cancel = new AbortController();
+  const result = await sendChat(temp(), input, cancel.signal, (frame) => {
+    if (frame.retry?.phase === 'waiting') cancel.abort();
+  });
+  expect(result.state).toBe('aborted');
+  expect(result.failure).toBeUndefined();
+  expect(result.continueId).toBeUndefined();
+  expect(result.retries).toBeUndefined();
+  expect(bodies).toHaveLength(1);
 });
 
 test('模型自动重试耗尽后可重开会话手动继续，不重发输入或重跑工具', async () => {
@@ -842,8 +876,15 @@ test('模型自动重试耗尽后可重开会话手动继续，不重发输入�
   const bodies = gateway([['read', { path: 'a' }]], 1, new Set([2, 3, 4, 5]));
   const result = await run(projectRoot, dir);
   expect(bodies).toHaveLength(5);
-  expect(result).toMatchObject({ state: 'failed', failure: 'model_error' });
+  const failure = {
+    state: 'failed',
+    failure: 'model_error',
+    modelError: 'service',
+    retries: 3,
+  };
+  expect(result).toMatchObject(failure);
   const history = await readChat(dir);
+  expect(history).toMatchObject(failure);
   const continueId = history.continueId;
   expect(continueId).toEqual(expect.any(String));
   expect(continueId).toBe(result.continueId);
@@ -858,6 +899,10 @@ test('模型自动重试耗尽后可重开会话手动继续，不重发输入�
     { projectRoot },
   );
   expect(continued.state).toBe('idle');
+  expect(continued.retries).toBeUndefined();
+  expect(continued.messages.at(-1)).not.toMatchObject({
+    modelCall: { retries: expect.any(Number) },
+  });
   expect(bodies).toHaveLength(6);
   expect(bodies.slice(1).map((body) => body.messages)).toEqual(
     Array.from({ length: 5 }, () => bodies[1]?.messages),

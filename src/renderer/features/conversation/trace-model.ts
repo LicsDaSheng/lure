@@ -19,6 +19,7 @@ export type TraceEntry = {
   subcall?: number;
   modelId?: string;
   durationMs?: number;
+  retries?: number;
   imageCount?: number;
   contextRef?: ContextRef;
   tool?: ToolRecord;
@@ -125,7 +126,12 @@ export function traceEntries(messages: Message[], truncated: boolean) {
       subcall = 0;
     }
     const meta = starts
-      ? { call, durationMs: marker?.durationMs, modelId: marker?.modelId }
+      ? {
+          call,
+          durationMs: marker?.durationMs,
+          modelId: marker?.modelId,
+          retries: marker?.retries,
+        }
       : {};
     if (message.role === 'tool') {
       if (starts && marker)

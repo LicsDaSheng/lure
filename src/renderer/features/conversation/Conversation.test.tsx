@@ -947,7 +947,7 @@ test('模型请求失败后可从已有结果继续，保留输入框草稿', as
   expect(screen.getByRole('alert').textContent).toContain('模型服务请求失败');
   expect(screen.queryByRole('button', { name: /恢复任务/ })).toBeNull();
   send.mockResolvedValue({ state: 'idle', messages: [], truncated: false });
-  fireEvent.click(screen.getByRole('button', { name: '继续执行' }));
+  fireEvent.click(screen.getByRole('button', { name: '重试并继续' }));
   await waitFor(() =>
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId, continueId: '42' }),

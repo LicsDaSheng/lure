@@ -325,6 +325,7 @@ export class Host {
       let ready = false;
       let partial = '';
       let thought: ChatProgress['thought'];
+      let retry: ChatProgress['retry'];
       let records: ChatProgress['records'] = [];
       const clear = () => {
         clearTimeout(timer);
@@ -412,15 +413,19 @@ export class Host {
               frame.partial !== partial ||
               (frame.thought !== undefined &&
                 !isDeepStrictEqual(thought, frame.thought)) ||
+              (frame.retry !== undefined &&
+                !isDeepStrictEqual(retry, frame.retry)) ||
               (frame.records && !isDeepStrictEqual(records, frame.records))
             )
               watch?.progress();
             partial = frame.partial;
             if (frame.thought !== undefined) thought = frame.thought;
+            if (frame.retry !== undefined) retry = frame.retry;
             records = frame.records ?? records;
             progress?.({
               partial,
               ...(frame.thought !== undefined && { thought: frame.thought }),
+              ...(frame.retry !== undefined && { retry: frame.retry }),
               ...(frame.records && { records: frame.records }),
               ...(frame.agents && { agents: frame.agents }),
               ...(frame.mainIdle !== undefined && { mainIdle: frame.mainIdle }),

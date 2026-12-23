@@ -60,11 +60,15 @@ const Turn = memo(function Turn({
             steps={item}
             load={loadDetail}
             progress={
-              live?.thinking && item.at(-1)?.id === live.thinking
-                ? thinking
-                : live?.answering && detail === 1 && item.at(-1) === turn.at(-1)
-                  ? progressFor(live)
-                  : undefined
+              live?.retry
+                ? undefined
+                : live?.thinking && item.at(-1)?.id === live.thinking
+                  ? thinking
+                  : live?.answering &&
+                      detail === 1 &&
+                      item.at(-1) === turn.at(-1)
+                    ? progressFor(live)
+                    : undefined
             }
           />
         ) : (
@@ -137,6 +141,7 @@ export const Timeline = memo(function Timeline({
         />
       ))}
       {layout.running &&
+        !layout.retry &&
         (!layout.answering || generating) &&
         !generatingInActivity &&
         !layout.executing &&

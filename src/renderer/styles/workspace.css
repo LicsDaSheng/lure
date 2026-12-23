@@ -78,7 +78,7 @@
 .session-indicator { position: absolute; left: 9px; width: 14px; display: grid; place-items: center; }
 .session-indicator svg { color: var(--primary); }
 .session-indicator .lucide-circle-alert { color: var(--error); }
-.session-indicator .lucide-clock-3 { color: var(--warning); }
+.session-indicator .lucide-clock-3, .session-indicator .lucide-refresh-cw { color: var(--warning); }
 .project-running { margin-left: auto; display: flex; gap: 4px; align-items: center; color: var(--primary); font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) {
   .workspace-session-spinner { animation: session-spin 1s linear infinite; }
@@ -362,7 +362,7 @@
   .workspace-projects-header { padding-bottom: 6px; }
   .chat-user-message:has(+ :is(.chat-answer, .chat-thought, .work-entry, .work-activity)) { margin-bottom: 24px; }
   .chat-compose-area { max-height: 55vh; overflow-y: auto; }
-  .chat-compose-area:has(.reference-list) { max-height: 70vh; }
+  .chat-compose-area:has(.reference-list, .chat-model-failure) { max-height: 70vh; }
   .chat-transcript { padding-block: 8px; }
   .conversation-empty { padding: 4px; }
   .conversation-empty svg { margin-bottom: 4px; }

@@ -83,9 +83,15 @@ export class ChatService {
   list() {
     return this.sessions.summaries().map((item) => {
       const id = String(item.id);
-      const activity = this.jobs.get(id)?.runId
-        ? 'running'
-        : this.activity.get(id);
+      const job = this.jobs.get(id);
+      if (job?.runId)
+        return {
+          ...item,
+          activity: 'running' as const,
+          ...(job.view?.active?.retry &&
+            !job.cancel.signal.aborted && { retrying: true }),
+        };
+      const activity = this.activity.get(id);
       return activity ? { ...item, activity } : item;
     });
   }
@@ -347,6 +353,26 @@ export class ChatService {
           },
         }
       : undefined;
+    // 停止后 Host 不再转发进度；同时清除快照和订阅副本中的重试状态。
+    if (view)
+      cancel.signal.addEventListener(
+        'abort',
+        () => {
+          const active = view.active;
+          if (this.closed || !active) return;
+          active.retry = null;
+          this.notify({
+            projectId,
+            sessionId: id,
+            runId: active.id,
+            sequence: ++active.sequence,
+            partial: active.partial,
+            stopping: true,
+            retry: null,
+          });
+        },
+        { once: true },
+      );
     let markReady!: (targetId?: string) => void;
     const ready = new Promise<string | undefined>((resolve) => {
       markReady = resolve;
@@ -361,19 +387,7 @@ export class ChatService {
         if (!this.closed && previous?.stopReason)
           this.sessions.setStopReason(id, undefined);
       },
-      () => {
-        if (this.closed || !view?.active || !params || cancel.signal.aborted)
-          return;
-        cancel.abort('idle_timeout');
-        this.notify({
-          projectId,
-          sessionId: id,
-          runId: params.runId,
-          sequence: ++view.active.sequence,
-          partial: view.active.partial,
-          stopping: true,
-        });
-      },
+      () => cancel.abort('idle_timeout'),
       params,
       view,
       change,
@@ -571,17 +585,22 @@ export class ChatService {
       if (!this.closed && !signal.aborted && active) {
         active.partial = frame.partial;
         if (frame.thought !== undefined) active.thought = frame.thought;
+        if (frame.retry !== undefined) active.retry = frame.retry;
         if (frame.records) active.records = frame.records;
         if (frame.queued) active.queued = frame.queued;
         if (frame.context) active.context = frame.context;
         if (frame.agents) active.agents = frame.agents;
         if (frame.mainIdle !== undefined) active.mainIdle = frame.mainIdle;
+        // 主代理已结束时，子代理仍可能继续运行，不能保留上轮的退避状态。
+        const clearRetry = active.mainIdle && active.retry;
+        if (clearRetry) active.retry = null;
         this.notify({
           projectId,
           sessionId: id,
           runId: params.runId,
           sequence: ++active.sequence,
           ...frame,
+          ...(clearRetry && { retry: null }),
         });
       }
     };

@@ -56,6 +56,7 @@ import {
 import type { EnvironmentManager } from './environment/manager';
 import { openMcp } from './environment/mcp';
 import { userImage, userSummary, withImages } from './images';
+import { modelErrorOf, watchRetry } from './model-retry';
 import type { NoteAccess } from './notes';
 import { projectTools } from './project-tools';
 import { SessionRuntime, stopAll } from './session-runtime';
@@ -268,7 +269,8 @@ async function transcript(
     state === 'idle' || state === 'failed'
       ? await lastFailure(harness)
       : undefined;
-  const { last, choice, overflow, ...page } = await messagePage(root);
+  const { last, choice, overflow, failedAttempts, ...page } =
+    await messagePage(root);
   const reason =
     failure?.reason === 'model_error' && overflow
       ? 'context_overflow'
@@ -276,6 +278,10 @@ async function transcript(
   const limit = reason === 'turn_limit' ? failure : undefined;
   const turns = Number(limit?.detail?.match(/^(\d+) turns?$/)?.[1]);
   const continueId = continuationId(failure);
+  const retries =
+    failedAttempts && failedAttempts.taskId === failure?.taskId
+      ? failedAttempts.count - 1
+      : 0;
   return {
     ...page,
     ...(await roster(harness, state === 'recovery')),
@@ -290,6 +296,10 @@ async function transcript(
     state,
     ...(reason &&
       reason !== 'aborted' && { state: 'failed' as const, failure: reason }),
+    ...(reason === 'model_error' && {
+      modelError: modelErrorOf(failure?.detail),
+      ...(retries > 0 && { retries }),
+    }),
     ...(continueId && { continueId }),
     ...(Number.isSafeInteger(turns) && turns > 0 && { turns }),
   };
@@ -506,7 +516,9 @@ async function watchProgress(
   runtime: SessionRuntime,
   shown = new Set<string>(),
   activity?: RunActivity,
+  resuming = false,
 ) {
+  const retryDelta = watchRetry(resuming);
   const usage = await liveContext(harness, root);
   const watch = await root.watch(ctx, { min: 100, max: 200 });
   let previousPartial = '';
@@ -515,6 +527,13 @@ async function watchProgress(
   let previousProjection = '';
   let previousQueue = '[]';
   let wasRunning = false;
+  // 已在退避中的任务恢复时，watch 只通知后续变化，先展示当前的调度期限。
+  const initial = watch.value.docs['pi.live'] as LiveState | undefined;
+  if (resuming && initial?.generation?.retry && !signal.aborted) {
+    const retry = retryDelta(initial.generation, false);
+    runtime.mainProgress({ partial: '', retry }, false);
+    wasRunning = true;
+  }
   watch.start(async (call) => {
     if (call.kind !== 'value' || signal.aborted) return;
     const live = call.value.docs['pi.live'] as LiveState | undefined;
@@ -532,6 +551,7 @@ async function watchProgress(
         .map((part) => (part.type === 'text' ? part.text : ''))
         .join('') ?? '';
     const visible = answer && thoughtOf(answer);
+    const retry = retryDelta(live.generation, !!(partial || visible));
     const last = answer?.content.at(-1);
     const thought = visible && {
       ...visible,
@@ -595,6 +615,7 @@ async function watchProgress(
       !context &&
       !queueChanged &&
       !thoughtChanged &&
+      retry === undefined &&
       partial === previousPartial
     )
       return;
@@ -604,6 +625,7 @@ async function watchProgress(
     runtime.mainProgress(
       {
         partial,
+        ...(retry !== undefined && { retry }),
         ...(thoughtChanged && { thought: thought ?? null }),
         ...(records && { records }),
         ...(context && { context }),
@@ -747,6 +769,7 @@ export async function recoverChat(
             snapshot.messages.filter((m) => !pendingScript(m)).map((m) => m.id),
           ),
           activity,
+          true,
         )
       : undefined;
     const abort = () => void stopAll(harness).catch(() => {});
