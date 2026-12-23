@@ -1,6 +1,8 @@
 import type { ChatProvider } from '../../shared/chat';
 import type {
   CatalogEntry,
+  DiscoverProvider,
+  DiscoveryResult,
   LoginState,
   ModelSnapshot,
   ModelUsage,
@@ -9,7 +11,12 @@ import type {
   RefreshState,
   SaveProvider,
 } from '../../shared/models';
-import { oauthCredential } from '../../shared/models';
+import {
+  manualModelIds,
+  oauthCredential,
+  saveProvider,
+  selectedModelIds,
+} from '../../shared/models';
 import {
   authUrl,
   deepSeekUrl,
@@ -133,7 +140,7 @@ export class ModelService {
     };
   }
 
-  private config(input: SaveProvider) {
+  private config(input: SaveProvider | DiscoverProvider) {
     const old = input.id
       ? this.repo.get(input.id)
       : input.kind === 'deepseek'
@@ -167,7 +174,10 @@ export class ModelService {
     };
   }
 
-  save(input: SaveProvider) {
+  save(params: SaveProvider) {
+    const parsed = saveProvider.safeParse(params);
+    if (!parsed.success) throw new ModelFailure('invalid');
+    const input = parsed.data;
     const { old, baseUrl, key, replace } = this.config(input);
     const id = old?.id ?? crypto.randomUUID();
     const credential = !replace
@@ -188,6 +198,7 @@ export class ModelService {
       },
       credential,
       input.kind === 'openai_compatible' ? input.modelIds : undefined,
+      input.kind === 'openai_compatible' ? input.enabledModelIds : undefined,
     );
     this.invalidate(id);
     this.notify();
@@ -195,25 +206,37 @@ export class ModelService {
     return id;
   }
 
-  async test(input: SaveProvider): Promise<RefreshState> {
+  private async preview(
+    input: SaveProvider | DiscoverProvider,
+  ): Promise<DiscoveryResult> {
     const { baseUrl, key } = this.config(input);
     try {
-      await this.deps.discover(
+      const entries = await this.deps.discover(
         baseUrl,
         key,
         input.kind === 'openai_compatible',
         AbortSignal.timeout(8000),
       );
-      return 'ready';
+      // 与刷新目录时的 upsert 一致，同一 ID 取最后一个名称。
+      const unique = new Map<string, CatalogEntry>();
+      for (const { id, name } of entries) unique.set(id, { id, name });
+      return { state: 'ready', models: [...unique.values()] };
     } catch (error) {
-      return error instanceof ModelFailure
-        ? error.code === 'auth'
-          ? 'auth'
-          : error.code === 'manual'
-            ? 'manual'
-            : 'unavailable'
-        : 'unavailable';
+      if (
+        error instanceof ModelFailure &&
+        (error.code === 'auth' || error.code === 'manual')
+      )
+        return { state: error.code };
+      return { state: 'unavailable' };
     }
+  }
+
+  discover(input: DiscoverProvider) {
+    return this.preview(input);
+  }
+
+  async test(input: SaveProvider): Promise<RefreshState> {
+    return (await this.preview(input)).state;
   }
 
   // 与发起对话使用相同的可用性规则，不为列出可委派的模型解密其他账号凭据。
@@ -443,7 +466,20 @@ export class ModelService {
     if (enabled) void this.refresh(id);
   }
   setModelEnabled(id: string, mid: string, enabled: boolean) {
-    if (!this.repo.setModelEnabled(id, mid, enabled))
+    this.enableModels(id, [mid], enabled);
+  }
+  enableModels(id: string, modelIds: string[], enabled: boolean) {
+    const parsed = selectedModelIds.safeParse(modelIds);
+    if (
+      !parsed.success ||
+      !this.repo.setModelsEnabled(id, parsed.data, enabled)
+    )
+      throw new ModelFailure('invalid');
+    this.notify();
+  }
+  setManualModels(id: string, modelIds: string[]) {
+    const parsed = manualModelIds.safeParse(modelIds);
+    if (!parsed.success || !this.repo.setManualModels(id, parsed.data))
       throw new ModelFailure('invalid');
     this.notify();
   }

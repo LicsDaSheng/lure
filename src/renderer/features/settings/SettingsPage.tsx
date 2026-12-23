@@ -30,7 +30,7 @@ const groups = [
         title: '模型设置',
         icon: Cpu,
         keywords:
-          '模型提供商 OpenAI Codex ChatGPT DeepSeek OpenAI 兼容模式 API Key 网关 授权',
+          '模型提供商 OpenAI Codex ChatGPT DeepSeek OpenAI 兼容接口 兼容模式 API Key 网关 授权 手动添加模型 常用 默认模型',
       },
     ],
   },
@@ -243,11 +243,16 @@ export function SettingsPage({
   ...general
 }: Navigation &
   GeneralProps & { models: ReturnType<typeof useModelSnapshot> }) {
+  const [modelPage, resetModelPage] = useState(0);
   return (
     <main className="settings-page" aria-label="设置">
       <SettingsMenu
         section={section}
-        select={select}
+        select={(next) => {
+          if (section === 'models' && next === section)
+            resetModelPage((key) => key + 1);
+          select(next);
+        }}
         leave={leave}
         skip={section === 'models' && models.data?.providers.length === 0}
       />
@@ -258,7 +263,7 @@ export function SettingsPage({
           ) : section === 'archived' ? (
             <ArchivedProjects />
           ) : (
-            <ModelManagement {...models} />
+            <ModelManagement key={modelPage} {...models} leave={leave} />
           )}
         </div>
       </div>

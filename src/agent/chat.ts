@@ -101,7 +101,7 @@ export function capabilities(): ThinkingCatalog {
   };
 }
 
-function chatModels(
+export function chatModels(
   { provider, modelId, thinking, fastMode }: Omit<Turn, 'text'>,
   agentModels: string[] = [],
 ) {

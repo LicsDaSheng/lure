@@ -89,6 +89,10 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
   get: async () => ({ providers, login: { state: 'idle', manual: false } }),
   usage: vi.fn(),
   save: vi.fn(),
+  discover: vi.fn(),
+  probe: vi.fn(),
+  enableModels: vi.fn(),
+  setManualModels: vi.fn(),
   test: async () => 'ready',
   refresh: vi.fn(),
   enable: vi.fn(),
@@ -215,20 +219,21 @@ it('无提供商直接进入模型设置；返回工作区后可从左侧菜单�
       { name: '模型设置' },
     ),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 兼容模式' }));
+  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 兼容接口' }));
   fireEvent.change(screen.getByLabelText('名称'), {
     target: { value: '私有网关' },
   });
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText(/Base URL/), {
     target: { value: 'https://example.com/v1' },
   });
-  fireEvent.change(screen.getByLabelText('API Key'), {
+  fireEvent.change(screen.getByLabelText(/API Key/), {
     target: { value: 'test-key' },
   });
+  fireEvent.click(screen.getByRole('button', { name: '手动添加模型' }));
   fireEvent.change(screen.getByLabelText('模型 ID（每行一个）'), {
     target: { value: 'sample' },
   });
-  fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存并启用' }));
   await waitFor(() =>
     expect(window.lure.models.save).toHaveBeenCalledWith({
       kind: 'openai_compatible',
@@ -236,6 +241,7 @@ it('无提供商直接进入模型设置；返回工作区后可从左侧菜单�
       baseUrl: 'https://example.com/v1',
       apiKey: 'test-key',
       modelIds: ['sample'],
+      enabledModelIds: ['sample'],
     }),
   );
 });
@@ -501,7 +507,8 @@ it('搜索设置只筛选导航，回车打开结果，清空搜索不影响右�
     menu.getByRole('button', { name: '模型设置', current: 'page' }),
   ).toBeDefined();
   expect(menu.getByRole('button', { name: '通用设置' })).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 兼容模式' }));
+  fireEvent.click(screen.getByRole('button', { name: '添加提供商' }));
+  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 兼容接口' }));
   fireEvent.change(screen.getByLabelText('名称'), {
     target: { value: '草稿' },
   });

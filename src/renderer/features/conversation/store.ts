@@ -72,6 +72,7 @@ type Thread = {
   sourceMessage?: string;
   snapshot?: ChatSnapshot;
   choice?: ChatChoice;
+  pendingDefault?: boolean;
   draft: string;
   references?: Reference[];
   attachments: Attachment[];
@@ -86,6 +87,7 @@ type Patch = Partial<Thread> & { run?: ActiveRun };
 const loadError =
   '无法加载对话，请检查 Agent 连接。若会话库缺失或损坏，请从备份恢复，不要覆盖原文件。';
 export const emptyThread: Thread = {
+  pendingDefault: true,
   draft: '',
   attachments: [],
   model: new ConversationModel(),
@@ -202,6 +204,17 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   function apply(before: Thread, changes: Patch): Thread {
     const { run, ...fields } = changes;
     const thread = { ...before, ...fields };
+    // 选择或开始编辑后即不再预选，避免返回设置、模型迟到或清空输入时切换服务商。
+    if (
+      thread.pendingDefault &&
+      (thread.sessionId ||
+        (changes.choice && !changes.pendingDefault) ||
+        thread.draft ||
+        thread.attachments.length ||
+        thread.references?.length ||
+        thread.workspace)
+    )
+      thread.pendingDefault = false;
     if (
       !changes.model &&
       (before === emptyThread || thread.sessionId !== before.sessionId)
@@ -383,6 +396,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       references: saved?.references,
       attachmentError: undefined,
       choice: saved?.choice ?? (sessionId === null ? initialChoice : undefined),
+      // 仅新建时允许有效默认模型优先于继承值，切回空白草稿不重新预选。
+      pendingDefault: sessionId === null && !saved,
       error: saved?.error,
       snapshot:
         (sessionId === null || saved?.unsaved) && store.getState().catalog

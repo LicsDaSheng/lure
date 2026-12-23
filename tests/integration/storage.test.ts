@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { migrate, migrations, openApp } from '../../src/main/database';
 import { materials } from '../../src/main/database/migrations/008';
 import { agentKnowledge } from '../../src/main/database/migrations/009';
+import { ModelRepository } from '../../src/main/models/repository';
 import { Projects, Sessions, Settings } from '../../src/main/repositories';
 import { Library } from '../../src/main/repositories/library';
 import { temp } from '../fixtures/temp';
@@ -74,6 +75,114 @@ test('012 升级保留凭据密文、版本与过期时间，不自动连接已�
     migrate(db);
     expect(rows()).toEqual(before);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('013 升级分离目录和偏好，保留原开关及旧网关自动启用新模型的行为', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrate(db, migrations.slice(0, 13));
+    db.exec(`
+      INSERT INTO model_providers(id,kind,name,base_url,created_at,updated_at)
+        VALUES ('gateway','openai_compatible','网关','https://gateway.example',1,1);
+      INSERT INTO provider_models(provider_id,model_id,name,is_manual,source,enabled) VALUES
+        ('gateway','a','手动',1,NULL,0), ('gateway','b','远程',0,'remote',1);
+    `);
+    migrate(db);
+    const repo = new ModelRepository(db);
+    repo.publish('gateway', 1, 'remote', [
+      { id: 'b', name: '远程' },
+      { id: 'c', name: '新增' },
+    ]);
+    expect(repo.models('gateway')).toMatchObject([
+      { id: 'a', manual: true, enabled: false },
+      { id: 'b', source: 'remote', enabled: true },
+      { id: 'c', source: 'remote', enabled: true },
+    ]);
+    repo.remove('gateway');
+    expect(
+      db.prepare('SELECT * FROM provider_model_preferences').all(),
+    ).toEqual([]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('重开只迁移了视觉字段的 014 开发库，补齐模型偏好并保留原数据', () => {
+  const root = temp();
+  const old = new DatabaseSync(join(root, 'app.sqlite'));
+  try {
+    migrate(old, [
+      ...migrations.slice(0, 13),
+      `ALTER TABLE provider_models ADD COLUMN reported_vision INTEGER CHECK(reported_vision IN (0,1));
+       ALTER TABLE provider_models ADD COLUMN vision_override INTEGER CHECK(vision_override IN (0,1));`,
+    ]);
+    old.exec(`
+      INSERT INTO model_providers(id,kind,name,base_url,created_at,updated_at)
+        VALUES ('gateway','openai_compatible','网关','https://gateway.example',1,1);
+      INSERT INTO model_provider_credentials VALUES ('gateway','api_key',X'00FF',5,NULL,3);
+      INSERT INTO provider_models(provider_id,model_id,name,is_manual,source,enabled,reported_vision,vision_override) VALUES
+        ('gateway','a','手动',1,NULL,0,NULL,1), ('gateway','b','远程',0,'remote',1,1,0);
+    `);
+  } finally {
+    old.close();
+  }
+  const db = openApp(root);
+  try {
+    const repo = new ModelRepository(db);
+    expect(repo.models('gateway')).toMatchObject([
+      { id: 'a', manual: true, enabled: false },
+      { id: 'b', source: 'remote', enabled: true },
+    ]);
+    expect(repo.credential('gateway')).toMatchObject({
+      encrypted: Uint8Array.of(0, 255),
+      version: 5,
+    });
+    expect(
+      db
+        .prepare(
+          'SELECT reported_vision,vision_override FROM provider_models ORDER BY model_id',
+        )
+        .all(),
+    ).toEqual([
+      { reported_vision: null, vision_override: 1 },
+      { reported_vision: 1, vision_override: 0 },
+    ]);
+    expect(repo.setModelEnabled('gateway', 'a', true)).toBe(1);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('已有模型偏好的 014 库升级不重置网关的勾选项和默认启用策略', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrate(db, migrations.slice(0, 14));
+    const repo = new ModelRepository(db);
+    repo.save(
+      {
+        id: 'gateway',
+        kind: 'openai_compatible',
+        name: '网关',
+        baseUrl: 'https://gateway.example',
+      },
+      undefined,
+      [],
+      ['a'],
+    );
+    migrate(db);
+    repo.publish('gateway', 1, 'remote', [
+      { id: 'a', name: '已勾选' },
+      { id: 'b', name: '新增' },
+    ]);
+    expect(repo.models('gateway')).toMatchObject([
+      { id: 'a', enabled: true },
+      { id: 'b', enabled: false },
+    ]);
   } finally {
     db.close();
   }
@@ -218,6 +327,7 @@ test('从初版库原地升级，旧会话绑定项目本地工作区', async ()
       'note_access',
       'note_citations',
       'projects',
+      'provider_model_preferences',
       'provider_models',
       'schema_migrations',
       'sessions',

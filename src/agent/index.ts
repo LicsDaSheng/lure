@@ -18,6 +18,7 @@ import {
 } from './chat';
 import { codex } from './codex';
 import { EnvironmentManager } from './environment/manager';
+import { probeModel } from './model-probe';
 import { NoteClient } from './notes';
 import { probe } from './runtime';
 
@@ -97,9 +98,13 @@ async function start() {
         () => port.postMessage({ type: 'chat-result', requestId, value: null }),
         fail,
       );
-    } else if (cmd.type === 'chat-distill') {
-      const { requestId, modelId, provider, body } = cmd;
-      void distill(provider, modelId, body).then(
+    } else if (cmd.type === 'chat-distill' || cmd.type === 'chat-probe') {
+      const { requestId, modelId, provider } = cmd;
+      const request =
+        cmd.type === 'chat-probe'
+          ? probeModel(provider, modelId)
+          : distill(provider, modelId, cmd.body);
+      void request.then(
         (value) => port.postMessage({ type: 'chat-result', requestId, value }),
         () => port.postMessage({ type: 'chat-failed', requestId }),
       );

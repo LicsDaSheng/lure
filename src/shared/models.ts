@@ -37,27 +37,45 @@ export function parseModelEndpoint(raw: string) {
 }
 
 const name = z.string().trim().min(1).max(120);
+export const manualModelIds = z.array(modelId).max(100);
+export const selectedModelIds = z.array(modelId).max(5100);
+export const discoverProvider = z.strictObject({
+  kind: z.literal('openai_compatible'),
+  id: providerId.optional(),
+  // 已有密钥时留空沿用，null 明确改为无密钥连接。
+  apiKey: apiKey.nullish(),
+  baseUrl: z.string().trim().max(2048),
+  allowRemoteHttp: z.boolean().optional(),
+});
 export const saveProvider = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('deepseek'),
     id: providerId.optional(),
     apiKey,
   }),
-  z.strictObject({
-    kind: z.literal('openai_compatible'),
-    id: providerId.optional(),
-    name,
-    // 已有密钥时留空沿用，null 明确改为无密钥连接。
-    apiKey: apiKey.nullish(),
-    baseUrl: z.string().trim().max(2048),
-    allowRemoteHttp: z.boolean().optional(),
-    modelIds: z.array(modelId).min(1).max(100),
-  }),
+  discoverProvider
+    .extend({
+      name,
+      modelIds: manualModelIds,
+      // 传入时替换全部启用偏好；省略时保留已有偏好和旧版默认行为。
+      enabledModelIds: selectedModelIds.optional(),
+    })
+    .refine(
+      (p) => !!p.id || !!p.modelIds.length || !!p.enabledModelIds?.length,
+    ),
 ]);
 export const catalogEntry = z.strictObject({
   id: modelId,
   name: z.string().trim().min(1).max(256),
 });
+export const discoveryResult = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('ready'),
+    models: z.array(catalogEntry).max(5000),
+  }),
+  z.strictObject({ state: z.enum(['auth', 'manual', 'unavailable']) }),
+]);
+export const probeResult = z.boolean();
 export const refreshState = z.enum([
   'idle',
   'refreshing',
@@ -130,6 +148,8 @@ export const modelSnapshot = z.strictObject({
   ),
   login: z.strictObject({ state: loginState, manual: z.boolean() }),
 });
+export type DiscoverProvider = z.infer<typeof discoverProvider>;
+export type DiscoveryResult = z.infer<typeof discoveryResult>;
 export type SaveProvider = z.infer<typeof saveProvider>;
 export type ProviderKind = z.infer<typeof providerKind>;
 export type CatalogEntry = z.infer<typeof catalogEntry>;

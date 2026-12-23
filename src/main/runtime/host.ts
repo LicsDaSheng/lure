@@ -38,6 +38,7 @@ type ChatRequest = Extract<
       | 'chat-tool-detail'
       | 'chat-image'
       | 'chat-distill'
+      | 'chat-probe'
       | 'chat-levels';
   }
 >;
@@ -382,6 +383,7 @@ export class Host {
         timer = setTimeout(
           cmd.type === 'chat-queue' ||
             cmd.type === 'chat-distill' ||
+            cmd.type === 'chat-probe' ||
             cmd.type === 'chat-tool-detail' ||
             cmd.type === 'chat-image'
             ? () => fail()
@@ -444,6 +446,7 @@ export class Host {
               running &&
               stopping &&
               value &&
+              typeof value === 'object' &&
               'state' in value &&
               value.state === 'aborted'
             )

@@ -205,20 +205,20 @@ test('首次直接进入模型设置、左侧菜单与兼容网关连接', async
         menuBox && sectionBox && menuBox.x + menuBox.width <= sectionBox.x,
       ).toBe(true);
       await expect(page.getByRole('switch')).toHaveCount(0);
-      await page.getByRole('button', { name: 'OpenAI 兼容模式' }).click();
+      await page.getByRole('button', { name: 'OpenAI 兼容接口' }).click();
       await page.getByLabel('名称').fill('测试网关');
       await page
         .getByLabel('Base URL')
         .fill(`http://127.0.0.1:${port.port}/v1`);
       await page.getByLabel('API Key').fill('fixture-only');
-      await page.getByLabel('模型 ID（每行一个）').fill('fixture-model');
-      await page.getByRole('button', { name: '测试连接' }).click();
-      await expect(
-        page.getByText('模型目录可访问；尚未发送推理请求。'),
-      ).toBeVisible();
+      await page.getByRole('button', { name: '获取模型列表' }).click();
+      await expect(page.getByText(/已获取 1 个模型/)).toBeVisible();
+      await expect(page.getByLabel('fixture-model')).toBeVisible();
       expect(received).toEqual([
         { url: '/v1/models', auth: 'Bearer fixture-only' },
       ]);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: '放弃修改' }).click();
       await page.getByRole('button', { name: '稍后配置' }).click();
       await expect(modelSection).toHaveCount(0);
       await page.getByRole('button', { name: '设置', exact: true }).click();
@@ -617,14 +617,15 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
         safeStorage.decryptString = (value) =>
           Buffer.from(value).reverse().toString();
       }, project);
-      await page.getByRole('button', { name: 'OpenAI 兼容模式' }).click();
+      await page.getByRole('button', { name: 'OpenAI 兼容接口' }).click();
       await page.getByLabel('名称').fill('测试服务');
       await page
         .getByLabel('Base URL')
         .fill(`http://127.0.0.1:${address.port}/v1`);
       await page.getByLabel('API Key').fill('fixture-chat');
+      await page.getByRole('button', { name: '手动添加模型' }).click();
       await page.getByLabel('模型 ID（每行一个）').fill('chat-a\nchat-b');
-      await page.getByRole('button', { name: '保存配置' }).click();
+      await page.getByRole('button', { name: '保存并启用' }).click();
       await page.getByRole('button', { name: '通用设置' }).click();
       const detail = page.getByRole('combobox', { name: '对话详细程度' });
       await expect(detail).toHaveValue('1');
