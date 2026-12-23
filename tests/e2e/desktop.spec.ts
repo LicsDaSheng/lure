@@ -9,6 +9,7 @@ import {
   type Page,
   test,
 } from '@playwright/test';
+import { imagePart, pasteImage } from '../fixtures/image';
 import { temp } from '../fixtures/temp';
 
 // 用根元素的令牌解析浏览器实际颜色，避免工作区局部覆盖和硬编码色值。
@@ -456,7 +457,7 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
   const received: {
     model: string;
     reasoning_effort?: string;
-    messages: { role: string; content: string }[];
+    messages: { role: string; content: unknown }[];
   }[] = [];
   let complete = () => {};
   const server = createServer(async (req, res) => {
@@ -626,6 +627,12 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.getByRole('button', { name: '手动添加模型' }).click();
       await page.getByLabel('模型 ID（每行一个）').fill('chat-a\nchat-b');
       await page.getByRole('button', { name: '保存并启用' }).click();
+      await page.getByRole('button', { name: 'chat-b 的更多操作' }).click();
+      const vision = page.getByRole('combobox', { name: '图片输入 chat-b' });
+      await expect(vision).toHaveValue('auto');
+      await vision.selectOption({ label: '开启' });
+      await expect(vision).toHaveValue('true');
+      await expect(page.getByText('视觉', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: '通用设置' }).click();
       const detail = page.getByRole('combobox', { name: '对话详细程度' });
       await expect(detail).toHaveValue('1');
@@ -648,25 +655,8 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await page.keyboard.press('Escape');
       await expect(picker).toBeHidden();
       await input.fill('第一问');
-      // Chromium clipboard payload without replacing the developer's system clipboard.
-      await input.evaluate((field) => {
-        const data = new DataTransfer();
-        const bytes = Uint8Array.from(
-          atob(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-          ),
-          (c) => c.charCodeAt(0),
-        );
-        data.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
-        field.dispatchEvent(
-          new ClipboardEvent('paste', {
-            clipboardData: data,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      });
-      await expect(page.getByText(/当前模型不支持图片/)).toBeVisible();
+      await pasteImage(input);
+      await expect(page.getByText(/当前模型未开启图片输入/)).toBeVisible();
       await expect(
         page.getByRole('button', { name: '发送消息' }),
       ).toBeDisabled();
@@ -698,6 +688,10 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       await input.click();
       await expect(picker).toBeHidden();
       await input.fill('第二问');
+      await pasteImage(input);
+      await expect(
+        page.getByRole('button', { name: '预览图片 1' }),
+      ).toBeVisible();
       await page.getByRole('button', { name: '发送消息' }).click();
       await expect(
         page.getByText('来自 chat-b 的回答', { exact: true }),
@@ -719,7 +713,10 @@ test('兼容网关端到端：输入、切换模型与思考强度、消息流�
       expect(received[1]?.messages).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ role: 'user', content: '第一问\nmore' }),
-          expect.objectContaining({ role: 'user', content: '第二问' }),
+          expect.objectContaining({
+            role: 'user',
+            content: [{ type: 'text', text: '第二问' }, imagePart],
+          }),
         ]),
       );
       await page.reload();

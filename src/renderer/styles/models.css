@@ -25,6 +25,8 @@
 .model-menu button:disabled { color: var(--muted-foreground); opacity: .6; }
 .model-menu button:not(:disabled):hover { background: var(--hover); }
 .model-menu [data-danger=true] { color: var(--error); }
+.model-vision { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 6px 6px 10px; white-space: nowrap; }
+.model-vision select:disabled { color: var(--disabled-foreground); cursor: default; }
 
 /* Provider selector and account overview */
 .provider-heading { padding-bottom: 14px; }
@@ -132,6 +134,7 @@
 .model-discovery { display: grid; gap: 8px; min-width: 0; }
 .model-choices { max-height: 175px; overflow: auto; scrollbar-width: thin; }
 .model-choices label { display: flex; align-items: center; padding: 8px; gap: 9px; border-radius: 7px; cursor: pointer; }
+.model-choices .catalog-tag { flex: none; }
 .model-choices label:hover { background: var(--hover); }
 .model-choices label:has(input:checked) { background: color-mix(in srgb, var(--primary) 8%, transparent); }
 .model-choices > p { padding: 12px; text-align: center; }

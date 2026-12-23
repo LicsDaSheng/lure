@@ -12,7 +12,11 @@ test('兼容网关选取目录、批量启停、真实测试确认、默认模�
         JSON.stringify({
           data: [
             { id: 'chat-a', name: '模型 A' },
-            { id: 'chat-b', name: '模型 B' },
+            {
+              id: 'chat-b',
+              name: '模型 B',
+              input_modalities: ['text', 'image'],
+            },
           ],
         }),
       );
@@ -54,6 +58,8 @@ test('兼容网关选取目录、批量启停、真实测试确认、默认模�
         .getByLabel('Base URL')
         .fill(`http://127.0.0.1:${address.port}/v1`);
       await button('获取模型列表').click();
+      const visionTag = page.getByText('视觉', { exact: true });
+      await expect(visionTag).toBeVisible();
       await page.getByLabel('chat-b', { exact: true }).check();
       await page.getByLabel('名称', { exact: true }).fill('本地测试');
       await button('保存并启用').click();
@@ -61,6 +67,21 @@ test('兼容网关选取目录、批量启停、真实测试确认、默认模�
       await expect(enabled('chat-a')).not.toBeChecked();
       await expect(page.getByText('1 / 2 个模型可选')).toBeVisible();
       await button('知道了').click();
+      await button('支持视觉 1').click();
+      await expect(enabled('chat-a')).toHaveCount(0);
+      await expect(enabled('chat-b')).toBeChecked();
+      await button('chat-b 的更多操作').click();
+      const vision = page.getByRole('combobox', { name: '图片输入 chat-b' });
+      await expect(vision).toHaveValue('auto');
+      await vision.selectOption('false');
+      await expect(button('支持视觉 0')).toBeVisible();
+      await button('全部 2').click();
+      await button('刷新模型').click();
+      await button('chat-b 的更多操作').click();
+      await expect(vision).toHaveValue('false');
+      await vision.selectOption('auto');
+      await expect(visionTag).toBeVisible();
+      await page.keyboard.press('Escape');
       await button('全部启用').click();
       await expect(enabled('chat-a')).toBeChecked();
       await page.getByLabel('搜索模型').fill('模型 A');

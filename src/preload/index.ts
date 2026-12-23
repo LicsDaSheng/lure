@@ -188,6 +188,9 @@ const api: Bridge = {
     setManualModels: async (id, modelIds) => {
       await invoke('models.setManualModels', { id, modelIds });
     },
+    setModelVision: async (id, modelId, vision) => {
+      await invoke('models.setModelVision', { id, modelId, vision });
+    },
     disconnect: async (id, remove) => {
       await invoke('models.disconnect', { id, remove });
     },

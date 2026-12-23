@@ -12,10 +12,11 @@ import {
   type ChatChoice,
   levelsFor,
   supportsFastMode,
+  supportsImages,
   type Thinking,
   type ThinkingCatalog,
 } from '../../../shared/chat';
-import type { ModelSnapshot } from '../../../shared/models';
+import { gatewayVision, type ModelSnapshot } from '../../../shared/models';
 import { canUseModel } from '../models/model-preferences';
 
 const labels: Record<Thinking, string> = {
@@ -46,6 +47,9 @@ export function modelGroups(
         label: `${provider.name} · ${m.id}`,
         levels: catalog ? levelsFor(catalog, provider.kind, m.id) : [],
         fast: !!catalog && supportsFastMode(catalog, provider.kind, m.id),
+        vision:
+          catalog &&
+          supportsImages(catalog, provider.kind, m.id, gatewayVision(m)),
       }))
       .sort((a, b) => Number(b.favorite) - Number(a.favorite));
     return models.length

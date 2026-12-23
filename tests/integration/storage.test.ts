@@ -64,6 +64,8 @@ test('012 升级保留凭据密文、版本与过期时间，不自动连接已�
       ('codex','openai_codex','Codex',NULL,1,1);
       INSERT INTO model_provider_credentials VALUES
       ('gateway','api_key',X'00FF',5,NULL,3), ('codex','oauth',X'00FE',2,999,4);
+      INSERT INTO provider_models(provider_id,model_id,name,is_manual,enabled)
+      VALUES('gateway','manual','手动',1,0);
     `);
     const rows = () =>
       db
@@ -74,6 +76,14 @@ test('012 升级保留凭据密文、版本与过期时间，不自动连接已�
     const before = rows();
     migrate(db);
     expect(rows()).toEqual(before);
+    expect(db.prepare('SELECT * FROM provider_models').get()).toMatchObject({
+      model_id: 'manual',
+      reported_vision: null,
+      vision_override: null,
+    });
+    expect(new ModelRepository(db).models('gateway')).toMatchObject([
+      { id: 'manual', manual: true, enabled: false },
+    ]);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   } finally {
     db.close();
@@ -156,6 +166,15 @@ test('重开只迁移了视觉字段的 014 开发库，补齐模型偏好并保
   } finally {
     db.close();
   }
+  const reopened = openApp(root);
+  try {
+    expect(new ModelRepository(reopened).models('gateway')).toMatchObject([
+      { id: 'a', enabled: true, visionOverride: true },
+      { id: 'b', enabled: true, reportedVision: true, visionOverride: false },
+    ]);
+  } finally {
+    reopened.close();
+  }
 });
 
 test('已有模型偏好的 014 库升级不重置网关的勾选项和默认启用策略', () => {
@@ -183,6 +202,49 @@ test('已有模型偏好的 014 库升级不重置网关的勾选项和默认启
       { id: 'a', enabled: true },
       { id: 'b', enabled: false },
     ]);
+  } finally {
+    db.close();
+  }
+});
+
+test.each([
+  { reported_vision: null, vision_override: null },
+  { reported_vision: 1, vision_override: 0 },
+  { reported_vision: 1, vision_override: null },
+  { reported_vision: null, vision_override: 0 },
+])('015 升级只补齐缺失的视觉字段，保留已有值和勾选偏好（%j）', (vision) => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrate(db, migrations.slice(0, 15));
+    db.exec(`
+      INSERT INTO model_providers(id,kind,name,base_url,auto_enable_models,created_at,updated_at)
+        VALUES ('gateway','openai_compatible','网关','https://gateway.example',0,1,1);
+      INSERT INTO provider_models(provider_id,model_id,name,source) VALUES
+        ('gateway','a','已勾选','remote'), ('gateway','b','未勾选','remote');
+      INSERT INTO provider_model_preferences VALUES ('gateway','a',1);
+    `);
+    for (const [column, value] of Object.entries(vision)) {
+      if (value === null) continue;
+      db.exec(
+        `ALTER TABLE provider_models ADD COLUMN ${column} INTEGER CHECK(${column} IN (0,1))`,
+      );
+      db.prepare(
+        `UPDATE provider_models SET ${column}=? WHERE model_id='a'`,
+      ).run(value);
+    }
+    migrate(db);
+    expect(
+      db
+        .prepare(
+          "SELECT reported_vision,vision_override FROM provider_models WHERE model_id='a'",
+        )
+        .get(),
+    ).toEqual(vision);
+    expect(new ModelRepository(db).models('gateway')).toMatchObject([
+      { id: 'a', enabled: true },
+      { id: 'b', enabled: false },
+    ]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   } finally {
     db.close();
   }

@@ -8,6 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { ThinkingCatalog } from '../../../shared/chat';
 import type { ModelSnapshot } from '../../../shared/models';
 import { ModelManagement } from './ModelManagement';
 import type { Provider } from './ModelUI';
@@ -42,6 +43,7 @@ const gateway: Provider = {
       manual: false,
       missing: false,
       source: 'remote',
+      reportedVision: true,
     },
   ],
 };
@@ -52,7 +54,10 @@ const dialog = () => within(screen.getByRole('dialog'));
 const fill = (label: string | RegExp, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-function setup(providers: Provider[] = [gateway]) {
+function setup(
+  providers: Provider[] = [gateway],
+  levels: ThinkingCatalog['levels'] = [],
+) {
   const models = {
     test: vi.fn().mockResolvedValue('ready'),
     discover: vi.fn().mockResolvedValue({
@@ -67,6 +72,7 @@ function setup(providers: Provider[] = [gateway]) {
     enableModel: vi.fn(),
     enableModels: vi.fn(),
     setManualModels: vi.fn(),
+    setModelVision: vi.fn().mockResolvedValue(undefined),
     probe: vi.fn().mockResolvedValue(true),
     disconnect: vi.fn(),
     login: vi.fn(),
@@ -74,7 +80,7 @@ function setup(providers: Provider[] = [gateway]) {
   };
   vi.stubGlobal('lure', {
     models,
-    chat: { levels: async () => ({ levels: [] }) },
+    chat: { levels: async () => ({ levels }) },
   });
   const leave = vi.fn();
   const ui = (data: ModelSnapshot) => (
@@ -92,6 +98,98 @@ function setup(providers: Provider[] = [gateway]) {
     update: (data: ModelSnapshot) => view.rerender(ui(data)),
   };
 }
+
+// jsdom 不支持原生 popover 的展开，Electron 测试覆盖真实菜单操作。
+const vision = (id: string) =>
+  screen.getByLabelText<HTMLSelectElement>(`图片输入 ${id}`);
+
+test('兼容网关图片输入由快照控制，手动与远程模型可独立覆盖、筛选并恢复自动', async () => {
+  const { models, update } = setup();
+  const snapshot = (local: boolean, remote?: boolean) =>
+    update({
+      login: idle,
+      providers: [
+        {
+          ...gateway,
+          models: gateway.models.map((m) => ({
+            ...m,
+            visionOverride: m.manual ? local : remote,
+          })),
+        },
+      ],
+    });
+  click('管理 原网关');
+  const local = vision('local');
+  const catalog = vision('remote');
+  expect(local.selectedOptions[0]?.text).toBe('自动（纯文本）');
+  expect(catalog.selectedOptions[0]?.text).toBe('自动（支持）');
+  expect(screen.getAllByText('视觉')).toHaveLength(1);
+  fill('图片输入 local', 'true');
+  expect(models.setModelVision).toHaveBeenCalledWith(gateway.id, 'local', true);
+  expect(catalog.disabled).toBe(true);
+  await waitFor(() => expect(local.disabled).toBe(false));
+  snapshot(true);
+  expect(local.selectedOptions[0]?.text).toBe('开启');
+  expect(screen.getAllByText('视觉')).toHaveLength(2);
+  fill('图片输入 remote', 'false');
+  expect(models.setModelVision).toHaveBeenLastCalledWith(
+    gateway.id,
+    'remote',
+    false,
+  );
+  await waitFor(() => expect(catalog.disabled).toBe(false));
+  snapshot(true, false);
+  expect(catalog.selectedOptions[0]?.text).toBe('关闭');
+  click('支持视觉 1');
+  expect(screen.queryByText('云端模型')).toBeNull();
+  click('全部 2');
+  fill('图片输入 remote', 'auto');
+  expect(models.setModelVision).toHaveBeenLastCalledWith(
+    gateway.id,
+    'remote',
+    null,
+  );
+  await waitFor(() => expect(vision('remote').disabled).toBe(false));
+  snapshot(true);
+  expect(vision('remote').selectedOptions[0]?.text).toBe('自动（支持）');
+  expect(models.enableModel).not.toHaveBeenCalled();
+});
+
+test('修改图片输入失败时保留原选择并显示错误', async () => {
+  const { models } = setup();
+  click('管理 原网关');
+  models.setModelVision.mockRejectedValueOnce(new Error('busy'));
+  fill('图片输入 local', 'true');
+  expect((await screen.findByRole('alert')).textContent).toMatch(/请稍候/);
+  expect(vision('local').selectedOptions[0]?.text).toBe('自动（纯文本）');
+  expect(vision('local').disabled).toBe(false);
+});
+
+test.each(['openai_codex', 'deepseek'] as const)(
+  '%s 只按内置能力显示和筛选视觉模型，不能手动覆盖',
+  async (kind) => {
+    setup(
+      [{ ...gateway, kind }],
+      [{ kind, modelId: 'local', levels: ['off'], vision: true }],
+    );
+    click('管理 原网关');
+    await screen.findByText('视觉');
+    expect(screen.queryByLabelText(/^图片输入 /)).toBeNull();
+    click('支持视觉 1');
+    expect(screen.getByText('local')).toBeDefined();
+    expect(screen.queryByText('云端模型')).toBeNull();
+  },
+);
+
+test('网关地址结尾带有引号和逗号时提示检查，不发送请求', () => {
+  const { models } = setup([]);
+  click('OpenAI 兼容接口');
+  fill(/Base URL/, 'https://gateway.example/v1%22,');
+  fill(/API Key/, 'test-key');
+  click('获取模型列表');
+  expect(screen.getByRole('alert').textContent).toMatch(/结尾.*引号.*逗号/);
+  expect(models.discover).not.toHaveBeenCalled();
+});
 
 test('首次只展示接入入口；未填名称和模型 ID 即可获取目录，仅保存勾选项并进入详情', async () => {
   const { models, leave, update } = setup([]);
@@ -298,7 +396,6 @@ test('概览和详情按对话可选性计数；断开需要确认，不删除�
   expect(screen.queryByText('云端模型')).toBeNull();
   click('管理 原网关');
   click('原网关 的更多操作');
-  // jsdom does not implement the native popover; Electron covers opening it.
   fireEvent.click(screen.getByText('断开连接'));
   expect(models.disconnect).not.toHaveBeenCalled();
   fireEvent.click(dialog().getByRole('button', { name: '断开连接' }));

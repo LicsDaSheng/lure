@@ -16,6 +16,7 @@ import { machines } from './migrations/012';
 import { optionalApiKey } from './migrations/013';
 import { modelPreferences } from './migrations/014';
 import { reconcileModelPreferences } from './migrations/015';
+import { modelVision } from './migrations/016';
 export function transaction<T>(db: DatabaseSync, work: () => T) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -43,6 +44,7 @@ export const migrations = [
   optionalApiKey,
   modelPreferences,
   reconcileModelPreferences,
+  modelVision,
 ];
 export function migrate(db: DatabaseSync, steps = migrations) {
   // SQLite 变更唯一键需重建父表，禁止中途级联删除；提交前完整检查所有引用。

@@ -7,6 +7,7 @@ import { expect, test, vi } from 'vitest';
 import { readChat, readOlder, sendChat } from '../../src/agent/chat';
 import { offline, selection } from '../../src/agent/models';
 import { openHarness } from '../../src/agent/sessions';
+import { imagePart, png } from '../fixtures/image';
 import { temp } from '../fixtures/temp';
 
 test('长对话按记录 ID 回溯到第一问，期间追加消息不造成重复或遗漏', async () => {
@@ -135,15 +136,15 @@ test('Durable 发送用户输入、展示增量回复、切换模型和思考强
   }
 }, 15000);
 
+function completion() {
+  return new Response(
+    `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '已完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
+}
+
 test('无密钥兼容网关可以完成对话，不发送认证头或回退到环境变量', async () => {
-  const request = vi
-    .fn<typeof fetch>()
-    .mockResolvedValue(
-      new Response(
-        `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '已完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
-        { headers: { 'Content-Type': 'text/event-stream' } },
-      ),
-    );
+  const request = vi.fn<typeof fetch>().mockResolvedValue(completion());
   vi.stubGlobal('fetch', request);
   vi.stubEnv('OPENAI_API_KEY', 'must-not-use');
   try {
@@ -178,6 +179,84 @@ test('无密钥兼容网关可以完成对话，不发送认证头或回退到�
     vi.unstubAllGlobals();
   }
 });
+
+const imageTurn = {
+  provider: {
+    id: crypto.randomUUID(),
+    kind: 'openai_compatible' as const,
+    baseUrl: 'https://gateway.invalid/v1',
+    key: 'fixture',
+  },
+  modelId: 'fixture',
+  text: '看图',
+  images: [png],
+  thinking: 'off' as const,
+};
+
+test('兼容网关按模型 ID 为首发图文和排队的图片生成 image_url', async () => {
+  // 首轮响应等到图片处理、入队完成，避免与 followUp 提交竞速。
+  let admit: (pending: Promise<void>) => void;
+  const queued = new Promise<void>((resolve) => {
+    admit = resolve;
+  });
+  const request = vi.fn<typeof fetch>(async () => {
+    await queued;
+    return completion();
+  });
+  vi.stubGlobal('fetch', request);
+  try {
+    const result = await sendChat(
+      temp(),
+      {
+        ...imageTurn,
+        provider: { ...imageTurn.provider, visionModels: ['fixture'] },
+      },
+      new AbortController().signal,
+      vi.fn(),
+      false,
+      { projectRoot: temp(), agentModels: ['other'] },
+      (queue) => admit(queue({ mode: 'followUp', text: '', images: [png] })),
+    );
+    expect(result.state).toBe('idle');
+    expect(
+      request.mock.calls.map(([, init]) =>
+        JSON.parse(String(init?.body)).messages.at(-1),
+      ),
+    ).toEqual([
+      { role: 'user', content: [{ type: 'text', text: '看图' }, imagePart] },
+      { role: 'user', content: [imagePart] },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each([
+  { visionModels: undefined },
+  { visionModels: [] },
+  { visionModels: ['other'] },
+])(
+  '兼容网关图片能力 $visionModels 不含当前模型时拒绝请求',
+  async ({ visionModels }) => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(completion());
+    vi.stubGlobal('fetch', request);
+    try {
+      await expect(
+        sendChat(
+          temp(),
+          { ...imageTurn, provider: { ...imageTurn.provider, visionModels } },
+          new AbortController().signal,
+          vi.fn(),
+          false,
+          { projectRoot: temp(), agentModels: ['other'] },
+        ),
+      ).rejects.toThrow('当前模型不支持图片输入');
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test('停止生成会结束在途请求，重开不会自动续跑', async () => {
   const dir = temp();
@@ -278,8 +357,6 @@ test.each([undefined, true, false])(
         item.levels.includes('high'),
     );
     if (!model) throw Error('缺少 Codex 目录');
-    const data =
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     const access = `fixture.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'account-fixture' } })).toString('base64url')}.fixture`;
     const request = vi
       .fn<typeof fetch>()
@@ -309,7 +386,7 @@ test.each([undefined, true, false])(
           },
           modelId: model.modelId,
           text: '测试',
-          images: [{ mimeType: 'image/png', data }],
+          images: [png],
           thinking: 'high',
         },
         new AbortController().signal,
@@ -333,7 +410,10 @@ test.each([undefined, true, false])(
         role: 'user',
         content: [
           { type: 'input_text', text: '测试' },
-          { type: 'input_image', image_url: `data:image/png;base64,${data}` },
+          {
+            type: 'input_image',
+            image_url: `data:image/png;base64,${png.data}`,
+          },
         ],
       });
       const headers = new Headers(init?.headers);

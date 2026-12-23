@@ -231,6 +231,7 @@ function DiscoveryList({
               onChange={(e) => toggle([model], e.target.checked)}
             />
             <ModelName model={model} />
+            {model.reportedVision && <span className="catalog-tag">视觉</span>}
           </label>
         ))}
         {!matches.length && <p>未找到匹配的模型</p>}
@@ -307,7 +308,7 @@ export function ApiForm({
   }
   function validate() {
     if (compat && !endpoint)
-      return '请输入有效的 HTTP 或 HTTPS 地址，不含账号、密码、查询参数或片段。';
+      return '请输入有效的 HTTP 或 HTTPS 地址，不含账号、密码、查询参数或片段。请检查结尾是否多了引号或逗号。';
     if (endpoint?.remoteHttp && !allowRemoteHttp)
       return '请确认明文传输风险后再连接。';
     if (keyRequired && !key.trim()) return '请输入 API Key。';
@@ -459,7 +460,7 @@ export function ApiForm({
             )}
             {old && !sameUrl && (
               <p className="model-caution">
-                更换地址会清除原密钥、模型列表、默认和常用设置，请重新选择模型。
+                更换地址会清除原密钥、模型列表、图片输入偏好、默认和常用设置，请重新选择模型。
               </p>
             )}
           </>

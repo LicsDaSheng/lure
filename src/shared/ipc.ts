@@ -308,6 +308,15 @@ export const command = z.discriminatedUnion('op', [
   }),
   z.strictObject({
     requestId,
+    op: z.literal('models.setModelVision'),
+    params: z.strictObject({
+      id: providerId,
+      modelId,
+      vision: z.boolean().nullable(),
+    }),
+  }),
+  z.strictObject({
+    requestId,
     op: z.literal('models.disconnect'),
     params: z.strictObject({ id: providerId, remove: z.boolean() }),
   }),
@@ -436,6 +445,11 @@ export interface Bridge {
       enabled: boolean,
     ): Promise<void>;
     setManualModels(id: string, modelIds: string[]): Promise<void>;
+    setModelVision(
+      id: string,
+      modelId: string,
+      vision: boolean | null,
+    ): Promise<void>;
     disconnect(id: string, remove: boolean): Promise<void>;
     login(): Promise<void>;
     cancelLogin(): Promise<void>;

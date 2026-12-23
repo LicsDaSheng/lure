@@ -5,9 +5,7 @@ import { capabilities, chatModels } from './chat';
 export async function probeModel(provider: ChatProvider, modelId: string) {
   const thinking =
     levelsFor(capabilities(), provider.kind, modelId)[0] ?? 'off';
-  const { models, model } = chatModels({ provider, modelId, thinking });
-  const definition = models.getModel(model.provider, modelId);
-  if (!definition) return false;
+  const { models, definition } = chatModels({ provider, modelId, thinking });
   const reply = await models.completeSimple(
     definition,
     {

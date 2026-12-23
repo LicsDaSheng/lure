@@ -14,6 +14,13 @@ type Provider = {
   enabled: number;
   revision: number;
 };
+type StoredModel = Pick<ProviderModel, 'id' | 'name' | 'source'> & {
+  manual: number;
+  missing: number;
+  enabled: number;
+  reportedVision: number | null;
+  visionOverride: number | null;
+};
 type Credential =
   | { type: 'oauth' | 'api_key'; encrypted: Uint8Array; expires: number | null }
   | { type: 'none'; encrypted: null; expires: null };
@@ -51,20 +58,20 @@ export class ModelRepository {
       this.db
         .prepare(
           `SELECT m.model_id AS id, m.name, m.is_manual AS manual, m.source, m.missing,
-            COALESCE(pref.enabled,p.auto_enable_models) AS enabled
+            COALESCE(pref.enabled,p.auto_enable_models) AS enabled,
+            m.reported_vision AS reportedVision, m.vision_override AS visionOverride
           FROM provider_models m JOIN model_providers p ON p.id=m.provider_id
           LEFT JOIN provider_model_preferences pref ON pref.provider_id=m.provider_id AND pref.model_id=m.model_id
           WHERE m.provider_id=? ORDER BY m.model_id`,
         )
-        .all(id) as unknown as (Omit<
-        ProviderModel,
-        'manual' | 'missing' | 'enabled'
-      > & { manual: number; missing: number; enabled: number })[]
-    ).map((row) => ({
+        .all(id) as StoredModel[]
+    ).map(({ reportedVision, visionOverride, ...row }) => ({
       ...row,
       manual: !!row.manual,
       missing: !!row.missing,
       enabled: !!row.enabled,
+      ...(reportedVision !== null && { reportedVision: !!reportedVision }),
+      ...(visionOverride !== null && { visionOverride: !!visionOverride }),
     }));
   }
 
@@ -77,8 +84,9 @@ export class ModelRepository {
     const { id, kind, name, baseUrl } = input;
     transaction(this.db, () => {
       const now = Date.now();
-      // 手动标记和启用设置保留；新账号／端点不继承旧目录的可用性。
+      // 新账号／端点不继承旧目录；更换端点时也不沿用手动输入的图片权限。
       if (credential) {
+        const endpointChanged = this.get(id)?.baseUrl !== baseUrl;
         this.db
           .prepare(
             'DELETE FROM provider_models WHERE provider_id=? AND is_manual=0',
@@ -86,9 +94,12 @@ export class ModelRepository {
           .run(id);
         this.db
           .prepare(
-            'UPDATE provider_models SET source=NULL, missing=0, name=model_id, last_seen_at=NULL WHERE provider_id=?',
+            `UPDATE provider_models SET source=NULL, missing=0, name=model_id,
+              last_seen_at=NULL, reported_vision=NULL,
+              vision_override=CASE WHEN ? THEN NULL ELSE vision_override END
+             WHERE provider_id=?`,
           )
-          .run(id);
+          .run(+endpointChanged, id);
       }
       this.db
         .prepare(`INSERT INTO model_providers(id,kind,name,base_url,created_at,updated_at) VALUES(?,?,?,?,?,?)
@@ -210,6 +221,14 @@ export class ModelRepository {
       return true;
     });
   }
+  setModelVision(id: string, mid: string, vision: boolean | null) {
+    return this.db
+      .prepare(
+        `UPDATE provider_models SET vision_override=? WHERE provider_id=? AND model_id=?
+         AND EXISTS (SELECT 1 FROM model_providers WHERE id=provider_models.provider_id AND kind='openai_compatible')`,
+      )
+      .run(vision === null ? null : +vision, id, mid).changes;
+  }
   disconnect(id: string) {
     transaction(this.db, () => {
       this.db
@@ -237,15 +256,23 @@ export class ModelRepository {
       if (!current?.enabled || current.revision !== revision) return false;
       this.db
         .prepare(
-          'UPDATE provider_models SET missing=1 WHERE provider_id=? AND source=?',
+          'UPDATE provider_models SET missing=1, reported_vision=NULL WHERE provider_id=? AND source=?',
         )
         .run(id, source);
       const upsert =
-        this.db.prepare(`INSERT INTO provider_models(provider_id,model_id,name,source,last_seen_at) VALUES(?,?,?,?,?)
-        ON CONFLICT(provider_id,model_id) DO UPDATE SET name=excluded.name, source=excluded.source, missing=0, last_seen_at=excluded.last_seen_at`);
+        this.db.prepare(`INSERT INTO provider_models(provider_id,model_id,name,source,last_seen_at,reported_vision) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(provider_id,model_id) DO UPDATE SET name=excluded.name, source=excluded.source,
+          missing=0, last_seen_at=excluded.last_seen_at, reported_vision=excluded.reported_vision`);
       const now = Date.now();
       for (const entry of entries)
-        upsert.run(id, entry.id, entry.name, source, now);
+        upsert.run(
+          id,
+          entry.id,
+          entry.name,
+          source,
+          now,
+          entry.reportedVision === undefined ? null : +entry.reportedVision,
+        );
       return true;
     });
   }

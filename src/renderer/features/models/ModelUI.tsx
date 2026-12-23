@@ -76,8 +76,10 @@ export function MoreActions({
   label,
   actions,
   disabled,
+  children,
 }: {
   label: string;
+  children?: ReactNode;
   actions: {
     text: string;
     icon: LucideIcon;
@@ -101,6 +103,7 @@ export function MoreActions({
         <Ellipsis size={18} />
       </button>
       <div className="model-menu" popover="auto" id={id}>
+        {children}
         {actions.map(
           ({ text, icon: Icon, run, danger, disabled: inactive }) => (
             <button

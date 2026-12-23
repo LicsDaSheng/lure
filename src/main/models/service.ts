@@ -12,6 +12,7 @@ import type {
   SaveProvider,
 } from '../../shared/models';
 import {
+  gatewayVision,
   manualModelIds,
   oauthCredential,
   saveProvider,
@@ -217,9 +218,9 @@ export class ModelService {
         input.kind === 'openai_compatible',
         AbortSignal.timeout(8000),
       );
-      // 与刷新目录时的 upsert 一致，同一 ID 取最后一个名称。
+      // 与刷新目录时的 upsert 一致，同一 ID 取最后一条记录的名称和图片能力。
       const unique = new Map<string, CatalogEntry>();
-      for (const { id, name } of entries) unique.set(id, { id, name });
+      for (const entry of entries) unique.set(entry.id, entry);
       return { state: 'ready', models: [...unique.values()] };
     } catch (error) {
       if (
@@ -240,11 +241,14 @@ export class ModelService {
   }
 
   // 与发起对话使用相同的可用性规则，不为列出可委派的模型解密其他账号凭据。
-  enabledModelIds(id: string) {
+  private enabledModels(id: string) {
     return this.repo
       .models(id)
-      .filter((m) => m.enabled && (!m.missing || m.manual))
-      .map((m) => m.id);
+      .filter((m) => m.enabled && (!m.missing || m.manual));
+  }
+
+  enabledModelIds(id: string) {
+    return this.enabledModels(id).map((m) => m.id);
   }
 
   async forChat(id: string, modelId: string): Promise<ChatProvider> {
@@ -294,8 +298,11 @@ export class ModelService {
     modelId?: string,
   ): Promise<{ provider: ChatProvider; accountId?: string }> {
     const p = this.repo.get(id);
+    const gatewayModels =
+      p?.kind === 'openai_compatible' ? this.enabledModels(id) : undefined;
     const active = () =>
-      modelId === undefined || this.enabledModelIds(id).includes(modelId);
+      modelId === undefined ||
+      (gatewayModels ?? this.enabledModels(id)).some((m) => m.id === modelId);
     if (this.closed || !p?.enabled || !active())
       throw new ModelFailure('invalid');
     let stored = this.repo.credential(id);
@@ -329,6 +336,9 @@ export class ModelService {
         id,
         kind: p.kind,
         key: secret,
+        ...(gatewayModels && {
+          visionModels: gatewayModels.filter(gatewayVision).map((m) => m.id),
+        }),
         // 兼容网关在保存前已确认该地址，刷新和对话沿用已保存的协议。
         baseUrl:
           p.kind === 'deepseek'
@@ -480,6 +490,11 @@ export class ModelService {
   setManualModels(id: string, modelIds: string[]) {
     const parsed = manualModelIds.safeParse(modelIds);
     if (!parsed.success || !this.repo.setManualModels(id, parsed.data))
+      throw new ModelFailure('invalid');
+    this.notify();
+  }
+  setModelVision(id: string, mid: string, vision: boolean | null) {
+    if (!this.repo.setModelVision(id, mid, vision))
       throw new ModelFailure('invalid');
     this.notify();
   }

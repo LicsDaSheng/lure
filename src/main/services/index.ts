@@ -203,6 +203,13 @@ export function service(
           case 'models.setManualModels':
             models.setManualModels(cmd.params.id, cmd.params.modelIds);
             break;
+          case 'models.setModelVision':
+            models.setModelVision(
+              cmd.params.id,
+              cmd.params.modelId,
+              cmd.params.vision,
+            );
+            break;
           case 'models.disconnect':
             models.disconnect(cmd.params.id, cmd.params.remove);
             break;

@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  ChevronDown,
   CirclePlay,
   Plus,
   RefreshCw,
@@ -8,7 +9,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ThinkingCatalog } from '../../../shared/chat';
-import { canUseProvider, type ProviderModel } from '../../../shared/models';
+import {
+  canUseProvider,
+  gatewayVision,
+  type ProviderModel,
+} from '../../../shared/models';
 import {
   ModelDialog,
   ModelName,
@@ -161,12 +166,45 @@ function ManualDialog({
   );
 }
 
-type Filter = 'all' | 'enabled' | 'disabled' | 'favorite';
+function ImageInput({
+  model,
+  disabled,
+  change,
+}: {
+  model: ProviderModel;
+  disabled: boolean;
+  change: (vision: boolean | null) => void;
+}) {
+  return (
+    <label className="settings-select model-vision">
+      图片输入
+      <select
+        aria-label={`图片输入 ${model.id}`}
+        disabled={disabled}
+        value={String(model.visionOverride ?? 'auto')}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          change(value === 'auto' ? null : value === 'true');
+        }}
+      >
+        <option value="auto">
+          自动（{model.reportedVision ? '支持' : '纯文本'}）
+        </option>
+        <option value="true">开启</option>
+        <option value="false">关闭</option>
+      </select>
+      <ChevronDown size={14} aria-hidden="true" />
+    </label>
+  );
+}
+
+type Filter = 'all' | 'enabled' | 'disabled' | 'favorite' | 'vision';
 const filters: [Filter, string][] = [
   ['all', '全部'],
   ['enabled', '已启用'],
   ['disabled', '未启用'],
   ['favorite', '常用'],
+  ['vision', '支持视觉'],
 ];
 const pageSize = 40;
 
@@ -186,7 +224,7 @@ function useCapabilities(kind: Provider['kind']) {
       active = false;
     };
   }, [kind]);
-  return levels;
+  return new Map(levels.map((entry) => [entry.modelId, entry]));
 }
 
 export function ModelCatalog({ provider: p }: { provider: Provider }) {
@@ -202,14 +240,20 @@ export function ModelCatalog({ provider: p }: { provider: Provider }) {
   const levels = useCapabilities(p.kind);
   const prefs = useModelPreferences();
   const close = () => setDialog(undefined);
+  const hasVision = (model: ProviderModel) =>
+    p.kind === 'openai_compatible'
+      ? gatewayVision(model)
+      : !!levels.get(model.id)?.vision;
   const enabled = p.models.filter((m) => m.enabled).length;
   const counts = {
     all: p.models.length,
     enabled,
     disabled: p.models.length - enabled,
     favorite: p.models.filter((m) => prefs.isFavorite(p.id, m.id)).length,
+    vision: p.models.filter(hasVision).length,
   };
   const matches = p.models.filter((model) => {
+    if (filter === 'vision' && !hasVision(model)) return false;
     if (filter === 'favorite' && !prefs.isFavorite(p.id, model.id))
       return false;
     if (filter === 'enabled' && !model.enabled) return false;
@@ -349,7 +393,7 @@ export function ModelCatalog({ provider: p }: { provider: Provider }) {
           const active = canUseModel(p, model);
           const preferred = prefs.isDefault(p.id, model.id);
           const favorite = prefs.isFavorite(p.id, model.id);
-          const caps = levels.find((entry) => entry.modelId === model.id);
+          const caps = levels.get(model.id);
           const star = `${favorite ? '取消常用' : '设为常用'} ${model.id}`;
           return (
             <li key={model.id} className="settings-row catalog-model">
@@ -362,7 +406,7 @@ export function ModelCatalog({ provider: p }: { provider: Provider }) {
                 )}
                 {missing && <span className="catalog-tag">目录已移除</span>}
                 {model.manual && <span className="catalog-tag">手动添加</span>}
-                {caps?.vision && <span className="catalog-tag">视觉</span>}
+                {hasVision(model) && <span className="catalog-tag">视觉</span>}
                 {caps?.fastMode && (
                   <span className="catalog-tag">快速模式</span>
                 )}
@@ -424,7 +468,23 @@ export function ModelCatalog({ provider: p }: { provider: Provider }) {
                         ]
                       : []),
                   ]}
-                />
+                >
+                  {p.kind === 'openai_compatible' && (
+                    <ImageInput
+                      model={model}
+                      disabled={busy}
+                      change={(vision) =>
+                        void act(() =>
+                          window.lure.models.setModelVision(
+                            p.id,
+                            model.id,
+                            vision,
+                          ),
+                        )
+                      }
+                    />
+                  )}
+                </MoreActions>
               </div>
             </li>
           );
