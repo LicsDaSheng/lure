@@ -395,12 +395,14 @@ export type ChatUpdate = ChatEvent & {
   replacements?: [number, ChatSnapshot['messages'][number]][];
 };
 // 以下类型仅用于主进程与 Agent 之间的私有请求。
-export const chatProvider = z.strictObject({
-  kind: providerKind,
-  id: providerId,
-  baseUrl: z.string().nullable(),
-  key: z.string().min(1),
-});
+export const chatProvider = z
+  .strictObject({
+    kind: providerKind,
+    id: providerId,
+    baseUrl: z.string().nullable(),
+    key: z.string(),
+  })
+  .refine((p) => p.kind === 'openai_compatible' || p.key.length > 0);
 export type ChatProvider = z.infer<typeof chatProvider>;
 export const turn = z
   .strictObject({

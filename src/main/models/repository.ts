@@ -14,12 +14,10 @@ type Provider = {
   enabled: number;
   revision: number;
 };
-type StoredCredential = {
-  type: 'oauth' | 'api_key';
-  encrypted: Uint8Array;
-  expires: number | null;
-  version: number;
-};
+type Credential =
+  | { type: 'oauth' | 'api_key'; encrypted: Uint8Array; expires: number | null }
+  | { type: 'none'; encrypted: null; expires: null };
+export type StoredCredential = Credential & { version: number };
 const providers =
   'SELECT id, kind, name, base_url AS baseUrl, enabled, config_revision AS revision FROM model_providers';
 
@@ -68,7 +66,7 @@ export class ModelRepository {
 
   save(
     input: Pick<Provider, 'id' | 'kind' | 'name' | 'baseUrl'>,
-    credential?: Omit<StoredCredential, 'version'>,
+    credential?: Credential,
     manual?: string[],
   ) {
     const { id, kind, name, baseUrl } = input;

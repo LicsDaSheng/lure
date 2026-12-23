@@ -16,6 +16,26 @@ export const apiKey = z
   .trim()
   .max(4096)
   .regex(/^[!-~]*$/);
+
+export function parseModelEndpoint(raw: string) {
+  const url = URL.parse(raw);
+  if (
+    !url ||
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    url.username ||
+    url.password ||
+    url.href.includes('?') ||
+    url.href.includes('#')
+  )
+    return;
+  return {
+    baseUrl: url.href.replace(/\/+$/, ''),
+    remoteHttp:
+      url.protocol === 'http:' &&
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname),
+  };
+}
+
 const name = z.string().trim().min(1).max(120);
 export const saveProvider = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -27,8 +47,10 @@ export const saveProvider = z.discriminatedUnion('kind', [
     kind: z.literal('openai_compatible'),
     id: providerId.optional(),
     name,
-    apiKey,
+    // 已有密钥时留空沿用，null 明确改为无密钥连接。
+    apiKey: apiKey.nullish(),
     baseUrl: z.string().trim().max(2048),
+    allowRemoteHttp: z.boolean().optional(),
     modelIds: z.array(modelId).min(1).max(100),
   }),
 ]);
@@ -96,6 +118,7 @@ export const modelSnapshot = z.strictObject({
       enabled: z.boolean(),
       credential: z.enum([
         'missing',
+        'none',
         'saved',
         'unavailable',
         'expired',
@@ -114,6 +137,15 @@ export type ProviderModel = z.infer<typeof providerModel>;
 export type RefreshState = z.infer<typeof refreshState>;
 export type LoginState = z.infer<typeof loginState>;
 export type ModelSnapshot = z.infer<typeof modelSnapshot>;
+
+export function canUseProvider(provider: ModelSnapshot['providers'][number]) {
+  return (
+    provider.enabled &&
+    (provider.credential === 'saved' ||
+      provider.credential === 'expired' ||
+      (provider.kind === 'openai_compatible' && provider.credential === 'none'))
+  );
+}
 
 // 仅限 Main ↔ Agent；不进入 Renderer 侧的 IPC 响应。
 export const oauthCredential = z.object({

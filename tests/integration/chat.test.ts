@@ -135,6 +135,50 @@ test('Durable 发送用户输入、展示增量回复、切换模型和思考强
   }
 }, 15000);
 
+test('无密钥兼容网关可以完成对话，不发送认证头或回退到环境变量', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      new Response(
+        `data: ${JSON.stringify({ id: 'done', model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', content: '已完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    );
+  vi.stubGlobal('fetch', request);
+  vi.stubEnv('OPENAI_API_KEY', 'must-not-use');
+  try {
+    const result = await sendChat(
+      temp(),
+      {
+        provider: {
+          id: crypto.randomUUID(),
+          kind: 'openai_compatible',
+          baseUrl: 'http://gateway.invalid/openai/v1',
+          key: '',
+        },
+        modelId: 'fixture',
+        text: '测试',
+        thinking: 'off',
+      },
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(request).toHaveBeenCalledOnce();
+    const [url, init] = request.mock.calls[0] ?? [];
+    expect(String(url)).toBe(
+      'http://gateway.invalid/openai/v1/chat/completions',
+    );
+    expect(init?.redirect).toBe('error');
+    const headers = new Headers(init?.headers);
+    for (const name of ['Authorization', 'api-key', 'x-api-key'])
+      expect(headers.has(name)).toBe(false);
+    expect(result.state).toBe('idle');
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
+
 test('停止生成会结束在途请求，重开不会自动续跑', async () => {
   const dir = temp();
   const cancel = new AbortController();

@@ -37,15 +37,55 @@ test('模型发现保留 API 路径并禁止把认证头带到重定向目标', 
       },
     }),
   );
+});
+
+test('远程 HTTP 只用于兼容网关，保留端口和路径且不跟随重定向', async () => {
+  const baseUrl = 'http://203.0.113.10:9400/openai/v1';
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ data: [] }));
+  await expect(
+    discoverModels(baseUrl, 'test', false, signal, request),
+  ).rejects.toThrow('invalid');
+  expect(request).not.toHaveBeenCalled();
+  await discoverModels(`${baseUrl}/`, 'test', true, signal, request);
+  expect(request).toHaveBeenCalledWith(
+    `${baseUrl}/models`,
+    expect.objectContaining({
+      redirect: 'error',
+      headers: expect.objectContaining({ Authorization: 'Bearer test' }),
+    }),
+  );
+});
+
+test('本机 HTTP 无需确认，允许远程 HTTP 也不能绕过地址校验', () => {
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    const url = `http://${host}:9000/v1`;
+    expect(normalizeEndpoint(`${url}/`)).toBe(url);
+  }
+  expect(() => normalizeEndpoint('http://example.test')).toThrow('invalid');
   for (const url of [
-    'http://example.test',
+    'not a URL',
+    'file:///tmp/models',
+    'ftp://example.test',
+    'http://user:pass@example.test',
+    'http://example.test/v1?key=secret',
+    'http://example.test/v1#fragment',
     'https://user:pass@example.test',
     'https://example.test/v1?key=secret',
     'https://example.test/v1#fragment',
   ])
-    expect(() => normalizeEndpoint(url)).toThrow('invalid');
-  expect(normalizeEndpoint('http://127.0.0.1:9000/v1/')).toBe(
-    'http://127.0.0.1:9000/v1',
+    expect(() => normalizeEndpoint(url, true)).toThrow('invalid');
+});
+
+test('无密钥兼容网关发现模型时不发送认证头', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ data: [] }));
+  await discoverModels('http://gateway.example/v1', '', true, signal, request);
+  expect(request).toHaveBeenCalledWith(
+    'http://gateway.example/v1/models',
+    expect.objectContaining({ headers: { Accept: 'application/json' } }),
   );
 });
 
