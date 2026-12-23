@@ -33,6 +33,7 @@ import { EnvironmentService } from './services/environment';
 import { FileService } from './services/files';
 import { ProjectService } from './services/projects';
 import { ProxyService } from './services/proxy';
+import { startUpdates } from './updates';
 import { createWindow } from './windows';
 
 async function start() {
@@ -256,9 +257,12 @@ async function start() {
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
-  app.once('before-quit', (event) => {
+  const updates = startUpdates();
+  function beforeQuit(event: Electron.Event) {
     event.preventDefault();
+    if (quitting) return;
     quitting = true;
+    updates?.stop();
     ipcMain.removeHandler(channel);
     ipcMain.removeAllListeners(conversationChannel);
     proxy.close();
@@ -269,11 +273,17 @@ async function start() {
       host.close(),
       reads.close(),
       files.stop(),
-    ]).finally(() => {
-      db.close();
-      app.quit();
+    ]).finally(async () => {
+      try {
+        db.close();
+        await updates?.install();
+      } finally {
+        app.removeListener('before-quit', beforeQuit);
+        app.quit();
+      }
     });
-  });
+  }
+  app.on('before-quit', beforeQuit);
   show();
   void models.startup().catch(() => console.warn('启动时刷新模型目录失败'));
 }
