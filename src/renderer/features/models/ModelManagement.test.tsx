@@ -7,6 +7,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { ProviderKind, ProviderModel } from '../../../shared/models';
 import { ModelManagement } from './ModelManagement';
 
 afterEach(() => {
@@ -14,49 +15,130 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup() {
+const manual: ProviderModel = {
+  id: 'local',
+  name: 'local',
+  enabled: true,
+  manual: true,
+  missing: false,
+  source: null,
+};
+const remote: ProviderModel = {
+  ...manual,
+  id: 'remote',
+  name: '远程模型',
+  manual: false,
+  source: 'remote',
+  reportedVision: true,
+};
+
+function setup(kind: ProviderKind = 'openai_compatible') {
+  const id = crypto.randomUUID();
   const models = {
     test: vi.fn().mockResolvedValue('ready'),
     save: vi.fn(),
     disconnect: vi.fn(),
+    enableModel: vi.fn(),
+    setModelVision: vi.fn().mockResolvedValue(undefined),
   };
   vi.stubGlobal('lure', { models });
-  render(
+  const view = (entries: ProviderModel[]) => (
     <ModelManagement
       data={{
         login: { state: 'idle', manual: false },
         providers: [
           {
-            id: crypto.randomUUID(),
-            kind: 'openai_compatible',
+            id,
+            kind,
             name: '原网关',
             baseUrl: 'https://gateway.example/v1',
             credential: 'saved',
             enabled: true,
             refresh: 'ready',
-            models: [
-              {
-                id: 'local',
-                name: 'local',
-                enabled: true,
-                manual: true,
-                missing: false,
-                source: null,
-              },
-            ],
+            models: entries,
           },
         ],
       }}
       loadError={false}
       reload={vi.fn()}
-    />,
+    />
   );
+  const { rerender } = render(view([manual]));
+  const update = (...entries: ProviderModel[]) => rerender(view(entries));
   const click = (name: string) =>
     fireEvent.click(screen.getByRole('button', { name }));
   const fill = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  return { models, click, fill };
+  return { id, models, click, fill, update };
 }
+
+function vision(id: string) {
+  return screen.getByRole<HTMLSelectElement>('combobox', {
+    name: `图片输入 ${id}`,
+  });
+}
+
+test('兼容网关的图片输入随快照更新，手动与远程模型分别覆盖或恢复自动', async () => {
+  const { id, models, fill, update } = setup();
+  update(manual, remote);
+  const local = vision('local');
+  const catalog = vision('remote');
+  expect(local.selectedOptions[0]?.text).toBe('自动（纯文本）');
+  expect(catalog.selectedOptions[0]?.text).toBe('自动（支持）');
+
+  fill('图片输入 local', 'true');
+  expect(models.setModelVision).toHaveBeenCalledWith(id, 'local', true);
+  expect(catalog.disabled).toBe(true);
+  await waitFor(() => expect(local.disabled).toBe(false));
+  const enabled = { ...manual, visionOverride: true };
+  update(enabled, remote);
+  expect(local.selectedOptions[0]?.text).toBe('开启');
+
+  fill('图片输入 remote', 'false');
+  expect(models.setModelVision).toHaveBeenLastCalledWith(id, 'remote', false);
+  await waitFor(() => expect(catalog.disabled).toBe(false));
+  update(enabled, { ...remote, visionOverride: false });
+  expect(catalog.selectedOptions[0]?.text).toBe('关闭');
+
+  fill('图片输入 remote', 'auto');
+  expect(models.setModelVision).toHaveBeenLastCalledWith(id, 'remote', null);
+  await waitFor(() => expect(catalog.disabled).toBe(false));
+  update(enabled, remote);
+  expect(catalog.selectedOptions[0]?.text).toBe('自动（支持）');
+  expect(models.enableModel).not.toHaveBeenCalled();
+});
+
+test('修改图片输入失败时保留原选择并显示错误', async () => {
+  const { models, fill, update } = setup();
+  update({ ...remote, reportedVision: false });
+  models.setModelVision.mockRejectedValueOnce(new Error('busy'));
+  fill('图片输入 remote', 'true');
+  expect((await screen.findByRole('alert')).textContent).toMatch(/请稍候/);
+  expect(vision('remote').selectedOptions[0]?.text).toBe('自动（纯文本）');
+  expect(vision('remote').disabled).toBe(false);
+});
+
+test.each(['openai_codex', 'deepseek'] as const)(
+  '%s 官方模型不显示图片输入选择器',
+  (kind) => {
+    const { update } = setup(kind);
+    update({ ...remote, source: 'sdk' });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: '停用模型 remote' }),
+    ).toBeDefined();
+  },
+);
+
+test('网关地址结尾带有引号和逗号时提示检查，不发送请求', () => {
+  const { models, click, fill } = setup();
+  click('编辑配置');
+  fill('Base URL', 'https://gateway.example/v1%22,');
+  fill('API Key', 'test-key');
+  click('测试连接');
+  expect(screen.getByRole('alert').textContent).toMatch(/结尾.*引号.*逗号/);
+  expect(models.test).not.toHaveBeenCalled();
+});
 
 test('断开连接后关闭对应的编辑表单，不再提示沿用原密钥', async () => {
   const { click } = setup();

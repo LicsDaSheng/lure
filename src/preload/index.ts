@@ -172,6 +172,9 @@ const api: Bridge = {
     enableModel: async (id, modelId, enabled) => {
       await invoke('models.enableModel', { id, modelId, enabled });
     },
+    setModelVision: async (id, modelId, vision) => {
+      await invoke('models.setModelVision', { id, modelId, vision });
+    },
     disconnect: async (id, remove) => {
       await invoke('models.disconnect', { id, remove });
     },

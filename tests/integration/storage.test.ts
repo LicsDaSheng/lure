@@ -63,6 +63,8 @@ test('012 升级保留凭据密文、版本与过期时间，不自动连接已�
       ('codex','openai_codex','Codex',NULL,1,1);
       INSERT INTO model_provider_credentials VALUES
       ('gateway','api_key',X'00FF',5,NULL,3), ('codex','oauth',X'00FE',2,999,4);
+      INSERT INTO provider_models(provider_id,model_id,name,is_manual,enabled)
+      VALUES('gateway','manual','手动',1,0);
     `);
     const rows = () =>
       db
@@ -73,6 +75,12 @@ test('012 升级保留凭据密文、版本与过期时间，不自动连接已�
     const before = rows();
     migrate(db);
     expect(rows()).toEqual(before);
+    expect(db.prepare('SELECT * FROM provider_models').get()).toMatchObject({
+      model_id: 'manual',
+      enabled: 0,
+      reported_vision: null,
+      vision_override: null,
+    });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   } finally {
     db.close();

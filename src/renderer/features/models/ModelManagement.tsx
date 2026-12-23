@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import { useId, useState } from 'react';
 import {
   canUseProvider,
@@ -96,7 +97,7 @@ function ApiForm({ editor, onSaved }: { editor: Editor; onSaved: () => void }) {
     if (busy) return;
     if (compat && !endpoint) {
       setNotice({
-        text: '请输入有效的 HTTP 或 HTTPS 地址，不含账号、密码、查询参数或片段。',
+        text: '请输入有效的 HTTP 或 HTTPS 地址，不含账号、密码、查询参数或片段。请检查结尾是否多了引号或逗号。',
         error: true,
       });
       return;
@@ -490,6 +491,33 @@ function ProviderCard({
                   {model.missing && !model.manual ? ' · 不在当前目录' : ''}
                 </p>
               </div>
+              {p.kind === 'openai_compatible' && (
+                <label className="settings-select model-vision">
+                  图片输入
+                  <select
+                    aria-label={`图片输入 ${model.id}`}
+                    disabled={busy}
+                    value={String(model.visionOverride ?? 'auto')}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      void act(() =>
+                        window.lure.models.setModelVision(
+                          p.id,
+                          model.id,
+                          value === 'auto' ? null : value === 'true',
+                        ),
+                      );
+                    }}
+                  >
+                    <option value="auto">
+                      自动（{model.reportedVision ? '支持' : '纯文本'}）
+                    </option>
+                    <option value="true">开启</option>
+                    <option value="false">关闭</option>
+                  </select>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </label>
+              )}
               <button
                 type="button"
                 className="model-button"

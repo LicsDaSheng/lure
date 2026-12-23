@@ -102,9 +102,16 @@
 .model-panel .model-list li { padding-block: 13px; }
 .model-panel .model-list p, .model-panel .model-card p { font-size: 13px; }
 .model-panel .model-list :is(h3, strong) { font-weight: 550; }
+.model-vision { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.model-vision select:disabled { color: var(--disabled-foreground); cursor: default; }
 
 @media (max-width: 720px) {
   .settings-content { padding-inline: 16px; }
   .settings-row { column-gap: 12px; }
   .settings-menu button { gap: 6px; }
+}
+@media (max-width: 600px) {
+  .model-list li:has(.model-vision) { flex-wrap: wrap; gap: 8px; }
+  .model-list li:has(.model-vision) .model-wrap { width: 100%; }
+  .model-vision { margin-left: 0; }
 }

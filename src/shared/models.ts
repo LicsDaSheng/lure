@@ -24,6 +24,8 @@ export function parseModelEndpoint(raw: string) {
     (url.protocol !== 'https:' && url.protocol !== 'http:') ||
     url.username ||
     url.password ||
+    // 避免把从 JSON 复制时多带的结尾引号和逗号当成 API 路径。
+    /%22,?\/*$/.test(url.pathname) ||
     url.href.includes('?') ||
     url.href.includes('#')
   )
@@ -57,6 +59,7 @@ export const saveProvider = z.discriminatedUnion('kind', [
 export const catalogEntry = z.strictObject({
   id: modelId,
   name: z.string().trim().min(1).max(256),
+  reportedVision: z.boolean().optional(),
 });
 export const refreshState = z.enum([
   'idle',
@@ -79,6 +82,7 @@ export const loginState = z.enum([
   'storage',
 ]);
 export const providerModel = catalogEntry.extend({
+  visionOverride: z.boolean().optional(),
   manual: z.boolean(),
   source: z.enum(['sdk', 'remote']).nullable(),
   missing: z.boolean(),
@@ -137,6 +141,10 @@ export type ProviderModel = z.infer<typeof providerModel>;
 export type RefreshState = z.infer<typeof refreshState>;
 export type LoginState = z.infer<typeof loginState>;
 export type ModelSnapshot = z.infer<typeof modelSnapshot>;
+
+export function gatewayVision(model: ProviderModel) {
+  return model.visionOverride ?? model.reportedVision ?? false;
+}
 
 export function canUseProvider(provider: ModelSnapshot['providers'][number]) {
   return (

@@ -93,6 +93,7 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
   refresh: vi.fn(),
   enable: vi.fn(),
   enableModel: vi.fn(),
+  setModelVision: vi.fn(),
   disconnect: vi.fn(),
   login: vi.fn(),
   cancelLogin: vi.fn(),

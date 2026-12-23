@@ -12,12 +12,11 @@ import { useStore } from 'zustand';
 import { AgentBar } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { Expansion } from '../../../../plugins/tools/expansion';
-import {
-  type ChatChoice,
-  type ChatSnapshot,
-  type ImageRef,
-  type QueuedMessage,
-  supportsImages,
+import type {
+  ChatChoice,
+  ChatSnapshot,
+  ImageRef,
+  QueuedMessage,
 } from '../../../shared/chat';
 import type { FileScope } from '../../../shared/files';
 import type { TranscriptDetail } from '../../../shared/ipc';
@@ -301,10 +300,7 @@ export function Conversation({
     run.action !== 'discard' &&
     run.action !== 'compact' &&
     !thread.queueing;
-  const vision =
-    selected && catalog
-      ? supportsImages(catalog, selected.kind, selected.modelId)
-      : undefined;
+  const vision = selected?.vision;
   const canSend =
     ready &&
     (!attachments.length || vision === true) &&
@@ -668,7 +664,9 @@ export function Conversation({
           <p role="alert">
             {vision === undefined
               ? '当前 Agent 未返回图片能力信息，请完全退出并重新启动 Lure。'
-              : '当前模型不支持图片输入，请切换至支持视觉的模型。'}
+              : selected.kind === 'openai_compatible'
+                ? '当前模型未开启图片输入。如果模型支持视觉，请在「模型设置」中开启图片输入。'
+                : '当前模型不支持图片输入，请切换至支持视觉的模型。'}
           </p>
         )}
         {collaborative && run.mainIdle && !run.stopping && (

@@ -111,6 +111,79 @@ test('兼容配置安全落库，重启读取缓存，刷新失败保留模型',
   }
 });
 
+test('兼容网关图片能力按实例和模型隔离，手动开关优先且刷新、重启后保留', async () => {
+  const first = setup();
+  const input = { ...compatible, modelIds: ['local'] };
+  const remote = { id: 'remote', name: '远程', reportedVision: true };
+  let id: string;
+  try {
+    first.fetchModels.mockResolvedValue([remote]);
+    id = first.service.save(input);
+    const other = first.service.save({
+      ...input,
+      name: '另一个网关',
+      apiKey: null,
+    });
+    await first.service.startup();
+    const vision = async (provider: string) =>
+      (await first.service.forChat(provider, 'local')).visionModels;
+    expect(await vision(id)).toEqual(['remote']);
+    first.service.setModelVision(id, 'local', true);
+    first.service.setModelVision(id, 'remote', false);
+    await first.service.refresh(id);
+    expect(await vision(id)).toEqual(['local']);
+    expect(await vision(other)).toEqual(['remote']);
+    expect(() => first.service.setModelVision(id, 'unknown', true)).toThrow(
+      'invalid',
+    );
+  } finally {
+    first.service.close();
+    first.db.close();
+  }
+  const { db, service } = setup(first.path);
+  try {
+    const vision = async () =>
+      (await service.forChat(id, 'local')).visionModels;
+    expect(await vision()).toEqual(['local']);
+    service.setModelVision(id, 'remote', null);
+    expect(await vision()).toEqual(['local', 'remote']);
+    service.setModelEnabled(id, 'remote', false);
+    expect(await vision()).toEqual(['local']);
+    service.setModelVision(id, 'local', null);
+    expect(await vision()).toEqual([]);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('网关目录移除模型、撤回声明或更换地址后不再沿用旧图片能力', async () => {
+  const { db, service, fetchModels } = setup();
+  try {
+    const input = { ...compatible, modelIds: ['local', 'second'] };
+    fetchModels
+      .mockResolvedValueOnce(
+        input.modelIds.map((id) => ({ id, name: id, reportedVision: true })),
+      )
+      .mockResolvedValueOnce([{ id: 'second', name: 'second' }])
+      .mockResolvedValue([]);
+    const id = service.save(input);
+    await service.refresh(id);
+    const vision = async () =>
+      (await service.forChat(id, 'local')).visionModels;
+    expect(await vision()).toEqual(['local', 'second']);
+    await service.refresh(id);
+    expect(await vision()).toEqual([]);
+    service.setModelVision(id, 'local', true);
+    service.save({ ...input, id, baseUrl: 'https://new.example/v1' });
+    await service.refresh(id);
+    expect(await vision()).toEqual([]);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
 test('Codex 密文提交后才同步目录，取消的迟到授权不写入数据库', async () => {
   const { db, service, repo, login, codexList } = setup();
   const token = {

@@ -131,9 +131,9 @@ function chatModels(
   const id = official ? deepseek.id : provider.id;
   const baseUrl = official ? deepseek.baseUrl : provider.baseUrl;
   if (!baseUrl) throw Error('缺少地址');
-  const known = official
-    ? deepseek.getModels().find((m) => m.id === modelId)
-    : undefined;
+  const visionModels = new Set(
+    provider.kind === 'openai_compatible' ? provider.visionModels : [],
+  );
   const api = openAICompletionsApi();
   const safeFetch: typeof fetch = (url, init) => {
     if (anonymous) {
@@ -163,7 +163,7 @@ function chatModels(
             baseUrl,
             api: 'openai-completions' as const,
             reasoning: !official,
-            input: ['text'],
+            input: visionModels.has(key) ? ['text', 'image'] : ['text'],
             contextWindow: fallbackContextWindow,
             maxTokens: 8192,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -183,7 +183,9 @@ function chatModels(
       },
     }),
   );
-  return { models, model: { provider: id, modelId }, definition: known };
+  const definition = models.getModel(id, modelId);
+  if (!definition) throw Error('未知模型');
+  return { models, model: { provider: id, modelId }, definition };
 }
 
 // Standalone request: no tools, project sections, session or transcript.
@@ -194,9 +196,7 @@ export async function distill(
 ) {
   const thinking =
     levelsFor(capabilities(), provider.kind, modelId)[0] ?? 'off';
-  const { models, model } = chatModels({ provider, modelId, thinking });
-  const definition = models.getModel(model.provider, modelId);
-  if (!definition) throw Error();
+  const { models, definition } = chatModels({ provider, modelId, thinking });
   const reply = await models.completeSimple(
     definition,
     {
@@ -734,14 +734,14 @@ export async function recoverChat(
         result.skippedFollowUps = snapshot.pendingFollowUps;
       return result;
     }
-    if (!choice) throw Error('原模型不可用');
+    if (!choice || !source.definition) throw Error('原模型不可用');
     // 旧会话将工具指令保存在 agent 上；现在由 Harness 按请求提供，恢复时也不要重复注入。
     await root.configure(
       {
         instructions: null,
         tools,
         cwd: project?.projectRoot ?? null,
-        compaction: compactionPolicy(source.definition?.contextWindow),
+        compaction: compactionPolicy(source.definition.contextWindow),
       },
       ctx,
     );
@@ -813,12 +813,12 @@ export async function compactChat(
   try {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, ctx);
     if (!root || (await pendingId(harness))) throw Error('会话不可压缩');
-    const policy = compactionPolicy(source.definition?.contextWindow);
+    const policy = compactionPolicy(source.definition.contextWindow);
     await root.configure(
       {
         model: source.model,
         thinkingLevel: choice.thinking,
-        compaction: compactionPolicy(source.definition?.contextWindow, true),
+        compaction: compactionPolicy(source.definition.contextWindow, true),
       },
       ctx,
     );
@@ -905,7 +905,7 @@ export async function sendChat(
         tools,
         instructions: null,
         maxTurns: input.maxTurns ?? 200,
-        compaction: compactionPolicy(source.definition?.contextWindow),
+        compaction: compactionPolicy(source.definition.contextWindow),
       },
       ctx,
     );

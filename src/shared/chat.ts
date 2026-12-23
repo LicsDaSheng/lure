@@ -75,7 +75,10 @@ export function supportsImages(
   catalog: ThinkingCatalog,
   kind: z.infer<typeof providerKind>,
   id: string,
+  gatewayVision = false,
 ) {
+  // 同名模型在不同网关上的能力可能不同，不能按 kind + id 查内置目录。
+  if (kind === 'openai_compatible') return gatewayVision;
   const model = catalog.levels.find(
     (row) => row.kind === kind && row.modelId === id,
   );
@@ -424,6 +427,7 @@ export const chatProvider = z
     id: providerId,
     baseUrl: z.string().nullable(),
     key: z.string(),
+    visionModels: z.array(modelId).optional(),
   })
   .refine((p) => p.kind === 'openai_compatible' || p.key.length > 0);
 export type ChatProvider = z.infer<typeof chatProvider>;

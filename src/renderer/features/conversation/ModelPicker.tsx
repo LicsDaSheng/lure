@@ -12,10 +12,15 @@ import {
   type ChatChoice,
   levelsFor,
   supportsFastMode,
+  supportsImages,
   type Thinking,
   type ThinkingCatalog,
 } from '../../../shared/chat';
-import { canUseProvider, type ModelSnapshot } from '../../../shared/models';
+import {
+  canUseProvider,
+  gatewayVision,
+  type ModelSnapshot,
+} from '../../../shared/models';
 
 const labels: Record<Thinking, string> = {
   off: '关闭',
@@ -42,6 +47,9 @@ export function modelGroups(
         label: `${provider.name} · ${m.id}`,
         levels: catalog ? levelsFor(catalog, provider.kind, m.id) : [],
         fast: !!catalog && supportsFastMode(catalog, provider.kind, m.id),
+        vision:
+          catalog &&
+          supportsImages(catalog, provider.kind, m.id, gatewayVision(m)),
       }));
     return models.length
       ? [{ id: provider.id, name: provider.name, models }]
