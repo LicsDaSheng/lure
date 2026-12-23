@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { type CatalogEntry, modelId } from '../../shared/models';
+import {
+  type CatalogEntry,
+  modelId,
+  parseModelEndpoint,
+} from '../../shared/models';
 
 export const deepSeekUrl = 'https://api.deepseek.com';
 
@@ -18,23 +22,11 @@ export class ModelFailure extends Error {
   }
 }
 
-export function normalizeEndpoint(raw: string) {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
+export function normalizeEndpoint(raw: string, allowRemoteHttp = false) {
+  const endpoint = parseModelEndpoint(raw);
+  if (!endpoint || (endpoint.remoteHttp && !allowRemoteHttp))
     throw new ModelFailure('invalid');
-  }
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (
-    (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
-    url.username ||
-    url.password ||
-    url.href.includes('?') ||
-    url.href.includes('#')
-  )
-    throw new ModelFailure('invalid');
-  return url.href.replace(/\/+$/, '');
+  return endpoint.baseUrl;
 }
 
 const listing = z.object({
@@ -83,9 +75,10 @@ export async function requestJson(
     request?: typeof fetch;
   },
 ) {
+  if (!compatible && !key) throw new ModelFailure('invalid');
   const response = await request(url, {
     headers: {
-      Authorization: `Bearer ${key}`,
+      ...(key && { Authorization: `Bearer ${key}` }),
       Accept: 'application/json',
       ...(accountId && { 'ChatGPT-Account-Id': accountId }),
     },
@@ -110,7 +103,7 @@ export async function discoverModels(
   request = fetch,
 ): Promise<CatalogEntry[]> {
   const body = await requestJson(
-    `${normalizeEndpoint(baseUrl)}/models`,
+    `${normalizeEndpoint(baseUrl, compatible)}/models`,
     key,
     signal,
     { compatible, request },

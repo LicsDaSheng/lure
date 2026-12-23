@@ -5,6 +5,7 @@ import type {
   ModelSnapshot,
   ModelUsage,
   OAuthCredential,
+  ProviderKind,
   RefreshState,
   SaveProvider,
 } from '../../shared/models';
@@ -16,7 +17,7 @@ import {
   normalizeEndpoint,
   validateCallback,
 } from './discovery';
-import type { ModelRepository } from './repository';
+import type { ModelRepository, StoredCredential } from './repository';
 import type { readUsage } from './usage';
 
 export type LoginInteraction = {
@@ -79,18 +80,35 @@ export class ModelService {
     if (!this.closed) this.deps.notify();
   }
 
+  private readCredential(kind: ProviderKind, stored: StoredCredential) {
+    if (stored.type === 'none') {
+      if (kind !== 'openai_compatible') throw new ModelFailure('invalid');
+      return '';
+    }
+    if ((stored.type === 'oauth') !== (kind === 'openai_codex'))
+      throw new ModelFailure('invalid');
+    try {
+      const value = this.deps.vault.open(stored.encrypted);
+      if (value) return value;
+    } catch {
+      // 损坏或无法解密的凭据不能回退成无密钥连接。
+    }
+    throw new ModelFailure('storage');
+  }
+
   snapshot(): ModelSnapshot {
     return {
       providers: this.repo.list().map((p) => {
         const stored = this.repo.credential(p.id);
         let credential: ModelSnapshot['providers'][number]['credential'] =
           'missing';
-        if (stored) {
+        if (stored?.type === 'none' && p.kind === 'openai_compatible') {
+          credential = 'none';
+        } else if (stored) {
           try {
-            const value = this.deps.vault.open(stored.encrypted);
+            const value = this.readCredential(p.kind, stored);
             if (stored.type === 'oauth')
               oauthCredential.parse(JSON.parse(value));
-            else if (!value) throw new ModelFailure('storage');
             credential = this.reauth.has(p.id)
               ? 'reauth'
               : stored.expires && stored.expires <= Date.now()
@@ -126,32 +144,41 @@ export class ModelService {
     const baseUrl =
       input.kind === 'deepseek'
         ? deepSeekUrl
-        : normalizeEndpoint(input.baseUrl);
+        : normalizeEndpoint(input.baseUrl, input.allowRemoteHttp);
+    if (input.apiKey) return { old, baseUrl, key: input.apiKey, replace: true };
     const stored = old && this.repo.credential(old.id);
-    if (!input.apiKey && (!stored || old?.baseUrl !== baseUrl))
-      throw new ModelFailure('invalid');
-    let key = input.apiKey;
-    if (!key && stored) {
-      try {
-        key = this.deps.vault.open(stored.encrypted);
-      } catch {
-        throw new ModelFailure('storage');
-      }
+    if (
+      input.kind === 'openai_compatible' &&
+      (input.apiKey === null || !old || stored?.type === 'none')
+    ) {
+      return {
+        old,
+        baseUrl,
+        key: '',
+        replace: stored?.type !== 'none' || old?.baseUrl !== baseUrl,
+      };
     }
-    if (!key) throw new ModelFailure('invalid');
-    return { old, baseUrl, key };
+    if (!stored || old?.baseUrl !== baseUrl) throw new ModelFailure('invalid');
+    return {
+      old,
+      baseUrl,
+      key: this.readCredential(input.kind, stored),
+      replace: false,
+    };
   }
 
   save(input: SaveProvider) {
-    const { old, baseUrl, key } = this.config(input);
+    const { old, baseUrl, key, replace } = this.config(input);
     const id = old?.id ?? crypto.randomUUID();
-    const credential = input.apiKey
-      ? {
-          type: 'api_key' as const,
-          encrypted: this.deps.vault.seal(key),
-          expires: null,
-        }
-      : undefined;
+    const credential = !replace
+      ? undefined
+      : key
+        ? {
+            type: 'api_key' as const,
+            encrypted: this.deps.vault.seal(key),
+            expires: null,
+          }
+        : { type: 'none' as const, encrypted: null, expires: null };
     this.repo.save(
       {
         id,
@@ -264,9 +291,8 @@ export class ModelService {
       stored = this.repo.credential(id);
     }
     if (!stored || this.reauth.has(id)) throw new ModelFailure('unavailable');
-    const secret = this.deps.vault.open(stored.encrypted);
+    const secret = this.readCredential(p.kind, stored);
     if (p.kind === 'openai_codex') {
-      if (stored.type !== 'oauth') throw new ModelFailure('invalid');
       const oauth = oauthCredential.parse(JSON.parse(secret));
       if (oauth.expires <= Date.now()) throw new ModelFailure('unavailable');
       return {
@@ -274,15 +300,17 @@ export class ModelService {
         accountId: oauth.accountId,
       };
     }
-    if (stored.type !== 'api_key' || !p.baseUrl || !secret)
-      throw new ModelFailure('invalid');
+    if (!p.baseUrl) throw new ModelFailure('invalid');
     return {
       provider: {
         id,
         kind: p.kind,
         key: secret,
+        // 兼容网关在保存前已确认该地址，刷新和对话沿用已保存的协议。
         baseUrl:
-          p.kind === 'deepseek' ? deepSeekUrl : normalizeEndpoint(p.baseUrl),
+          p.kind === 'deepseek'
+            ? deepSeekUrl
+            : normalizeEndpoint(p.baseUrl, true),
       },
     };
   }
@@ -326,12 +354,7 @@ export class ModelService {
     const work = async () => {
       let result: RefreshState = 'unavailable';
       try {
-        let value: string;
-        try {
-          value = this.deps.vault.open(stored.encrypted);
-        } catch {
-          throw new ModelFailure('storage');
-        }
+        const value = this.readCredential(p.kind, stored);
         let models: CatalogEntry[];
         let oauth: OAuthCredential | undefined;
         if (p.kind === 'openai_codex') {
@@ -342,7 +365,7 @@ export class ModelService {
           }
           models = await this.deps.codexList(controller.signal);
         } else {
-          if (!p.baseUrl || !value) throw new ModelFailure('storage');
+          if (!p.baseUrl) throw new ModelFailure('storage');
           models = await this.deps.discover(
             p.baseUrl,
             value,

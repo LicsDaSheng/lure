@@ -95,6 +95,10 @@
   border: none; border-radius: 0; border-top: 1px solid var(--divider);
   padding: 18px 0 0; gap: 10px; overflow-wrap: anywhere;
 }
+.model-form .model-confirm {
+  display: flex; align-items: flex-start; gap: 8px; color: var(--warning); cursor: pointer;
+}
+.model-confirm input[type="checkbox"] { width: auto; margin-top: 4px; accent-color: var(--primary); }
 .model-panel .model-list li { padding-block: 13px; }
 .model-panel .model-list p, .model-panel .model-card p { font-size: 13px; }
 .model-panel .model-list :is(h3, strong) { font-weight: 550; }

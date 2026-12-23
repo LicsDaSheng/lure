@@ -110,10 +110,14 @@ function chatModels(
   if (fastMode && !supportsFastMode(catalog, provider.kind, modelId))
     throw Error('不支持快速模式');
   const models = createModels();
+  const anonymous = provider.kind === 'openai_compatible' && !provider.key;
   const auth = {
     apiKey: {
       name: '本次请求',
-      resolve: async () => ({ auth: { apiKey: provider.key } }),
+      // 适配器要求非空值。占位值只在进程内使用，实际请求移除认证头。
+      resolve: async () => ({
+        auth: { apiKey: anonymous ? 'anonymous' : provider.key },
+      }),
     },
   };
   if (provider.kind === 'openai_codex') {
@@ -130,8 +134,18 @@ function chatModels(
     ? deepseek.getModels().find((m) => m.id === modelId)
     : undefined;
   const api = openAICompletionsApi();
-  const safeFetch: typeof fetch = (url, init) =>
-    fetch(url, { ...init, redirect: 'error' });
+  const safeFetch: typeof fetch = (url, init) => {
+    if (anonymous) {
+      const headers = new Headers(
+        init?.headers ?? (url instanceof Request ? url.headers : undefined),
+      );
+      headers.delete('Authorization');
+      headers.delete('api-key');
+      headers.delete('x-api-key');
+      init = { ...init, headers };
+    }
+    return fetch(url, { ...init, redirect: 'error' });
+  };
   models.setProvider(
     createProvider({
       id,

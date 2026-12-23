@@ -47,11 +47,38 @@ test('首次迁移、外键、路径去重、重开与主题保存', () => {
     );
     expect(
       reopened.prepare('select * from schema_migrations').all(),
-    ).toHaveLength(12);
+    ).toHaveLength(migrations.length);
   } finally {
     reopened.close();
   }
 });
+test('012 升级保留凭据密文、版本与过期时间，不自动连接已断开的网关', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrate(db, migrations.slice(0, 12));
+    db.exec(`
+      INSERT INTO model_providers(id,kind,name,base_url,created_at,updated_at) VALUES
+      ('gateway','openai_compatible','网关','https://gateway.example',1,1),
+      ('offline','openai_compatible','断开','https://offline.example',1,1),
+      ('codex','openai_codex','Codex',NULL,1,1);
+      INSERT INTO model_provider_credentials VALUES
+      ('gateway','api_key',X'00FF',5,NULL,3), ('codex','oauth',X'00FE',2,999,4);
+    `);
+    const rows = () =>
+      db
+        .prepare(
+          'SELECT * FROM model_provider_credentials ORDER BY provider_id',
+        )
+        .all();
+    const before = rows();
+    migrate(db);
+    expect(rows()).toEqual(before);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 test('迁移失败回滚', () => {
   const db = new DatabaseSync(join(temp(), 'rollback.sqlite'));
   try {
@@ -147,7 +174,9 @@ test('008 升级失败回滚，重开 011 默认启用全局检索，不从旧�
 test('不打开高版本的应用库', () => {
   const dir = temp();
   const db = openApp(dir);
-  db.exec('INSERT INTO schema_migrations VALUES(13,0)');
+  db.prepare('INSERT INTO schema_migrations VALUES(?,0)').run(
+    migrations.length + 1,
+  );
   db.close();
   expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });

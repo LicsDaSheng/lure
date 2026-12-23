@@ -1,10 +1,12 @@
 import { useId, useState } from 'react';
-import type {
-  LoginState,
-  ModelSnapshot,
-  ProviderKind,
-  RefreshState,
-  SaveProvider,
+import {
+  canUseProvider,
+  type LoginState,
+  type ModelSnapshot,
+  type ProviderKind,
+  parseModelEndpoint,
+  type RefreshState,
+  type SaveProvider,
 } from '../../../shared/models';
 import type { useModelSnapshot } from './useModelSnapshot';
 
@@ -24,7 +26,7 @@ const options: { kind: ProviderKind; title: string; description: string }[] = [
   {
     kind: 'openai_compatible',
     title: 'OpenAI 兼容模式',
-    description: '手动配置网关地址、API Key 和模型。',
+    description: '输入网关地址和模型 ID。仅在网关需要认证时填写 API Key。',
   },
 ];
 const refreshText: Record<RefreshState, string> = {
@@ -48,6 +50,7 @@ const loginText: Partial<Record<LoginState, string>> = {
 };
 const credentialText: Record<Provider['credential'], string> = {
   missing: '未连接',
+  none: '无密钥连接',
   saved: '凭据已保存',
   expired: '凭据已过期，等待续期或重新授权',
   unavailable: '无法读取凭据',
@@ -55,8 +58,7 @@ const credentialText: Record<Provider['credential'], string> = {
 };
 function message(error: unknown) {
   if (error instanceof Error) {
-    if (error.message === 'invalid')
-      return '请检查输入。更换网关地址时需要重新输入 API Key。';
+    if (error.message === 'invalid') return '请检查配置内容后重试。';
     if (error.message === 'busy') return '操作正在进行，请稍候。';
     if (error.message === 'storage')
       return '无法读取或安全保存凭据，请检查系统密钥存储。';
@@ -70,7 +72,10 @@ function ApiForm({ editor, onSaved }: { editor: Editor; onSaved: () => void }) {
   const compat = editor.kind === 'openai_compatible';
   const [name, setName] = useState(old?.name ?? '');
   const [url, setUrl] = useState(old?.baseUrl ?? '');
+  const endpoint = compat ? parseModelEndpoint(url) : undefined;
+  const [allowRemoteHttp, setAllowRemoteHttp] = useState(false);
   const [key, setKey] = useState('');
+  const [withoutKey, setWithoutKey] = useState(false);
   const [models, setModels] = useState(
     old?.models
       .filter((m) => m.manual)
@@ -79,15 +84,31 @@ function ApiForm({ editor, onSaved }: { editor: Editor; onSaved: () => void }) {
   );
   const [busy, setBusy] = useState<'test' | 'save'>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  function changeUrl(value: string) {
+    if (endpoint && endpoint.baseUrl !== parseModelEndpoint(value)?.baseUrl)
+      setKey('');
+    setUrl(value);
+    setWithoutKey(false);
+    setAllowRemoteHttp(false);
+    setNotice(undefined);
+  }
   async function act(type: 'test' | 'save') {
     if (busy) return;
+    if (compat && !endpoint) {
+      setNotice({
+        text: '请输入有效的 HTTP 或 HTTPS 地址，不含账号、密码、查询参数或片段。',
+        error: true,
+      });
+      return;
+    }
     const params: SaveProvider = compat
       ? {
           kind: 'openai_compatible',
           ...(old && { id: old.id }),
           name,
           baseUrl: url,
-          apiKey: key,
+          ...(allowRemoteHttp && { allowRemoteHttp }),
+          apiKey: withoutKey ? null : key,
           modelIds: [
             ...new Set(
               models
@@ -123,10 +144,12 @@ function ApiForm({ editor, onSaved }: { editor: Editor; onSaved: () => void }) {
       setBusy(undefined);
     }
   }
+  const canKeepKey =
+    old?.credential === 'saved' &&
+    (!compat || endpoint?.baseUrl === old.baseUrl);
+  const canSwitchToKeyless = compat && !!old && old.credential !== 'none';
   const keyRequired =
-    !old ||
-    !['saved', 'expired'].includes(old.credential) ||
-    (compat && url.trim().replace(/\/+$/, '') !== old.baseUrl);
+    !canKeepKey && !withoutKey && (!compat || canSwitchToKeyless);
   return (
     <form
       className="model-form"
@@ -151,15 +174,26 @@ function ApiForm({ editor, onSaved }: { editor: Editor; onSaved: () => void }) {
             id={`${field}-url`}
             type="url"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => changeUrl(e.target.value)}
+            disabled={!!busy}
             required
             maxLength={2048}
             placeholder="https://gateway.example.com/v1"
           />
-          <p>
-            远程地址需使用 HTTPS；仅本机回环地址可使用 HTTP。请求会将 API Key
-            发送给此地址。
-          </p>
+          {endpoint?.remoteHttp ? (
+            <label className="model-confirm">
+              <input
+                type="checkbox"
+                required
+                disabled={!!busy}
+                checked={allowRemoteHttp}
+                onChange={(e) => setAllowRemoteHttp(e.target.checked)}
+              />
+              我了解 HTTP 会明文传输对话内容和密钥（如有），仍允许连接此网关。
+            </label>
+          ) : (
+            <p>支持 HTTPS 和 HTTP。为保护对话内容和密钥，建议使用 HTTPS。</p>
+          )}
         </>
       )}
       <label htmlFor={`${field}-key`}>API Key</label>
@@ -169,11 +203,36 @@ function ApiForm({ editor, onSaved }: { editor: Editor; onSaved: () => void }) {
         autoComplete="off"
         spellCheck={false}
         required={keyRequired}
+        disabled={!!busy || withoutKey}
         maxLength={4096}
         value={key}
-        onChange={(e) => setKey(e.target.value)}
-        placeholder={keyRequired ? '输入 API Key' : '已保存，留空保持不变'}
+        onChange={(e) => {
+          setKey(e.target.value);
+          setNotice(undefined);
+        }}
+        placeholder={
+          keyRequired
+            ? '输入 API Key'
+            : canKeepKey && !withoutKey
+              ? '已保存，留空保持不变'
+              : '可选，无需认证时留空'
+        }
       />
+      {canSwitchToKeyless && (
+        <label className="model-confirm">
+          <input
+            type="checkbox"
+            disabled={!!busy}
+            checked={withoutKey}
+            onChange={(e) => {
+              setWithoutKey(e.target.checked);
+              setKey('');
+              setNotice(undefined);
+            }}
+          />
+          无密钥连接{old.credential !== 'missing' && '（保存后移除原密钥）'}
+        </label>
+      )}
       {compat && (
         <>
           <label htmlFor={`${field}-models`}>模型 ID（每行一个）</label>
@@ -311,9 +370,11 @@ function CodexForm({
 function ProviderCard({
   provider: p,
   edit,
+  onDisconnected,
 }: {
   provider: Provider;
   edit: () => void;
+  onDisconnected: () => void;
 }) {
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<'disconnect' | 'remove'>();
@@ -349,12 +410,7 @@ function ProviderCard({
         <button
           className="model-button"
           type="button"
-          disabled={
-            busy ||
-            !p.enabled ||
-            !['saved', 'expired'].includes(p.credential) ||
-            p.refresh === 'refreshing'
-          }
+          disabled={busy || !canUseProvider(p) || p.refresh === 'refreshing'}
           onClick={() => void act(() => window.lure.models.refresh(p.id))}
         >
           刷新模型
@@ -393,16 +449,17 @@ function ProviderCard({
           <p>
             {confirm === 'remove'
               ? '删除此配置及模型目录？'
-              : '移除本机凭据？模型目录将保留。'}
+              : '断开连接并移除本机凭据（如有）？模型目录将保留。'}
           </p>
           <button
             className="model-button model-danger"
             type="button"
             disabled={busy}
             onClick={() =>
-              void act(() =>
-                window.lure.models.disconnect(p.id, confirm === 'remove'),
-              )
+              void act(async () => {
+                await window.lure.models.disconnect(p.id, confirm === 'remove');
+                onDisconnected();
+              })
             }
           >
             确认
@@ -474,6 +531,9 @@ export function ModelManagement({
 }: ReturnType<typeof useModelSnapshot>) {
   const [editor, setEditor] = useState<Editor>();
   const empty = data?.providers.length === 0;
+  const hasGateway = data?.providers.some(
+    (p) => p.kind === 'openai_compatible',
+  );
   const selected =
     editor ?? (empty ? { kind: 'openai_codex' as const } : undefined);
   function select(kind: ProviderKind) {
@@ -515,10 +575,15 @@ export function ModelManagement({
                 key={item.kind}
                 className="model-button"
                 type="button"
-                aria-pressed={selected?.kind === item.kind}
+                aria-pressed={
+                  selected?.kind === item.kind &&
+                  !(item.kind === 'openai_compatible' && selected.provider)
+                }
                 onClick={() => select(item.kind)}
               >
-                {item.title}
+                {item.kind === 'openai_compatible' && hasGateway
+                  ? '新增 OpenAI 兼容网关'
+                  : item.title}
               </button>
             ))}
           </fieldset>
@@ -553,6 +618,11 @@ export function ModelManagement({
               key={provider.id}
               provider={provider}
               edit={() => setEditor({ kind: provider.kind, provider })}
+              onDisconnected={() =>
+                setEditor((current) =>
+                  current?.provider?.id === provider.id ? undefined : current,
+                )
+              }
             />
           ))}
         </>

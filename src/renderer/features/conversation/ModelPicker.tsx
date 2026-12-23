@@ -16,7 +16,7 @@ import {
   type Thinking,
   type ThinkingCatalog,
 } from '../../../shared/chat';
-import type { ModelSnapshot } from '../../../shared/models';
+import { canUseProvider, type ModelSnapshot } from '../../../shared/models';
 
 const labels: Record<Thinking, string> = {
   off: '关闭',
@@ -33,11 +33,7 @@ export function modelGroups(
   catalog?: ThinkingCatalog,
 ) {
   return (snapshot?.providers ?? []).flatMap((provider) => {
-    if (
-      !provider.enabled ||
-      !['saved', 'expired'].includes(provider.credential)
-    )
-      return [];
+    if (!canUseProvider(provider)) return [];
     const models = provider.models
       .filter((m) => m.enabled && (m.manual || !m.missing))
       .map((m) => ({

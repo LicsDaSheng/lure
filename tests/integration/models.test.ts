@@ -28,7 +28,17 @@ function setup(path = temp()) {
     openBrowser: vi.fn(),
     notify: vi.fn(),
   });
-  return { db, repo, service, fetchModels, usage, codexList, login, path };
+  return {
+    db,
+    repo,
+    service,
+    fetchModels,
+    usage,
+    codexList,
+    login,
+    path,
+    vault,
+  };
 }
 const compatible = {
   kind: 'openai_compatible',
@@ -83,7 +93,7 @@ test('兼容配置安全落库，重启读取缓存，刷新失败保留模型',
   ).toEqual(['local', 'remote']);
   expect(JSON.stringify(first.service.snapshot())).not.toContain('fixture-key');
   const stored = first.repo.credential(id);
-  if (!stored) throw Error('凭据未保存');
+  if (!stored?.encrypted) throw Error('凭据未保存');
   expect(Buffer.from(stored.encrypted).toString()).not.toContain('fixture-key');
   first.db.close();
   const second = setup(first.path);
@@ -132,6 +142,151 @@ test('Codex 密文提交后才同步目录，取消的迟到授权不写入数�
         { id: 'sdk-model', source: 'sdk' },
       ]),
     );
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('远程 HTTP 需确认，两个兼容网关的同名模型分别使用各自的地址和密钥', async () => {
+  const { db, service, fetchModels } = setup();
+  const gateway = { ...compatible, modelIds: ['local'] };
+  const http = {
+    ...gateway,
+    name: 'HTTP 网关',
+    baseUrl: 'http://gateway.example/v1/',
+    apiKey: 'http-key',
+  };
+  try {
+    fetchModels.mockResolvedValue([]);
+    await expect(service.test(http)).rejects.toThrow('invalid');
+    expect(() => service.save(http)).toThrow('invalid');
+    expect(fetchModels).not.toHaveBeenCalled();
+    expect(service.snapshot().providers).toHaveLength(0);
+
+    const httpsId = service.save(gateway);
+    await service.refresh(httpsId);
+    const confirmed = { ...http, allowRemoteHttp: true };
+    const downgrade = { ...confirmed, id: httpsId, apiKey: '' };
+    await expect(service.test(downgrade)).rejects.toThrow('invalid');
+    expect(() => service.save(downgrade)).toThrow('invalid');
+    await expect(service.test(confirmed)).resolves.toBe('ready');
+    const httpId = service.save(confirmed);
+    await service.refresh(httpId);
+    expect(fetchModels).toHaveBeenLastCalledWith(
+      'http://gateway.example/v1',
+      'http-key',
+      true,
+      expect.any(AbortSignal),
+    );
+    expect(service.snapshot().providers).toHaveLength(2);
+    await expect(service.forChat(httpsId, 'local')).resolves.toMatchObject({
+      baseUrl: 'https://gateway.example/v1',
+      key: 'fixture-key',
+    });
+    await expect(service.forChat(httpId, 'local')).resolves.toMatchObject({
+      baseUrl: 'http://gateway.example/v1',
+      key: 'http-key',
+    });
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('兼容网关可以无密钥测试、保存、重启和对话，断开后不再连接', async () => {
+  const input = {
+    kind: 'openai_compatible' as const,
+    name: '无密钥网关',
+    baseUrl: 'http://gateway.example:9400/openai/v1',
+    allowRemoteHttp: true,
+    modelIds: ['local'],
+  };
+  const first = setup();
+  const seal = vi.spyOn(first.vault, 'seal');
+  const open = vi.spyOn(first.vault, 'open');
+  first.fetchModels.mockResolvedValue([]);
+  let id: string;
+  try {
+    await expect(first.service.test(input)).resolves.toBe('ready');
+    id = first.service.save({ ...input, apiKey: '' });
+    await first.service.refresh(id);
+    expect(first.repo.credential(id)).toMatchObject({
+      type: 'none',
+      encrypted: null,
+    });
+    expect(seal).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    first.service.close();
+    first.db.close();
+  }
+  const { db, service, fetchModels } = setup(first.path);
+  try {
+    fetchModels.mockResolvedValue([]);
+    await service.startup();
+    expect(fetchModels).toHaveBeenCalledWith(
+      input.baseUrl,
+      '',
+      true,
+      expect.any(AbortSignal),
+    );
+    expect(service.snapshot().providers[0]).toMatchObject({
+      credential: 'none',
+      refresh: 'ready',
+    });
+    await expect(service.forChat(id, 'local')).resolves.toMatchObject({
+      baseUrl: input.baseUrl,
+      key: '',
+    });
+    service.disconnect(id);
+    await service.refresh(id);
+    expect(fetchModels).toHaveBeenCalledOnce();
+    expect(service.snapshot().providers[0]?.credential).toBe('missing');
+    await expect(service.forChat(id, 'local')).rejects.toThrow('unavailable');
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('兼容网关编辑留空保留原密钥，显式切换才移除，官方服务仍需认证', async () => {
+  const { db, service, fetchModels, repo } = setup();
+  try {
+    fetchModels.mockResolvedValue([]);
+    expect(() => service.save({ kind: 'deepseek', apiKey: '' })).toThrow(
+      'invalid',
+    );
+    const id = service.save({ ...compatible, modelIds: ['local'] });
+    await service.refresh(id);
+    const edit = { ...compatible, id, modelIds: ['local'], apiKey: '' };
+    service.save(edit);
+    await expect(service.forChat(id, 'local')).resolves.toMatchObject({
+      key: compatible.apiKey,
+    });
+    const anonymous = { ...edit, apiKey: null };
+    await service.test(anonymous);
+    expect(fetchModels).toHaveBeenLastCalledWith(
+      'https://gateway.example/v1',
+      '',
+      true,
+      expect.any(AbortSignal),
+    );
+    expect(repo.credential(id)?.type).toBe('api_key');
+    service.save(anonymous);
+    expect(repo.credential(id)?.encrypted).toBeNull();
+    await expect(service.forChat(id, 'local')).resolves.toMatchObject({
+      key: '',
+    });
+    service.save({ ...edit, apiKey: 'new-key' });
+    await expect(service.forChat(id, 'local')).resolves.toMatchObject({
+      key: 'new-key',
+    });
+    service.disconnect(id);
+    expect(() => service.save(edit)).toThrow('invalid');
+    await expect(service.test(edit)).rejects.toThrow('invalid');
+    service.save(anonymous);
+    expect(service.snapshot().providers[0]?.credential).toBe('none');
   } finally {
     service.close();
     db.close();
@@ -315,7 +470,9 @@ test('过期 Codex 凭据单次续期并更新密文版本，目录仍来自 SDK
     );
     const stored = repo.credential(id);
     expect(stored).toMatchObject({ version: 2, expires: next.expires });
-    expect(stored && JSON.parse(vault.open(stored.encrypted))).toEqual(next);
+    expect(
+      stored?.encrypted && JSON.parse(vault.open(stored.encrypted)),
+    ).toEqual(next);
     expect(service.snapshot().providers[0]).toMatchObject({
       credential: 'saved',
       models: [{ id: 'sdk-entry', source: 'sdk' }],
