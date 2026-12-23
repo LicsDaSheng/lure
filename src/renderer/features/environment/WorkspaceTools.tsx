@@ -22,7 +22,7 @@ export type Scope = {
 type Entries = NonNullable<EnvironmentResult['entries']>;
 const views = [
   { id: 'terminal', title: '工作区终端', Icon: SquareTerminal },
-  { id: 'services', title: 'MCP 与端口转发', Icon: Cable },
+  { id: 'ports', title: '端口转发', Icon: Cable },
 ] as const;
 
 function useFileSearch(scope: Scope, query: string) {
@@ -60,36 +60,25 @@ function useFileSearch(scope: Scope, query: string) {
   };
 }
 
-function Services({ scope, remote }: { scope: Scope; remote: boolean }) {
-  const [argv, setArgv] = useState('');
+function PortForwarding({ scope }: { scope: Scope }) {
   const [port, setPort] = useState('');
   const [forwards, setForwards] = useState<EnvironmentResult['forwards']>();
   const [message, setMessage] = useState('');
   const call = window.lure.environment;
-  const projectId = scope.projectId;
   useEffect(() => {
     let active = true;
-    void call({ action: 'program', projectId }).then(
+    void call({ ...scope, action: 'forwards' }).then(
       (r) => {
-        if (active && r.argv) setArgv(JSON.stringify(r.argv));
+        if (active) setForwards(r.forwards);
       },
       () => {
-        if (active) setMessage('配置读取失败');
+        if (active) setMessage('端口读取失败');
       },
     );
-    if (remote)
-      void call({ ...scope, action: 'forwards' }).then(
-        (r) => {
-          if (active) setForwards(r.forwards);
-        },
-        () => {
-          if (active) setMessage('端口读取失败');
-        },
-      );
     return () => {
       active = false;
     };
-  }, [scope, projectId, call, remote]);
+  }, [scope, call]);
   async function forward(handle?: string) {
     try {
       const result = await call(
@@ -107,80 +96,39 @@ function Services({ scope, remote }: { scope: Scope; remote: boolean }) {
   return (
     <fieldset>
       <form
-        onSubmit={async (e) => {
+        className="env-port"
+        onSubmit={(e) => {
           e.preventDefault();
-          try {
-            const value: string[] | null = argv.trim()
-              ? JSON.parse(argv)
-              : null;
-            const saved = await call({ action: 'mcp', projectId, argv: value });
-            setArgv(saved.argv ? JSON.stringify(saved.argv) : '');
-            setMessage(
-              saved.cancelled
-                ? '已取消，配置未更改。'
-                : saved.argv
-                  ? '已保存，下一次运行生效。'
-                  : value
-                    ? '未启用服务。'
-                    : 'MCP 已停用。',
-            );
-          } catch {
-            setMessage('保存失败。请填写命令及参数的 JSON 字符串数组。');
-          }
+          void forward();
         }}
       >
         <label>
-          项目 MCP 服务 · 标准输入输出
-          <textarea
-            rows={3}
-            placeholder={'["node", "server.js"]'}
-            value={argv}
-            onChange={(e) => setArgv(e.target.value)}
+          远程回环端口
+          <input
+            type="number"
+            min={1}
+            max={65535}
+            required
+            value={port}
+            onChange={(e) => setPort(e.target.value)}
+            placeholder="3000"
           />
         </label>
-        <p>
-          在项目所在机器启动，留空保存以停用。参数保存在本机，请勿填写密码或令牌。
-        </p>
         <button type="submit" className="env-primary">
-          保存 MCP 配置
+          转发到本机
         </button>
       </form>
-      {remote && (
-        <>
-          <form
-            className="env-port"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void forward();
-            }}
-          >
-            <label>
-              远程回环端口
-              <input
-                type="number"
-                min={1}
-                max={65535}
-                required
-                value={port}
-                onChange={(e) => setPort(e.target.value)}
-                placeholder="3000"
-              />
-            </label>
-            <button type="submit">转发到本机</button>
-          </form>
-          <p>仅监听本机 127.0.0.1，访问时建立 SSH 隧道，退出 Lure 时停止。</p>
-          {forwards?.map((f) => (
-            <div className="env-actions" key={f.handle}>
-              <code>
-                127.0.0.1:{f.local} → 远程 :{f.port}
-              </code>
-              <button type="button" onClick={() => void forward(f.handle)}>
-                停止转发
-              </button>
-            </div>
-          ))}
-        </>
-      )}
+      <p>仅监听本机 127.0.0.1，访问时建立 SSH 隧道，退出 Lure 时停止。</p>
+      {forwards?.map((f) => (
+        <div className="env-actions" key={f.handle}>
+          <code>
+            127.0.0.1:{f.local} → 远程 :{f.port}
+          </code>
+          <button type="button" onClick={() => void forward(f.handle)}>
+            停止转发
+          </button>
+        </div>
+      ))}
       {message && <p role="status">{message}</p>}
     </fieldset>
   );
@@ -272,7 +220,9 @@ export function WorkspaceTools({
   draft: string;
   change: (text: string) => void;
 }) {
-  const [view, setView] = useState<(typeof views)[number]>();
+  const [viewId, setViewId] = useState<(typeof views)[number]['id']>();
+  const tools = views.filter(({ id }) => id !== 'ports' || project.machine);
+  const view = tools.find(({ id }) => id === viewId);
   const [hidden, hide] = useState<string>();
   const workspaceId =
     !sessionId && workspace?.kind === 'existing' ? workspace.id : undefined;
@@ -292,7 +242,7 @@ export function WorkspaceTools({
   }
   return (
     <>
-      {views.map((tool) => (
+      {tools.map((tool) => (
         <button
           key={tool.id}
           type="button"
@@ -300,7 +250,7 @@ export function WorkspaceTools({
           disabled={sessionId === undefined || pending}
           title={pending ? '发送第一条消息后可用' : tool.title}
           aria-label={tool.title}
-          onClick={() => setView(tool)}
+          onClick={() => setViewId(tool.id)}
         >
           <tool.Icon size={15} />
         </button>
@@ -308,7 +258,7 @@ export function WorkspaceTools({
       {view && (
         <Panel
           title={`${view.title} · ${project.machine?.name ?? '本机'} / ${project.name}`}
-          close={() => setView(undefined)}
+          close={() => setViewId(undefined)}
           wide={view.id === 'terminal'}
         >
           {view.id === 'terminal' ? (
@@ -316,7 +266,7 @@ export function WorkspaceTools({
               <Terminal scope={scope} />
             </Suspense>
           ) : (
-            <Services scope={scope} remote={!!project.machine} />
+            <PortForwarding scope={scope} />
           )}
         </Panel>
       )}
