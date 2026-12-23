@@ -73,6 +73,7 @@ export type Layout = {
   running: boolean;
   stopping?: boolean;
   action?: ActiveRun['action'];
+  retry?: ActiveRun['retry'];
 };
 const idle: Layout = { turns: [], executing: false, running: false };
 const empty: Message[] = [];
@@ -134,6 +135,7 @@ export class ConversationModel {
       previous?.action !== run?.action ||
       previous?.stopping !== run?.stopping ||
       previous?.mainIdle !== run?.mainIdle ||
+      previous?.retry !== run?.retry ||
       !!previous?.partial !== !!run?.partial ||
       previous?.thought?.id !== run?.thought?.id ||
       previous?.thought?.streaming !== run?.thought?.streaming;
@@ -215,6 +217,7 @@ export class ConversationModel {
           running: !!run && !run.mainIdle,
           stopping: run?.stopping,
           action: run?.action,
+          retry: run?.stopping || run?.mainIdle ? undefined : run?.retry,
           thinking:
             !run?.stopping && run?.thought?.streaming
               ? run.thought.id

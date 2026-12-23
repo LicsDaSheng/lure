@@ -580,7 +580,13 @@ it('侧栏精简列表保留选中和运行中的对话，搜索含折叠项且�
       title: `修复 ${i}`,
       updated: now - i * 60000,
     })),
-    { id: 'job', projectId: 'a', title: '运行测试', activity: 'running' },
+    {
+      id: 'job',
+      projectId: 'a',
+      title: '运行测试',
+      activity: 'running',
+      retrying: true,
+    },
     { id: 'other', projectId: 'b', title: 'Deploy', activity: 'recovery' },
   ]);
   const click = (name: string) =>
@@ -615,6 +621,7 @@ it('侧栏精简列表保留选中和运行中的对话，搜索含折叠项且�
   click('排序与筛选');
   fireEvent.click(sidebar.getByLabelText('仅运行中'));
   expect(sidebar.getByText('运行测试')).toBeDefined();
+  expect(sidebar.getByRole('img', { name: '模型重试中' })).toBeDefined();
   expect(sidebar.queryByText('修复 0')).toBeNull();
   expect(sidebar.queryByText('项目乙')).toBeNull();
   expect(history).toHaveBeenCalledOnce();

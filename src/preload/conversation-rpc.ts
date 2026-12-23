@@ -43,6 +43,7 @@ function delta(value: unknown, previous: unknown): ChatUpdate {
   )
     return chatEvent.parse(value);
   if (next.thought === before.thought) delete next.thought;
+  if (next.retry === before.retry) delete next.retry;
   if (next.agents === before.agents) delete next.agents;
   if (next.queued === before.queued) delete next.queued;
   if (next.context === before.context) delete next.context;

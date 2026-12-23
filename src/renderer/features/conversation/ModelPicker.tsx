@@ -3,7 +3,6 @@ import { Check, ChevronDown, ChevronRight, Zap } from 'lucide-react';
 import {
   type CSSProperties,
   type KeyboardEvent,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -82,14 +81,15 @@ type PickerProps = {
 };
 
 export function ModelPicker({
+  id,
   disabled,
   selected,
   ...props
 }: PickerProps & {
+  id: string;
   disabled: boolean;
   selected?: Model;
 }) {
-  const id = useId();
   const [open, setOpen] = useState(false);
   const { choice, groups } = props;
   const rows = useMemo(() => panelRows(groups), [groups]);

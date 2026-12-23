@@ -18,6 +18,7 @@ import { usePagedContent } from '../../../../plugins/tools/use-tool-content';
 import { ToolCard } from '../../../../plugins/tools/web';
 import { MessageImages } from './ChatImages';
 import type { ConversationModel } from './conversation-model';
+import { RetryLine } from './ModelRetry';
 import { progressFor } from './progress';
 import { type TraceControls, TracePanel } from './TracePanel';
 import { type TraceEntry, traceEntries, traceLabels } from './trace-model';
@@ -25,6 +26,7 @@ import { useSlices } from './useSlices';
 
 export type TraceProps = {
   model: ConversationModel;
+  modelFailure?: string;
   loadDetail: LoadToolDetail;
   older?: { label: string; loading: boolean; load: () => void };
 };
@@ -74,6 +76,9 @@ const TraceRow = memo(function TraceRow({
           <span>{traceLabels[kind]}</span>
         </span>
         <span className="trace-text">
+          {entry.retries && (
+            <span className="trace-retries">重试 {entry.retries} 次 · </span>
+          )}
           {text}
           {entry.imageCount && ` · ${entry.imageCount} 张图片`}
         </span>
@@ -160,6 +165,7 @@ function TraceDetail({
         {tool && <code>{tool.name}</code>}
         {turn && <span>第 {turn} 轮</span>}
         {call && <span>调用 {call}</span>}
+        {entry.retries && <span>自动重试 {entry.retries} 次</span>}
         {subcall && <span>子调用 {subcall}</span>}
         {!tool && durationMs !== undefined && (
           <span>{duration(durationMs)}</span>
@@ -197,6 +203,7 @@ function TraceDetail({
 
 export function TraceView({
   model,
+  modelFailure,
   loadDetail,
   older,
   openFile,
@@ -272,14 +279,23 @@ export function TraceView({
           />
         ))}
         {!entries.length && <p className="trace-empty">暂无轨迹记录</p>}
-        {layout.running && (
-          <p className="trace-live" role="status">
-            {layout.executing
-              ? '正在执行工具…'
-              : layout.thinking
-                ? '正在思考…'
-                : progress.label}
+        {modelFailure && (
+          <p className="trace-live" role="alert">
+            {modelFailure}
           </p>
+        )}
+        {layout.retry ? (
+          <RetryLine retry={layout.retry} />
+        ) : (
+          layout.running && (
+            <p className="trace-live" role="status">
+              {layout.executing
+                ? '正在执行工具…'
+                : layout.thinking
+                  ? '正在思考…'
+                  : progress.label}
+            </p>
+          )
         )}
       </section>
       {detail && (

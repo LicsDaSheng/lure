@@ -249,6 +249,15 @@
 .trace-detail-content > .picture-grid {
   margin-bottom: 12px;
 }
+.trace-retries {
+  color: var(--warning);
+}
+.trace-list .chat-model-retry {
+  position: sticky;
+  bottom: 0;
+  margin: 8px 14px;
+  background: color-mix(in srgb, var(--warning) 7%, var(--content));
+}
 .trace-empty,
 .trace-live {
   padding: 22px;

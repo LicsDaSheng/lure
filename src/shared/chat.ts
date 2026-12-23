@@ -139,6 +139,7 @@ export const sessionList = z.array(
     title: z.string(),
     updated: z.int().min(0).max(8_640_000_000_000_000).optional(),
     activity: z.enum(['running', 'failed', 'recovery', 'completed']).optional(),
+    retrying: z.boolean().optional(),
     workspaceId: z.uuid().optional(),
     worktreePath: z.string().min(1).optional(),
   }),
@@ -199,9 +200,28 @@ export const queueInput = z.strictObject({
   operation: queueOperation.or(agentControl),
 });
 export type QueueInput = z.infer<typeof queueInput>;
+// 错误正文可能含网关地址、请求内容和凭据，跨进程只传分类。
+const modelError = z.enum([
+  'network',
+  'timeout',
+  'rate_limit',
+  'service',
+  'auth',
+  'quota',
+]);
+export type ModelError = z.infer<typeof modelError>;
+const modelRetry = z.strictObject({
+  phase: z.enum(['waiting', 'retrying']),
+  attempt: z.int().positive(),
+  maxRetries: z.int().positive(),
+  retryAt: z.int().nonnegative().optional(),
+  reason: modelError.optional(),
+});
+export type ModelRetry = z.infer<typeof modelRetry>;
 // 每次模型回复只在首条正文或工具记录上标注一次。快照只传分区大小和历史引用。
 const modelCall = z.strictObject({
   modelId: z.string(),
+  retries: z.int().positive().optional(),
   durationMs: z.number().optional(),
   prompt: z
     .strictObject({
@@ -291,7 +311,8 @@ export const chatProgress = z.strictObject({
   mainIdle: z.boolean().optional(),
   partial: z.string(),
   context: contextUsage.optional(),
-  // 增量帧省略表示不变，null 清除当前思考（提交后由 records 接替）。
+  // 增量帧省略表示不变，null 清除当前重试或思考（提交后由 records 接替）。
+  retry: modelRetry.nullish(),
   thought: thoughtRecord.extend({ streaming: z.boolean() }).nullish(),
   records: z.array(chatMessage).optional(),
   queued: z.array(queuedMessage).optional(),
@@ -361,6 +382,8 @@ export const chatSnapshot = chatPage.extend({
     ])
     .optional(),
   continueId,
+  modelError: modelError.optional(),
+  retries: z.int().positive().optional(),
   turns: z.int().positive().optional(),
   recoveryId: z.string().min(1).max(256).optional(),
 });
