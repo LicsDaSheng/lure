@@ -99,6 +99,10 @@ test('沙箱、离线 Agent、主题与对话详细程度持久化、正常退�
         },
       );
       const workspace = page.getByRole('main');
+      const version = await app.evaluate(({ app }) => app.getVersion());
+      const label = workspace.getByText(`v${version}`, { exact: true });
+      await expect(label).toBeVisible();
+      await expectColor(label, 'color', '--subtle-foreground');
       await expectColor(workspace, 'background-color', '--sidebar');
       await expectColor(workspace, 'color', '--foreground');
       await expectColor(

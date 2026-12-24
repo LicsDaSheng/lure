@@ -413,7 +413,10 @@ export interface Bridge {
     levels(): Promise<ThinkingCatalog>;
     subscribe(fn: (frame: ChatUpdate) => void): () => void;
   };
-  system: { health(): Promise<z.infer<typeof health>> };
+  system: {
+    readonly version?: string;
+    health(): Promise<z.infer<typeof health>>;
+  };
   proxy: {
     get(): Promise<ProxySettings>;
     update(params: ProxySettings): Promise<ProxySettings>;

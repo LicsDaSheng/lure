@@ -42,6 +42,7 @@
 .workspace-projects-header { padding: 0 12px 14px; }
 .workspace-projects-header::before { content: ''; display: block; height: 46px; margin-inline: -12px 34px; app-region: drag; }
 .workspace-brand { height: 46px; padding-left: 2px; gap: 6px; font-size: 22px; font-weight: 650; letter-spacing: -.6px; color: var(--heading); }
+.workspace-brand small { margin-inline-start: 6px; font-size: 12px; font-weight: 500; letter-spacing: normal; color: var(--subtle-foreground); }
 .workspace-projects-heading button, .workspace-project-action, .sidebar-search button {
   width: 29px; justify-content: center; color: var(--muted-foreground);
 }

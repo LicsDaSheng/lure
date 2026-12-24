@@ -58,6 +58,7 @@ export function ProjectSidebar({
   openKnowledge: () => void;
   openSession: (id: string, sessionId: string | null) => void;
 }) {
+  const { version } = window.lure.system;
   const active = useStore(
     tabs.store,
     (state) => current && state[current.id]?.active,
@@ -141,7 +142,7 @@ export function ProjectSidebar({
         <header className="workspace-projects-header">
           <div className="workspace-brand">
             <img src={logo} alt="" width={34} height={34} />
-            <span>Lure</span>
+            <span>Lure{version && <small>v{version}</small>}</span>
           </div>
           <button
             type="button"

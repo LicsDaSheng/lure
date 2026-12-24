@@ -6,6 +6,7 @@ import { temp } from '../fixtures/temp';
 it('窗口重开、禁止导航、退出时先关闭子进程再退出应用', async () => {
   const app = Object.assign(new EventEmitter(), {
     requestSingleInstanceLock: () => true,
+    getVersion: () => '1.2.3',
     whenReady: () => Promise.resolve(),
     quit: vi.fn(),
     exit: vi.fn(),

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { BrowserWindow } from 'electron';
+import { app, BrowserWindow } from 'electron';
+import { versionArgument } from '../../shared/constants';
 export function createWindow(url: string) {
   const win = new BrowserWindow({
     ...(process.platform === 'darwin' && {
@@ -13,6 +14,7 @@ export function createWindow(url: string) {
     show: false,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
+      additionalArguments: [`${versionArgument}${app.getVersion()}`],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,

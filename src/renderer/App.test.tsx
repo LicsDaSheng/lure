@@ -105,7 +105,7 @@ const modelBridge = (providers = disconnected): Bridge['models'] => ({
   subscribe: () => () => {},
 });
 
-it('进程离线仍可切换主题，卸载释放监听', async () => {
+it('进程离线仍显示应用版本、可切换主题，卸载释放监听', async () => {
   const off = vi.fn();
   window.lure = {
     files: fileBridge(),
@@ -117,6 +117,7 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
     models: modelBridge(),
     settings: settingsBridge(),
     system: {
+      version: '1.2.3',
       health: async () => {
         throw Error();
       },
@@ -125,6 +126,7 @@ it('进程离线仍可切换主题，卸载释放监听', async () => {
   };
   const view = render(<App />);
   await screen.findByText('连接中断');
+  expect(within(screen.getByText('Lure')).getByText('v1.2.3')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: '设置' }));
   await screen.findByRole('heading', { name: '通用设置' });
   fireEvent.click(screen.getByRole('switch', { name: '深色模式' }));

@@ -5,6 +5,7 @@ import {
   fileEvents,
   libraryEvents,
   modelEvents,
+  versionArgument,
 } from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
 import { environmentResult } from '../shared/environment';
@@ -112,7 +113,12 @@ const api: Bridge = {
     run: async (params) =>
       libraryPage.parse(await invoke('library.run', params)),
   },
-  system: { health: async () => health.parse(await invoke('system.health')) },
+  system: {
+    version: process.argv
+      .findLast((arg) => arg.startsWith(versionArgument))
+      ?.slice(versionArgument.length),
+    health: async () => health.parse(await invoke('system.health')),
+  },
   proxy: {
     get: async () => proxySettings.parse(await invoke('proxy.get')),
     update: async (params) =>
