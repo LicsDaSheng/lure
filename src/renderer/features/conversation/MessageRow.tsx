@@ -1,9 +1,9 @@
-import { memo, useState, useSyncExternalStore } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 import { Markdown } from '../../../../plugins/markdown/web';
-import { AgentLink } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
+import { useExpansion } from '../../../../plugins/tools/expansion';
 import { ToolCard, ToolResult } from '../../../../plugins/tools/web';
-import { SaveAnswer } from '../library/Library';
+import { AgentMessage, AnswerActions } from './AgentReplies';
 import { MessageImages } from './ChatImages';
 import type { Row } from './conversation-model';
 import { thoughtIcon } from './progress';
@@ -18,7 +18,7 @@ function Summary({
   reason: 'threshold' | 'overflow' | 'manual';
   text: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExpansion(`compaction:${id}`, false);
   const label = {
     manual: '已手动压缩上下文',
     threshold: '已自动压缩上下文',
@@ -57,12 +57,6 @@ export const MessageRow = memo(function MessageRow({
   const message = useSyncExternalStore(row.content.subscribe, row.content.read);
   if (message.role === 'compaction') return <Summary {...message} />;
   if (message.role === 'tool') {
-    if (message.agent && !result)
-      return (
-        <article data-message-id={message.id}>
-          <AgentLink agent={message.agent} card />
-        </article>
-      );
     const Card = result ? ToolResult : ToolCard;
     return <Card message={message} load={load} />;
   }
@@ -83,10 +77,11 @@ export const MessageRow = memo(function MessageRow({
   }
   if (message.sender)
     return (
-      <article className="agent-report" data-message-id={message.id}>
-        <AgentLink agent={message.sender} />
-        <Markdown text={message.text} />
-      </article>
+      <AgentMessage
+        id={message.id}
+        sender={message.sender}
+        text={message.text}
+      />
     );
   if (grouped) return <Markdown text={message.text} />;
   const user = message.role === 'user';
@@ -111,7 +106,7 @@ export const MessageRow = memo(function MessageRow({
       ) : (
         <>
           <Markdown text={message.text} />
-          {completed && <SaveAnswer body={message.text} id={message.id} />}
+          {completed && <AnswerActions id={message.id} text={message.text} />}
         </>
       )}
     </article>

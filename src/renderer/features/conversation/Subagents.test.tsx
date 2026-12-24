@@ -136,7 +136,7 @@ test('追问沿用主代理分配的工具，不显示授权表单或从前端�
   expect(send.mock.calls[0]?.[0]).not.toHaveProperty('delegation');
 });
 
-test('所有成员归档后隐藏状态栏，历史报告仍能打开原成员', async () => {
+test('所有成员归档后保留归档入口，历史报告仍能打开原成员', async () => {
   const { chat, projectId } = setup();
   await screen.findByRole('button', { name: '切换项目：示例' });
   const sessionId = crypto.randomUUID();
@@ -164,8 +164,9 @@ test('所有成员归档后隐藏状态栏，历史报告仍能打开原成员',
     }),
   );
   expect(screen.queryByLabelText('子代理列表')).toBeNull();
+  expect(screen.getByRole('button', { name: '已归档的子代理' })).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: '审查员' }));
-  await screen.findByRole('button', { name: '恢复子代理' });
+  await screen.findByRole('button', { name: '取消归档' });
   expect(chat.source.older).toHaveBeenCalledWith(
     projectId,
     sessionId,

@@ -25,11 +25,12 @@ import { WorkspaceTools } from '../environment/WorkspaceTools';
 import { ReferenceChips } from '../library/References';
 import { useModelPreferences } from '../models/model-preferences';
 import type { Position } from '../workbench/tabs';
+import { TaskControls } from './AgentTasks';
 import { ChatFiles } from './ChatFiles';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
 import { ContextStatus } from './ContextStatus';
 import { ConversationNavigator } from './ConversationNavigator';
-import { ConversationViews } from './ConversationViews';
+import { ConversationViews, isTranscriptControl } from './ConversationViews';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
 import { defaultChoice, ModelPicker, modelGroups } from './ModelPicker';
@@ -229,8 +230,9 @@ export function Conversation({
   useEffect(() => {
     if (thread.focusRequest) input.current?.focus();
   }, [thread.focusRequest]);
+  const visibleSession = selectedAgent ? undefined : sessionId;
   useLayoutEffect(() => {
-    if (sessionId !== undefined) {
+    if (visibleSession !== undefined) {
       follow.current = position?.top === undefined;
       const box = log.current;
       if (box) {
@@ -244,7 +246,7 @@ export function Conversation({
       jumping.current = false;
       highlight.current?.();
     };
-  }, [sessionId, position, followBottom]);
+  }, [visibleSession, position, followBottom]);
   useEffect(() => {
     void chat.load(projectId);
   }, [chat, projectId]);
@@ -313,6 +315,17 @@ export function Conversation({
     run.action !== 'discard' &&
     run.action !== 'compact' &&
     !thread.queueing;
+  const taskControls = useMemo(
+    () => ({
+      agents: new Map(agents.map((agent) => [agent.id, agent])),
+      stop:
+        canQueue && !thread.managing
+          ? (id: number) =>
+              void chat.agent(projectId, { mode: 'agent', action: 'stop', id })
+          : undefined,
+    }),
+    [agents, canQueue, thread.managing, chat, projectId],
+  );
   const vision = selected?.vision;
   const canSend =
     ready &&
@@ -338,6 +351,8 @@ export function Conversation({
       <SubagentView
         key={`${sessionId}:${selectedAgent.id}`}
         agent={selectedAgent}
+        agents={agents}
+        position={position}
         chat={chat}
         sessionId={sessionId}
         projectId={projectId}
@@ -373,13 +388,9 @@ export function Conversation({
         ref={log}
         className="chat-log"
         onClickCapture={(event) => {
-          if (
-            event.target instanceof Element &&
-            event.target.closest(
-              '.work-entry,.work-activity,.chat-thought,.chat-compaction',
-            )
-          )
-            follow.current = false;
+          if (!isTranscriptControl(event.target)) return;
+          follow.current = false;
+          if (position) position.top = event.currentTarget.scrollTop;
         }}
         onWheel={(event) => {
           if (
@@ -425,13 +436,15 @@ export function Conversation({
           )}
           <LoadImage.Provider value={loadImage}>
             <Expansion.Provider value={position?.expanded}>
-              <Timeline
-                key={sessionId}
-                loadDetail={loadDetail}
-                detail={detail}
-                model={model}
-                modelId={choice?.modelId}
-              />
+              <TaskControls.Provider value={taskControls}>
+                <Timeline
+                  key={sessionId}
+                  loadDetail={loadDetail}
+                  detail={detail}
+                  model={model}
+                  modelId={choice?.modelId}
+                />
+              </TaskControls.Provider>
             </Expansion.Provider>
           </LoadImage.Provider>
         </div>
@@ -617,6 +630,7 @@ export function Conversation({
             />
           </LoadImage.Provider>
         ) : null}
+        {!!agents.length && <AgentBar agents={agents} open={openAgent} />}
         <ProjectStatus
           key={thread.unsaved ? 'blank' : (sessionId ?? 'blank')}
           project={welcome.project}
@@ -683,11 +697,10 @@ export function Conversation({
           </p>
         )}
         {collaborative && run.mainIdle && !run.stopping && (
-          <p className="chat-hint" role="status">
+          <p className="sr-only" role="status">
             子代理在后台运行，可继续向主对话发送消息。
           </p>
         )}
-        {!!agents.length && <AgentBar agents={agents} open={openAgent} />}
         <form
           className="chat-composer"
           onSubmit={(event) => {
@@ -782,7 +795,7 @@ export function Conversation({
                   })
                 }
               >
-                停止主代理
+                仅停主任务
               </button>
             )}
             {run && (
@@ -801,12 +814,19 @@ export function Conversation({
                       ? '停止全部代理并撤回待处理消息'
                       : '停止当前任务并撤回待处理消息'
                 }
-                className="chat-submit chat-stop"
+                className={
+                  collaborative ? 'agent-stop-all' : 'chat-submit chat-stop'
+                }
                 type="button"
                 disabled={run.stopping || run.action === 'discard'}
                 onClick={() => void chat.stop(projectId)}
               >
-                <Square size={13} fill="currentColor" aria-hidden="true" />
+                <Square
+                  size={collaborative ? 10 : 13}
+                  fill="currentColor"
+                  aria-hidden="true"
+                />
+                {collaborative && '停止全部'}
               </button>
             )}
             {run && !run.mainIdle && run.action !== 'compact' && (

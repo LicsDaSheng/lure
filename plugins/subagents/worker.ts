@@ -17,7 +17,7 @@ import {
 } from '@earendil-works/pi-durable';
 import { CODEMODE_TOOL_NAME } from '@earendil-works/pi-durable/codemode';
 import type { ProjectContext } from '../../src/shared/chat';
-import type { AgentControl } from './contract';
+import { type AgentAction, type AgentControl, agentAction } from './contract';
 import {
   Agents,
   available,
@@ -72,10 +72,7 @@ const parameters = {
   required: ['action'],
   additionalProperties: false,
   properties: {
-    action: {
-      type: 'string',
-      enum: ['spawn', 'send', 'answer', 'configure', 'stop', 'list'],
-    },
+    action: { type: 'string', enum: agentAction.options },
     name,
     to: name,
     task: text,
@@ -101,7 +98,7 @@ const parameters = {
   },
 };
 type Args = {
-  action: 'spawn' | 'send' | 'answer' | 'configure' | 'stop' | 'list';
+  action: AgentAction;
   name?: string;
   to?: string;
   task?: string;
@@ -123,11 +120,20 @@ function named(team: Team, name?: string) {
   if (!found) throw Error('子代理不存在，请使用 list 查询');
   return found;
 }
-function output(value: JsonValue, agent?: { id: number; name: string }) {
+function output(
+  value: JsonValue,
+  agent?: { id: number; name: string; carrier?: number },
+) {
   return {
     structuredOutput: value,
     output: [{ type: 'text' as const, text: JSON.stringify(value) }],
-    ...(agent && { details: { id: agent.id, name: agent.name } }),
+    ...(agent && {
+      details: {
+        id: agent.id,
+        name: agent.name,
+        ...(agent.carrier !== undefined && { deliveryId: agent.carrier }),
+      },
+    }),
   };
 }
 async function stop(

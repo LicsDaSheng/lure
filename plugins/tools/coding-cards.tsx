@@ -4,6 +4,7 @@ import {
   FilePlus2,
   FileText,
   type LucideIcon,
+  Network,
   Search,
   Terminal,
 } from 'lucide-react';
@@ -110,6 +111,23 @@ for (const [name, label] of Object.entries({
     summary: (count) => `${label} ${count} 次`,
   });
 }
+const agentActions = {
+  spawn: '创建子代理',
+  send: '发送消息',
+  stop: '停止子代理',
+  list: '查看子代理列表',
+  answer: '读取子代理回复',
+  configure: '调整子代理配置',
+};
+registerToolCard('subagent', {
+  describe: ({ agentAction, agent, path }) => ({
+    icon: Network,
+    label: agentAction ? agentActions[agentAction] : '子代理操作',
+    target: agent?.id === 1 ? '主对话' : path,
+  }),
+  summary: (count) => `${count} 次子代理操作`,
+  outputLanguage: () => 'json',
+});
 registerToolCard('codemode', {
   describe: () => ({ icon: Blocks, label: 'CodeMode' }),
   detail: CodemodeDetail,

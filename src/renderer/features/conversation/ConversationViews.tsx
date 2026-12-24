@@ -4,6 +4,16 @@ import { LoadImage } from './ChatImages';
 import { TraceContext } from './TracePanel';
 import { type TraceProps, TraceView } from './TraceView';
 
+// 在内容改变高度前中止自动跟随，避免展开的开头滚出视口。
+export function isTranscriptControl(target: EventTarget) {
+  return (
+    target instanceof Element &&
+    target.closest(
+      '.work-entry,.work-activity,.chat-thought,.chat-compaction,.agent-tasks [aria-expanded],.agent-message [aria-expanded]',
+    )
+  );
+}
+
 // 轨迹覆盖当前主、子对话，不卸载原消息和输入框，保留滚动位置与展开状态。
 export function ConversationViews({
   children,

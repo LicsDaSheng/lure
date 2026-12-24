@@ -4,6 +4,7 @@ import type {
   ActiveRun,
   ChatChoice,
   ChatImage,
+  ChatPage,
   ChatSnapshot,
   ExecutionOptions,
   ImageRef,
@@ -93,7 +94,10 @@ export const emptyThread: Thread = {
   model: new ConversationModel(),
 };
 // 终态快照只含最新一页。有重叠时保留已加载的前缀；没有重叠时不能跨缺口拼接。
-function mergeLatest(previous: ChatSnapshot | undefined, latest: ChatSnapshot) {
+export function mergeLatest<T extends ChatPage>(
+  previous: ChatPage | undefined,
+  latest: T,
+): T {
   if (!previous || !latest.truncated) return latest;
   const first = latest.messages[0]?.id;
   const overlap = previous.messages.findIndex((m) => m.id === first);
@@ -243,7 +247,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   // 从资料预览返回时只更新指定的草稿字段，等对话重新可见再聚焦输入框。
   function compose(
     projectId: string,
-    changes: Pick<Patch, 'draft' | 'references'>,
+    changes: Pick<Patch, 'draft' | 'references' | 'agentId'>,
   ) {
     patch(projectId, {
       ...changes,
