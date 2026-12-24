@@ -47,6 +47,15 @@ function rowOf(message: Message): Row {
   };
 }
 
+type UserInput = Pick<ActiveRun, 'text' | 'imageCount' | 'skills'>;
+function inputChanged(previous?: UserInput, next?: UserInput) {
+  return (
+    previous?.text !== next?.text ||
+    previous?.imageCount !== next?.imageCount ||
+    previous?.skills !== next?.skills
+  );
+}
+
 function updateRow(row: Row, message: Message, dirty: Set<Notify>) {
   const previous = row.content.read();
   if (previous === message) return;
@@ -60,6 +69,8 @@ function updateRow(row: Row, message: Message, dirty: Set<Notify>) {
       previous.text !== message.text
     )
       row.summary?.set(message, dirty);
+  } else if (previous.role === 'user' && message.role === 'user') {
+    if (!inputChanged(previous, message)) return;
   } else if (previous.text === message.text) return;
   row.content.set(message, dirty);
 }
@@ -149,8 +160,7 @@ export class ConversationModel {
     let rebuild =
       changedHistory ||
       previous?.id !== run?.id ||
-      previous?.text !== run?.text ||
-      previous?.imageCount !== run?.imageCount ||
+      inputChanged(previous, run) ||
       previous?.action !== run?.action ||
       previous?.stopping !== run?.stopping ||
       previous?.mainIdle !== run?.mainIdle ||
@@ -171,6 +181,10 @@ export class ConversationModel {
           !row ||
           row.role !== message.role ||
           prior?.id !== message.id ||
+          // 对话导航订阅布局；同一补充消息的 Skill 变化也会改变导航标题。
+          (message.role === 'user' &&
+            prior.role === 'user' &&
+            inputChanged(prior, message)) ||
           // 委派和停止回执可改变本轮或先前任务卡，即使本帧没有追加消息也要重排。
           (message.role === 'tool' &&
             message.name === 'subagent' &&
@@ -218,12 +232,13 @@ export class ConversationModel {
         this.append(turns, row);
       };
       if (run) {
-        if (!run.action && (run.text || run.imageCount))
+        if (!run.action && (run.text || run.imageCount || run.skills?.length))
           add({
             id: `user:${run.id}`,
             role: 'user',
             text: run.text,
             ...(run.imageCount && { imageCount: run.imageCount }),
+            ...(run.skills && { skills: run.skills }),
           });
         for (const message of run.records ?? empty) add(message);
         if (run.thought && !next.has(run.thought.id)) add(run.thought);

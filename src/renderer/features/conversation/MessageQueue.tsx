@@ -2,6 +2,7 @@ import { CornerDownRight, ListOrdered, X } from 'lucide-react';
 import { useState } from 'react';
 import type { QueuedMessage } from '../../../shared/chat';
 import { MessageImages } from './ChatImages';
+import { MessageSkills } from './MessageSkills';
 
 type QueueProps = {
   items: QueuedMessage[];
@@ -42,7 +43,7 @@ function QueueGroup({
       </div>
       <ol>
         {(expanded ? items : items.slice(0, 3)).map(
-          ({ id, text, imageCount }, index) => (
+          ({ id, text, imageCount, skills }, index) => (
             <li key={id}>
               <span aria-hidden="true">{index + 1}.</span>
               <button
@@ -53,6 +54,7 @@ function QueueGroup({
                 onClick={() => setPreview(preview === id ? undefined : id)}
               >
                 <span>
+                  <MessageSkills skills={skills} />
                   {imageCount ? `[${imageCount} 张图片] ` : ''}
                   {text}
                 </span>

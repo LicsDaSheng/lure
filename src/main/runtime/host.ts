@@ -16,6 +16,7 @@ import {
 } from '../../shared/ipc';
 import type { NoteCall, NoteResult } from '../../shared/library';
 import type { ProxySettings } from '../../shared/proxy';
+import { SkillFailure } from '../../shared/skills';
 import { RunWatchdog } from './run-watchdog';
 
 type CodexRequest = Extract<
@@ -435,9 +436,13 @@ export class Host {
               ...(frame.context && { context: frame.context }),
             });
           } else if (frame.type === 'chat-failed') {
-            if (frame.reason === 'storage') {
+            if (frame.reason) {
               clear();
-              reject(new SessionStorageError());
+              reject(
+                frame.reason === 'storage'
+                  ? new SessionStorageError()
+                  : new SkillFailure(frame.reason),
+              );
             } else fail(stopping ? 'stop_timeout' : undefined);
           } else {
             clear();

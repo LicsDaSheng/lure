@@ -18,8 +18,10 @@ import { usePagedContent } from '../../../../plugins/tools/use-tool-content';
 import { ToolCard } from '../../../../plugins/tools/web';
 import { MessageImages } from './ChatImages';
 import type { ConversationModel } from './conversation-model';
+import { MessageSkills } from './MessageSkills';
 import { RetryLine } from './ModelRetry';
 import { progressFor } from './progress';
+import { withSkillLabels } from './skill-labels';
 import { type TraceControls, TracePanel } from './TracePanel';
 import { type TraceEntry, traceEntries, traceLabels } from './trace-model';
 import { useSlices } from './useSlices';
@@ -46,7 +48,8 @@ const TraceRow = memo(function TraceRow({
   expanded: boolean;
   setOpen: (open: boolean) => void;
 }) {
-  const { kind, turn, call, durationMs, text, tool, result } = entry;
+  const { kind, turn, call, durationMs, tool, result } = entry;
+  const text = withSkillLabels(entry.text, entry.skills);
   return (
     <div
       className="trace-entry"
@@ -82,7 +85,7 @@ const TraceRow = memo(function TraceRow({
           {text}
           {entry.imageCount && ` · ${entry.imageCount} 张图片`}
         </span>
-        {tool && (
+        {tool && result && (
           <span className="trace-output">
             <ArrowRight size={12} aria-hidden="true" />
             <span>{result}</span>
@@ -185,6 +188,7 @@ function TraceDetail({
       </div>
       <div className="trace-detail-content">
         {modelId && <p>{modelId}</p>}
+        <MessageSkills skills={entry.skills} />
         {imageCount && <MessageImages id={entry.id} count={imageCount} />}
         {tool ? (
           <ToolCard message={tool} load={loadDetail} full />
@@ -194,7 +198,7 @@ function TraceDetail({
             <ContextDetail source={entry.contextRef} load={loadDetail} />
           </>
         ) : (
-          <pre>{entry.text}</pre>
+          entry.text && <pre>{entry.text}</pre>
         )}
       </div>
     </section>

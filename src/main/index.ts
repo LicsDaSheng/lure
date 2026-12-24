@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import {
   dialog,
   ipcMain,
   session,
+  shell,
   utilityProcess,
 } from 'electron';
 import {
@@ -19,7 +20,8 @@ import {
   modelEvents,
 } from '../shared/constants';
 import { conversationChannel, portLink } from '../shared/conversation-rpc';
-import { openApp } from './database';
+import { developmentRoot } from './data-root';
+import { DatabaseVersionError, openApp } from './database';
 import { controller } from './ipc/controller';
 import { desktopModels } from './models/desktop';
 import { Machines, Projects, Sessions, Settings } from './repositories';
@@ -38,7 +40,12 @@ import { createWindow } from './windows';
 
 async function start() {
   const test = process.env.NODE_ENV === 'test' && process.env.LURE_TEST_ROOT;
-  const root = test || join(homedir(), app.isPackaged ? '.lure' : '.lure-dev');
+  const root =
+    test ||
+    (app.isPackaged
+      ? join(homedir(), '.lure')
+      : developmentRoot(homedir(), app.getAppPath()));
+  if (!test && !app.isPackaged) console.info('开发版数据目录：', root);
   const db = openApp(root);
   const url = entryUrl(
     pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href,
@@ -166,6 +173,18 @@ async function start() {
       });
       return !quitting && answer.response === 1;
     },
+    {
+      home: test || homedir(),
+      open: async () => {
+        const config = join(test || homedir(), '.lure');
+        const folder = join(config, 'skills');
+        for (const path of [config, folder]) {
+          await mkdir(path, { recursive: true, mode: 0o700 });
+          if (!(await lstat(path)).isDirectory()) throw Error('技能目录不可用');
+        }
+        if (await shell.openPath(folder)) throw Error('无法打开技能目录');
+      },
+    },
   );
   const handle = controller(
     service(
@@ -292,7 +311,11 @@ else
   app
     .whenReady()
     .then(start)
-    .catch(() => {
-      console.error('启动失败，请检查数据目录和数据库版本');
+    .catch((error) => {
+      console.error(
+        error instanceof DatabaseVersionError
+          ? `启动失败：${error.message}`
+          : '启动失败，请检查数据目录和数据库版本',
+      );
       app.exit(1);
     });

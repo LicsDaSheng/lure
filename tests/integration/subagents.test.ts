@@ -406,6 +406,54 @@ test('fork 继承上轮而不包含当前输入，可在授权工作区和同一
   expect(result.agents?.[0]?.forked).toBe(true);
 });
 
+test('子代理按自己的工作区和实际 read 授权获得目录，不沿用主代理的 Skill', async () => {
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const projectRoot = temp(),
+    agentRoot = temp();
+  for (const [path, name] of [
+    [projectRoot, '主技能'],
+    [agentRoot, '独立技能'],
+  ] as const) {
+    const folder = join(path, '.lure', 'skills', name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      `---\ndescription: ${name}\n---\n不能自动注入`,
+    );
+  }
+  const project = {
+    projectRoot,
+    agentWorktrees: [{ id: crypto.randomUUID(), path: agentRoot }],
+    skillPolicy: { user: false, project: true, roam: false },
+  };
+  const bodies = simulate((b) =>
+    last(b).content === turn.text
+      ? [
+          spawn('只读', {
+            tools: ['read'],
+            location: { folder: agentRoot },
+            context: 'fork',
+          }),
+          spawn('通信', { tools: [], context: 'fork' }),
+        ]
+      : '完成',
+  );
+  const dir = temp();
+  const signal = new AbortController().signal;
+  await sendChat(dir, input, signal, vi.fn(), false, project);
+  await sendChat(dir, turn, signal, vi.fn(), true, project);
+  const prompt = (text: string) =>
+    required(bodies.find((b) => last(b).content === text))
+      .messages.filter((m) => m.role === 'system')
+      .map((m) => m.content)
+      .join('');
+  expect(prompt(turn.text)).toContain('主技能');
+  expect(prompt('任务-只读')).toContain('独立技能');
+  expect(prompt('任务-只读')).not.toContain('主技能');
+  expect(prompt('任务-通信')).not.toMatch(/主技能|独立技能/);
+  expect(JSON.stringify(bodies)).not.toContain('不能自动注入');
+});
+
 test('子代理尝试递归创建、越权写入会被拒绝，主代理下轮仍可委派', async () => {
   const dir = temp();
   const bodies = simulate((b) => {

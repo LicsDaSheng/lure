@@ -101,10 +101,10 @@ export class SessionRuntime {
     }, 35);
   }
   bind(handle: QueueHandler): QueueHandler {
-    return async (operation) => {
+    return async (operation, skillPolicy) => {
       if (!this.accepting) throw Error('任务已结束');
       this.revision++;
-      const command = handle(operation);
+      const command = handle(operation, skillPolicy);
       this.commands.add(command);
       try {
         await command;

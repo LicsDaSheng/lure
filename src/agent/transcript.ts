@@ -19,12 +19,7 @@ import {
   proposedChanges,
   toolOutput,
 } from '../../plugins/tools/worker';
-import {
-  type ChatSnapshot,
-  chatChoice,
-  type ModelCall,
-  type ToolRecord,
-} from '../shared/chat';
+import type { ChatSnapshot, ModelCall, ToolRecord } from '../shared/chat';
 import {
   finishScript,
   liveScript,
@@ -32,6 +27,8 @@ import {
   scriptText,
 } from './codemode-record';
 import { userSummary } from './images';
+import { inputChoice, visibleInput } from './skills/input';
+import { skillStats } from './skills/prompt';
 
 function outputTruncated(diagnostics: readonly ToolDiagnostic[]) {
   return diagnostics.some(
@@ -188,7 +185,7 @@ export function projectEntries(
       continue;
     }
     if (entry.kind === 'lure.input' || entry.kind === 'lure.followUp')
-      choice = chatChoice.safeParse(entry.data).data;
+      choice = inputChoice(entry.data);
     for (const [messageIndex, message] of (entry.model ?? []).entries()) {
       const id = String(entry.id);
       if (message.role === 'system') {
@@ -200,6 +197,7 @@ export function projectEntries(
             ? { kind: 'context', entryId: entry.id, messageIndex }
             : undefined,
           projectChars: message.sections?.lure_project?.length,
+          ...skillStats(message.sections?.lure_skills),
           toolsAdded: message.toolsAdded?.length ?? 0,
         };
       } else if (message.role === 'user') {
@@ -214,7 +212,11 @@ export function projectEntries(
             text: text.replace(/^\[子代理 .*?\]\n/, ''),
           });
         } else
-          messages.push({ id, role: 'user', ...userSummary(message.content) });
+          messages.push({
+            id,
+            role: 'user',
+            ...visibleInput(message.content, entry),
+          });
       } else if (message.role === 'assistant') {
         overflow = message.stopReason === 'error' && isContextOverflow(message);
         const retries =

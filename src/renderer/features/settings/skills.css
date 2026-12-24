@@ -1,0 +1,87 @@
+.skill-settings {
+  overflow-wrap: anywhere;
+}
+
+.skill-settings .settings-section-heading {
+  margin-bottom: 22px;
+}
+
+.skill-settings .settings-section-heading p,
+.skill-settings .settings-row,
+.skill-catalog,
+.skill-target {
+  font-size: 13px;
+}
+
+.skill-settings .settings-row {
+  padding-block: 10px;
+}
+
+.skill-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skill-settings .skill-toolbar h2 {
+  margin-right: auto;
+  padding: 0;
+  font-size: 14px;
+}
+
+.skill-toolbar .settings-select {
+  min-width: 0;
+  max-width: min(100%, 320px);
+}
+
+.skill-toolbar select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+
+.skill-target {
+  margin-block: 6px 10px;
+}
+
+.skill-settings .settings-group.skill-catalog {
+  margin-top: 20px;
+}
+
+.skill-catalog .settings-search {
+  margin: 12px 0;
+}
+
+.skill-list li {
+  border-top: 1px solid var(--divider);
+  padding-block: 10px;
+}
+
+.skill-list h3 {
+  font-weight: 600;
+}
+
+.skill-list span {
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: var(--selected);
+  font-size: 12px;
+}
+
+.skill-list code {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  user-select: all;
+}
+
+.skill-catalog .skill-list p {
+  margin-block: 3px;
+}
+
+.skill-skipped summary {
+  padding-block: 10px;
+  cursor: pointer;
+  color: var(--warning);
+}

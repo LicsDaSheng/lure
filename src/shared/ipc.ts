@@ -99,6 +99,7 @@ import {
   workspaceOptions,
 } from './projects';
 import { type ProxySettings, proxySettings, proxyTestResult } from './proxy';
+import { skillError, skillPolicy } from './skills';
 export const preferences = z.strictObject({
   theme: z.enum(['light', 'dark']),
   transcriptDetail: z.literal([1, 2, 3, 4]),
@@ -550,6 +551,7 @@ export const workerCommand = z.discriminatedUnion('type', [
     requestId,
     targetId: requestId,
     operation: queueInput.shape.operation,
+    skillPolicy: skillPolicy.optional(),
   }),
   z.strictObject({
     type: z.literal('chat-stop'),
@@ -620,7 +622,7 @@ export const workerReply = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('chat-failed'),
     requestId,
-    reason: z.literal('storage').optional(),
+    reason: z.enum(['storage', ...skillError.options]).optional(),
   }),
   z.strictObject({
     type: z.literal('codex-browser'),
