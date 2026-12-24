@@ -68,17 +68,24 @@ import {
 } from './library';
 import {
   catalogEntry,
+  type DiscoverProvider,
+  type DiscoveryResult,
+  discoverProvider,
+  discoveryResult,
   type ModelSnapshot,
   type ModelUsage,
+  manualModelIds,
   modelId,
   modelSnapshot,
   modelUsage,
   oauthCredential,
+  probeResult,
   providerId,
   type RefreshState,
   refreshState,
   type SaveProvider,
   saveProvider,
+  selectedModelIds,
 } from './models';
 import {
   type GitStatus,
@@ -252,6 +259,16 @@ export const command = z.discriminatedUnion('op', [
   }),
   z.strictObject({
     requestId,
+    op: z.literal('models.discover'),
+    params: discoverProvider,
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('models.probe'),
+    params: z.strictObject({ id: providerId, modelId }),
+  }),
+  z.strictObject({
+    requestId,
     op: z.literal('models.save'),
     params: saveProvider,
   }),
@@ -274,6 +291,29 @@ export const command = z.discriminatedUnion('op', [
     requestId,
     op: z.literal('models.enableModel'),
     params: z.strictObject({ id: providerId, modelId, enabled: z.boolean() }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('models.enableModels'),
+    params: z.strictObject({
+      id: providerId,
+      modelIds: selectedModelIds.min(1),
+      enabled: z.boolean(),
+    }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('models.setManualModels'),
+    params: z.strictObject({ id: providerId, modelIds: manualModelIds }),
+  }),
+  z.strictObject({
+    requestId,
+    op: z.literal('models.setModelVision'),
+    params: z.strictObject({
+      id: providerId,
+      modelId,
+      vision: z.boolean().nullable(),
+    }),
   }),
   z.strictObject({
     requestId,
@@ -303,6 +343,8 @@ export const response = z.discriminatedUnion('ok', [
       health,
       modelSnapshot,
       modelUsage,
+      discoveryResult,
+      providerId,
       projectList,
       projectSelection,
       fileListing,
@@ -390,11 +432,24 @@ export interface Bridge {
   models: {
     get(): Promise<ModelSnapshot>;
     usage(id: string): Promise<ModelUsage>;
-    save(params: SaveProvider): Promise<void>;
+    discover(params: DiscoverProvider): Promise<DiscoveryResult>;
+    probe(id: string, modelId: string): Promise<boolean>;
+    save(params: SaveProvider): Promise<string>;
     test(params: SaveProvider): Promise<RefreshState>;
     refresh(id: string): Promise<void>;
     enable(id: string, enabled: boolean): Promise<void>;
     enableModel(id: string, modelId: string, enabled: boolean): Promise<void>;
+    enableModels(
+      id: string,
+      modelIds: string[],
+      enabled: boolean,
+    ): Promise<void>;
+    setManualModels(id: string, modelIds: string[]): Promise<void>;
+    setModelVision(
+      id: string,
+      modelId: string,
+      vision: boolean | null,
+    ): Promise<void>;
     disconnect(id: string, remove: boolean): Promise<void>;
     login(): Promise<void>;
     cancelLogin(): Promise<void>;
@@ -410,6 +465,12 @@ export const workerCommand = z.discriminatedUnion('type', [
     job: environmentJob,
   }),
   z.strictObject({ type: z.literal('environment-cancel'), requestId }),
+  z.strictObject({
+    type: z.literal('chat-probe'),
+    requestId,
+    modelId,
+    provider: chatProvider,
+  }),
   z.strictObject({
     type: z.literal('chat-distill'),
     requestId,
@@ -552,6 +613,7 @@ export const workerReply = z.discriminatedUnion('type', [
       chatImage,
       thinkingCatalog,
       candidate,
+      probeResult,
       z.null(),
     ]),
   }),

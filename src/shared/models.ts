@@ -24,6 +24,8 @@ export function parseModelEndpoint(raw: string) {
     (url.protocol !== 'https:' && url.protocol !== 'http:') ||
     url.username ||
     url.password ||
+    // 避免把从 JSON 复制时多带的结尾引号和逗号当成 API 路径。
+    /%22,?\/*$/.test(url.pathname) ||
     url.href.includes('?') ||
     url.href.includes('#')
   )
@@ -37,27 +39,46 @@ export function parseModelEndpoint(raw: string) {
 }
 
 const name = z.string().trim().min(1).max(120);
+export const manualModelIds = z.array(modelId).max(100);
+export const selectedModelIds = z.array(modelId).max(5100);
+export const discoverProvider = z.strictObject({
+  kind: z.literal('openai_compatible'),
+  id: providerId.optional(),
+  // 已有密钥时留空沿用，null 明确改为无密钥连接。
+  apiKey: apiKey.nullish(),
+  baseUrl: z.string().trim().max(2048),
+  allowRemoteHttp: z.boolean().optional(),
+});
 export const saveProvider = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('deepseek'),
     id: providerId.optional(),
     apiKey,
   }),
-  z.strictObject({
-    kind: z.literal('openai_compatible'),
-    id: providerId.optional(),
-    name,
-    // 已有密钥时留空沿用，null 明确改为无密钥连接。
-    apiKey: apiKey.nullish(),
-    baseUrl: z.string().trim().max(2048),
-    allowRemoteHttp: z.boolean().optional(),
-    modelIds: z.array(modelId).min(1).max(100),
-  }),
+  discoverProvider
+    .extend({
+      name,
+      modelIds: manualModelIds,
+      // 传入时替换全部启用偏好；省略时保留已有偏好和旧版默认行为。
+      enabledModelIds: selectedModelIds.optional(),
+    })
+    .refine(
+      (p) => !!p.id || !!p.modelIds.length || !!p.enabledModelIds?.length,
+    ),
 ]);
 export const catalogEntry = z.strictObject({
   id: modelId,
   name: z.string().trim().min(1).max(256),
+  reportedVision: z.boolean().optional(),
 });
+export const discoveryResult = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('ready'),
+    models: z.array(catalogEntry).max(5000),
+  }),
+  z.strictObject({ state: z.enum(['auth', 'manual', 'unavailable']) }),
+]);
+export const probeResult = z.boolean();
 export const refreshState = z.enum([
   'idle',
   'refreshing',
@@ -79,6 +100,7 @@ export const loginState = z.enum([
   'storage',
 ]);
 export const providerModel = catalogEntry.extend({
+  visionOverride: z.boolean().optional(),
   manual: z.boolean(),
   source: z.enum(['sdk', 'remote']).nullable(),
   missing: z.boolean(),
@@ -130,6 +152,8 @@ export const modelSnapshot = z.strictObject({
   ),
   login: z.strictObject({ state: loginState, manual: z.boolean() }),
 });
+export type DiscoverProvider = z.infer<typeof discoverProvider>;
+export type DiscoveryResult = z.infer<typeof discoveryResult>;
 export type SaveProvider = z.infer<typeof saveProvider>;
 export type ProviderKind = z.infer<typeof providerKind>;
 export type CatalogEntry = z.infer<typeof catalogEntry>;
@@ -137,6 +161,10 @@ export type ProviderModel = z.infer<typeof providerModel>;
 export type RefreshState = z.infer<typeof refreshState>;
 export type LoginState = z.infer<typeof loginState>;
 export type ModelSnapshot = z.infer<typeof modelSnapshot>;
+
+export function gatewayVision(model: ProviderModel) {
+  return model.visionOverride ?? model.reportedVision ?? false;
+}
 
 export function canUseProvider(provider: ModelSnapshot['providers'][number]) {
   return (

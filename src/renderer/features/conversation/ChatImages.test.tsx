@@ -61,6 +61,53 @@ test('Codex 旧版能力表不误报模型不支持，新版 gpt-6.2-astra 可�
   );
 });
 
+test('同名兼容模型按各自网关的图片设置判断，手动开关优先于自动识别', async () => {
+  const base = models.providers[0];
+  const model = base?.models[0];
+  if (!base || !model) throw Error('缺少测试模型');
+  const gateway = { ...base, kind: 'openai_compatible' as const };
+  const enabled = crypto.randomUUID();
+  const { send } = setup(undefined, [
+    {
+      ...gateway,
+      name: '关闭',
+      models: [{ ...model, reportedVision: true, visionOverride: false }],
+    },
+    {
+      ...gateway,
+      id: crypto.randomUUID(),
+      name: '自动',
+      models: [{ ...model, reportedVision: true }],
+    },
+    {
+      ...gateway,
+      id: enabled,
+      name: '开启',
+      models: [{ ...model, visionOverride: true }],
+    },
+  ]);
+  await screen.findByRole('button', { name: '切换项目：示例' });
+  select('first', '关闭');
+  const input = screen.getByLabelText('消息');
+  fireEvent.paste(input, { clipboardData: { files: [png] } });
+  await screen.findByAltText('图片 1');
+  expect(screen.getByRole('alert').textContent).toContain('模型设置');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(send).not.toHaveBeenCalled();
+  select('first', '自动');
+  expect(screen.queryByRole('alert')).toBeNull();
+  select('first', '开启');
+  send.mockReturnValue(new Promise(() => {}));
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      providerId: enabled,
+      modelId: 'first',
+      images: [image],
+    }),
+  );
+});
+
 test('保留普通粘贴，图片草稿按对话隔离，切换到视觉模型后可发送纯图片', async () => {
   const { input, chat, projectId, paste, send } = await start();
   expect(

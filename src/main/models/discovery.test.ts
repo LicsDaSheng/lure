@@ -74,6 +74,8 @@ test('本机 HTTP 无需确认，允许远程 HTTP 也不能绕过地址校验',
     'https://user:pass@example.test',
     'https://example.test/v1?key=secret',
     'https://example.test/v1#fragment',
+    'https://example.test/v1",',
+    'https://example.test/v1%22,',
   ])
     expect(() => normalizeEndpoint(url, true)).toThrow('invalid');
 });
@@ -87,6 +89,25 @@ test('无密钥兼容网关发现模型时不发送认证头', async () => {
     'http://gateway.example/v1/models',
     expect.objectContaining({ headers: { Accept: 'application/json' } }),
   );
+});
+
+test('兼容网关从输入模态识别视觉能力，未声明时不根据名称或输出模态猜测', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(
+    Response.json({
+      data: [
+        { id: 'one', input_modalities: ['text', 'image'] },
+        { id: 'two', input_modalities: ['text'] },
+        { id: 'vision', output_modalities: ['image'] },
+      ],
+    }),
+  );
+  await expect(
+    discoverModels('https://gateway.example', '', true, signal, request),
+  ).resolves.toEqual([
+    { id: 'one', name: 'one', reportedVision: true },
+    { id: 'two', name: 'two', reportedVision: false },
+    { id: 'vision', name: 'vision' },
+  ]);
 });
 
 test('兼容网关可以没有模型列表，但不把认证或不完整目录当成空列表', async () => {

@@ -18,7 +18,14 @@ import {
   response,
 } from '../shared/ipc';
 import { candidate, libraryPage } from '../shared/library';
-import { modelSnapshot, modelUsage, refreshState } from '../shared/models';
+import {
+  discoveryResult,
+  modelSnapshot,
+  modelUsage,
+  probeResult,
+  providerId,
+  refreshState,
+} from '../shared/models';
 import {
   gitStatus,
   projectList,
@@ -158,9 +165,12 @@ const api: Bridge = {
   models: {
     get: async () => modelSnapshot.parse(await invoke('models.get')),
     usage: async (id) => modelUsage.parse(await invoke('models.usage', { id })),
-    save: async (params) => {
-      await invoke('models.save', params);
-    },
+    discover: async (params) =>
+      discoveryResult.parse(await invoke('models.discover', params)),
+    probe: async (id, modelId) =>
+      probeResult.parse(await invoke('models.probe', { id, modelId })),
+    save: async (params) =>
+      providerId.parse(await invoke('models.save', params)),
     test: async (params) =>
       refreshState.parse(await invoke('models.test', params)),
     refresh: async (id) => {
@@ -171,6 +181,15 @@ const api: Bridge = {
     },
     enableModel: async (id, modelId, enabled) => {
       await invoke('models.enableModel', { id, modelId, enabled });
+    },
+    enableModels: async (id, modelIds, enabled) => {
+      await invoke('models.enableModels', { id, modelIds, enabled });
+    },
+    setManualModels: async (id, modelIds) => {
+      await invoke('models.setManualModels', { id, modelIds });
+    },
+    setModelVision: async (id, modelId, vision) => {
+      await invoke('models.setModelVision', { id, modelId, vision });
     },
     disconnect: async (id, remove) => {
       await invoke('models.disconnect', { id, remove });

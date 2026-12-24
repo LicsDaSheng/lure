@@ -164,9 +164,20 @@ export function service(
             return models.snapshot();
           case 'models.usage':
             return models.usage(cmd.params.id);
+          case 'models.discover':
+            return models.discover(cmd.params);
+          case 'models.probe': {
+            const { id, modelId } = cmd.params;
+            const provider = await models.forChat(id, modelId);
+            return host.chat({
+              type: 'chat-probe',
+              requestId: crypto.randomUUID(),
+              provider,
+              modelId,
+            });
+          }
           case 'models.save':
-            models.save(cmd.params);
-            break;
+            return models.save(cmd.params);
           case 'models.test':
             return models.test(cmd.params);
           case 'models.refresh':
@@ -180,6 +191,23 @@ export function service(
               cmd.params.id,
               cmd.params.modelId,
               cmd.params.enabled,
+            );
+            break;
+          case 'models.enableModels':
+            models.enableModels(
+              cmd.params.id,
+              cmd.params.modelIds,
+              cmd.params.enabled,
+            );
+            break;
+          case 'models.setManualModels':
+            models.setManualModels(cmd.params.id, cmd.params.modelIds);
+            break;
+          case 'models.setModelVision':
+            models.setModelVision(
+              cmd.params.id,
+              cmd.params.modelId,
+              cmd.params.vision,
             );
             break;
           case 'models.disconnect':

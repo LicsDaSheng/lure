@@ -677,7 +677,13 @@ export class ChatService {
     if (
       !levelsFor(catalog, provider.kind, modelId).includes(thinking) ||
       (fastMode && !supportsFastMode(catalog, provider.kind, modelId)) ||
-      (images && !supportsImages(catalog, provider.kind, modelId))
+      (images &&
+        !supportsImages(
+          catalog,
+          provider.kind,
+          modelId,
+          provider.visionModels?.includes(modelId),
+        ))
     )
       throw new ModelFailure('invalid');
     signal.throwIfAborted();

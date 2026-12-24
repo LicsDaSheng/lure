@@ -63,7 +63,7 @@
 .settings-section-heading h1 { font-size: 24px; line-height: 1.35; font-weight: 500; }
 .settings-section-heading p { margin-top: 5px; font-size: 14px; font-weight: 500; }
 .settings-group + .settings-group { margin-top: clamp(24px, 5vh, 52px); }
-.settings-group h2, .model-options legend { padding-bottom: 14px; font-weight: 600; }
+.settings-group h2 { padding-bottom: 14px; font-weight: 600; }
 .settings-row {
   display: flex; justify-content: space-between; align-items: center; gap: 10px 24px;
   padding-block: 13px; border-top: 1px solid var(--divider); font-size: 13px;
@@ -89,18 +89,8 @@
 .proxy-fields input { display: block; margin-top: 6px; font-weight: 400; }
 
 .model-panel > :not(header) + * { margin-top: 20px; }
-.model-options { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.model-options legend { width: 100%; margin-bottom: 16px; border-bottom: 1px solid var(--divider); }
-.model-panel .model-card {
-  border: none; border-radius: 0; border-top: 1px solid var(--divider);
-  padding: 18px 0 0; gap: 10px; overflow-wrap: anywhere;
-}
-.model-form .model-confirm {
-  display: flex; align-items: flex-start; gap: 8px; color: var(--warning); cursor: pointer;
-}
-.model-confirm input[type="checkbox"] { width: auto; margin-top: 4px; accent-color: var(--primary); }
 .model-panel .model-list li { padding-block: 13px; }
-.model-panel .model-list p, .model-panel .model-card p { font-size: 13px; }
+.model-panel .model-list p { font-size: 13px; }
 .model-panel .model-list :is(h3, strong) { font-weight: 550; }
 
 @media (max-width: 720px) {

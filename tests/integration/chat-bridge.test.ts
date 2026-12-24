@@ -20,6 +20,7 @@ import {
 } from '../../src/shared/conversation-rpc';
 import type { Bridge, WorkerCommand } from '../../src/shared/ipc';
 import { attachmentText, excerpt } from '../../src/shared/library';
+import { imagePart, png } from '../fixtures/image';
 import { temp } from '../fixtures/temp';
 
 test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪造凭据和重复提交', async () => {
@@ -773,10 +774,6 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     expect(request).toHaveBeenCalledTimes(calls);
 
     // Exercise the real image processor, Durable inbox, SQLite, read port and provider serializer.
-    const png = {
-      mimeType: 'image/png' as const,
-      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-    };
     const photo = {
       ...params,
       sessionId: null,
@@ -784,8 +781,12 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       text: '',
       images: [png],
     };
+    await api.models.enableModel(providerId, 'fixture', true);
     await expect(api.chat.send(photo)).rejects.toThrow('invalid');
     expect(sessions.get(id, photo.runId)).toBeUndefined();
+    await expect(
+      api.models.setModelVision(deepseek, 'deepseek-flash', true),
+    ).rejects.toThrow('invalid');
     const vision = {
       ...photo,
       providerId: deepseek,
@@ -832,10 +833,6 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         index: 1,
       }),
     ).toEqual(png);
-    const imagePart = {
-      type: 'image_url',
-      image_url: { url: `data:image/png;base64,${png.data}` },
-    };
     const user = (content: unknown[]) => ({ role: 'user', content });
     const body = () => JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body));
     expect(body().messages.at(-1)).toEqual(user([imagePart]));
@@ -869,6 +866,24 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       api.chat.image(id, photo.runId, { ...ref, index: 1 }),
     ).rejects.toThrow();
     expect(sessions.get(id, photo.runId)?.title).toBe('图片消息');
+
+    // 兼容网关的设置通过独立 IPC 保存，不在发送参数里信任渲染进程的能力声明。
+    await api.models.setModelVision(providerId, 'fixture', true);
+    const gateway = (await api.models.get()).providers.find(
+      (p) => p.id === providerId,
+    );
+    expect(gateway?.models[0]?.visionOverride).toBe(true);
+    const gatewayRun = api.chat.send({ ...photo, runId: crypto.randomUUID() });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(calls + 3));
+    expect(body().model).toBe('fixture');
+    expect(body().messages.at(-1)).toEqual(user([imagePart]));
+    finish();
+    expect((await gatewayRun).state).toBe('idle');
+    await api.models.setModelVision(providerId, 'fixture', null);
+    await expect(
+      api.chat.send({ ...photo, runId: crypto.randomUUID() }),
+    ).rejects.toThrow('invalid');
+    expect(request).toHaveBeenCalledTimes(calls + 3);
   } finally {
     chat.close();
     await disconnect?.();

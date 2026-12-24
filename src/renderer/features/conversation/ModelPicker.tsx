@@ -1,5 +1,5 @@
 import * as Switch from '@radix-ui/react-switch';
-import { Check, ChevronDown, ChevronRight, Zap } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Star, Zap } from 'lucide-react';
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -12,10 +12,12 @@ import {
   type ChatChoice,
   levelsFor,
   supportsFastMode,
+  supportsImages,
   type Thinking,
   type ThinkingCatalog,
 } from '../../../shared/chat';
-import { canUseProvider, type ModelSnapshot } from '../../../shared/models';
+import { gatewayVision, type ModelSnapshot } from '../../../shared/models';
+import { canUseModel } from '../models/model-preferences';
 
 const labels: Record<Thinking, string> = {
   off: '关闭',
@@ -27,22 +29,29 @@ const labels: Record<Thinking, string> = {
   max: '最高',
 };
 
+type MatchesModel = (providerId: string, modelId: string) => boolean;
+
 export function modelGroups(
   snapshot?: ModelSnapshot,
   catalog?: ThinkingCatalog,
+  isFavorite?: MatchesModel,
 ) {
   return (snapshot?.providers ?? []).flatMap((provider) => {
-    if (!canUseProvider(provider)) return [];
     const models = provider.models
-      .filter((m) => m.enabled && (m.manual || !m.missing))
+      .filter((m) => canUseModel(provider, m))
       .map((m) => ({
         providerId: provider.id,
         modelId: m.id,
+        favorite: !!isFavorite?.(provider.id, m.id),
         kind: provider.kind,
         label: `${provider.name} · ${m.id}`,
         levels: catalog ? levelsFor(catalog, provider.kind, m.id) : [],
         fast: !!catalog && supportsFastMode(catalog, provider.kind, m.id),
-      }));
+        vision:
+          catalog &&
+          supportsImages(catalog, provider.kind, m.id, gatewayVision(m)),
+      }))
+      .sort((a, b) => Number(b.favorite) - Number(a.favorite));
     return models.length
       ? [{ id: provider.id, name: provider.name, models }]
       : [];
@@ -67,6 +76,24 @@ function panelRows(groups: Groups) {
 function defaultThinking(levels: Thinking[]) {
   if (levels.includes('medium')) return 'medium';
   return levels[Math.floor(levels.length / 2)] ?? 'off';
+}
+
+export function defaultChoice(
+  groups: Groups,
+  isDefault: MatchesModel,
+): ChatChoice | undefined {
+  for (const group of groups) {
+    const model = group.models.find((item) =>
+      isDefault(group.id, item.modelId),
+    );
+    if (model?.levels.length) {
+      return {
+        providerId: group.id,
+        modelId: model.modelId,
+        thinking: defaultThinking(model.levels),
+      };
+    }
+  }
 }
 
 type PickerProps = {
@@ -267,6 +294,14 @@ function PickerColumns({ groups, choice, recovery, change }: PickerProps) {
             onClick={() => select(item)}
           >
             <span>{item.modelId}</span>
+            {item.favorite && (
+              <Star
+                size={12}
+                className="mr-auto"
+                fill="currentColor"
+                aria-hidden="true"
+              />
+            )}
             {(item.levels.length > 1 || item.fast) && (
               <ChevronRight size={14} aria-hidden="true" />
             )}

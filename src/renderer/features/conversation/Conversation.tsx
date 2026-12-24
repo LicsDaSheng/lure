@@ -12,18 +12,18 @@ import { useStore } from 'zustand';
 import { AgentBar } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import { Expansion } from '../../../../plugins/tools/expansion';
-import {
-  type ChatChoice,
-  type ChatSnapshot,
-  type ImageRef,
-  type QueuedMessage,
-  supportsImages,
+import type {
+  ChatChoice,
+  ChatSnapshot,
+  ImageRef,
+  QueuedMessage,
 } from '../../../shared/chat';
 import type { FileScope } from '../../../shared/files';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import type { ModelSnapshot } from '../../../shared/models';
 import { WorkspaceTools } from '../environment/WorkspaceTools';
 import { ReferenceChips } from '../library/References';
+import { useModelPreferences } from '../models/model-preferences';
 import type { Position } from '../workbench/tabs';
 import { ChatFiles } from './ChatFiles';
 import { DraftImages, LoadImage, pasteImages } from './ChatImages';
@@ -32,7 +32,7 @@ import { ConversationNavigator } from './ConversationNavigator';
 import { ConversationViews } from './ConversationViews';
 import type { ConversationModel } from './conversation-model';
 import { MessageQueue } from './MessageQueue';
-import { ModelPicker, modelGroups } from './ModelPicker';
+import { defaultChoice, ModelPicker, modelGroups } from './ModelPicker';
 import { modelFailureMessage, RetryNotice } from './ModelRetry';
 import { ProjectStatus } from './ProjectStatus';
 import { ProjectWelcome, type ProjectWelcomeProps } from './ProjectWelcome';
@@ -102,8 +102,7 @@ export function Conversation({
     (state) => state.threads[projectId] ?? emptyThread,
   );
   const catalog = useStore(chat.store, (state) => state.catalog);
-  const { draft, attachments, model, snapshot, error, choice, sessionId } =
-    thread;
+  const { draft, attachments, model, snapshot, error, sessionId } = thread;
   const { run } = model;
   const agents = run?.agents ?? snapshot?.agents ?? [];
   const selectedAgent = agents.find((a) => a.id === thread.agentId);
@@ -282,7 +281,20 @@ export function Conversation({
       delete answer.dataset.source;
     };
   }, [thread.sourceMessage, chat, projectId]);
-  const groups = useMemo(() => modelGroups(models, catalog), [models, catalog]);
+  const { isDefault, isFavorite } = useModelPreferences();
+  const groups = useMemo(
+    () => modelGroups(models, catalog, isFavorite),
+    [models, catalog, isFavorite],
+  );
+  const preferred =
+    isBlank && thread.pendingDefault
+      ? defaultChoice(groups, isDefault)
+      : undefined;
+  const choice = preferred ?? thread.choice;
+  useLayoutEffect(() => {
+    if (preferred && chat.store.getState().threads[projectId] === thread)
+      chat.patch(projectId, { choice: preferred });
+  }, [chat, projectId, thread, preferred]);
   const selected = groups
     .find((group) => group.id === choice?.providerId)
     ?.models.find((model) => model.modelId === choice?.modelId);
@@ -301,10 +313,7 @@ export function Conversation({
     run.action !== 'discard' &&
     run.action !== 'compact' &&
     !thread.queueing;
-  const vision =
-    selected && catalog
-      ? supportsImages(catalog, selected.kind, selected.modelId)
-      : undefined;
+  const vision = selected?.vision;
   const canSend =
     ready &&
     (!attachments.length || vision === true) &&
@@ -668,7 +677,9 @@ export function Conversation({
           <p role="alert">
             {vision === undefined
               ? '当前 Agent 未返回图片能力信息，请完全退出并重新启动 Lure。'
-              : '当前模型不支持图片输入，请切换至支持视觉的模型。'}
+              : selected.kind === 'openai_compatible'
+                ? '当前模型未开启图片输入。如果模型支持视觉，请在「模型设置」中打开网关，点击模型右侧的「···」开启图片输入。'
+                : '当前模型不支持图片输入，请切换至支持视觉的模型。'}
           </p>
         )}
         {collaborative && run.mainIdle && !run.stopping && (

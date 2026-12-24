@@ -117,7 +117,14 @@ export async function discoverModels(
         !row.input_modalities ||
         row.input_modalities.includes('text'),
     )
-    .map((row) => ({ id: row.id, name: row.name || row.id }));
+    .map((row) => ({
+      id: row.id,
+      name: row.name || row.id,
+      ...(compatible &&
+        row.input_modalities && {
+          reportedVision: row.input_modalities.includes('image'),
+        }),
+    }));
 }
 
 export function authUrl(raw: string) {

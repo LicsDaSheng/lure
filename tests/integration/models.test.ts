@@ -1,7 +1,14 @@
+import { EventEmitter } from 'node:events';
 import { expect, test, vi } from 'vitest';
 import { openApp } from '../../src/main/database';
+import { controller } from '../../src/main/ipc/controller';
+import { ModelFailure } from '../../src/main/models/discovery';
 import { ModelRepository } from '../../src/main/models/repository';
 import { ModelService } from '../../src/main/models/service';
+import { Settings } from '../../src/main/repositories';
+import { Host } from '../../src/main/runtime/host';
+import { service as dispatch } from '../../src/main/services';
+import { type Bridge, workerCommand } from '../../src/shared/ipc';
 import { temp } from '../fixtures/temp';
 
 function setup(path = temp()) {
@@ -19,6 +26,7 @@ function setup(path = temp()) {
     vi.fn<ConstructorParameters<typeof ModelService>[1]['codexList']>();
   const login = vi.fn<ConstructorParameters<typeof ModelService>[1]['login']>();
   const usage = vi.fn<ConstructorParameters<typeof ModelService>[1]['usage']>();
+  const notify = vi.fn();
   const service = new ModelService(repo, {
     vault,
     usage,
@@ -26,12 +34,13 @@ function setup(path = temp()) {
     codexList,
     login,
     openBrowser: vi.fn(),
-    notify: vi.fn(),
+    notify,
   });
   return {
     db,
     repo,
     service,
+    notify,
     fetchModels,
     usage,
     codexList,
@@ -40,13 +49,369 @@ function setup(path = temp()) {
     vault,
   };
 }
-const compatible = {
+const connection = {
   kind: 'openai_compatible',
-  name: '测试网关',
   baseUrl: 'https://gateway.example/v1/',
   apiKey: 'fixture-key',
+} as const;
+const compatible = {
+  ...connection,
+  name: '测试网关',
   modelIds: ['local'],
 } as const;
+
+test('发现网关模型只读、按 ID 去重，沿用地址和凭据保护且不返回异常详情', async () => {
+  const { db, repo, service, fetchModels, notify } = setup();
+  const http = { ...connection, baseUrl: 'http://gateway.example/v1' };
+  try {
+    await expect(service.discover(http)).rejects.toThrow('invalid');
+    expect(fetchModels).not.toHaveBeenCalled();
+    fetchModels
+      .mockResolvedValueOnce([
+        { id: 'remote', name: '旧名', reportedVision: true },
+        { id: 'remote', name: '远程模型', reportedVision: false },
+      ])
+      .mockResolvedValue([]);
+    await expect(
+      service.discover({ ...http, allowRemoteHttp: true }),
+    ).resolves.toEqual({
+      state: 'ready',
+      models: [{ id: 'remote', name: '远程模型', reportedVision: false }],
+    });
+    expect(service.snapshot().providers).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+
+    const id = service.save({ ...compatible, modelIds: ['local'] });
+    await service.refresh(id);
+    const before = service.snapshot();
+    const credential = repo.credential(id);
+    notify.mockClear();
+    const saved = { id, kind: connection.kind, baseUrl: connection.baseUrl };
+    await expect(
+      service.discover({
+        ...saved,
+        baseUrl: http.baseUrl,
+        allowRemoteHttp: true,
+      }),
+    ).rejects.toThrow('invalid');
+    await service.discover(saved);
+    expect(fetchModels).toHaveBeenLastCalledWith(
+      'https://gateway.example/v1',
+      connection.apiKey,
+      true,
+      expect.any(AbortSignal),
+    );
+    await service.discover({ ...saved, apiKey: null });
+    expect(fetchModels).toHaveBeenLastCalledWith(
+      'https://gateway.example/v1',
+      '',
+      true,
+      expect.any(AbortSignal),
+    );
+    for (const state of ['auth', 'manual', 'unavailable'] as const) {
+      fetchModels.mockRejectedValueOnce(
+        state === 'unavailable'
+          ? Error(connection.apiKey)
+          : new ModelFailure(state),
+      );
+      await expect(service.discover(saved)).resolves.toEqual({ state });
+    }
+    expect(service.snapshot()).toEqual(before);
+    expect(repo.credential(id)).toEqual(credential);
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('选择模式仅记录启用偏好，首次刷新失败后重启仍按实际目录区分手动与远程', async () => {
+  const first = setup();
+  let id: string;
+  try {
+    expect(() => first.service.save({ ...compatible, modelIds: [] })).toThrow(
+      'invalid',
+    );
+    expect(() =>
+      first.service.save({ ...compatible, modelIds: [], enabledModelIds: [] }),
+    ).toThrow('invalid');
+    first.fetchModels.mockRejectedValue(Error('断网'));
+    id = first.service.save({
+      ...compatible,
+      modelIds: ['local', 'both'],
+      enabledModelIds: ['local', 'remote', 'unverified'],
+    });
+    await first.service.refresh(id);
+    expect(first.service.enabledModelIds(id)).toEqual(['local']);
+    await expect(first.service.forChat(id, 'remote')).rejects.toThrow(
+      'invalid',
+    );
+  } finally {
+    first.service.close();
+    first.db.close();
+  }
+  const { db, repo, service, fetchModels } = setup(first.path);
+  try {
+    fetchModels.mockResolvedValue([
+      { id: 'remote', name: '远程' },
+      { id: 'both', name: '重名' },
+      { id: 'new', name: '以后新增' },
+    ]);
+    await service.startup();
+    expect(repo.models(id)).toMatchObject([
+      {
+        id: 'both',
+        name: '重名',
+        manual: true,
+        source: 'remote',
+        enabled: false,
+      },
+      { id: 'local', manual: true, source: null, enabled: true },
+      { id: 'new', manual: false, source: 'remote', enabled: false },
+      { id: 'remote', manual: false, source: 'remote', enabled: true },
+    ]);
+    await expect(service.forChat(id, 'unverified')).rejects.toThrow('invalid');
+    service.enableModels(id, ['remote', 'local'], false);
+    await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual([]);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('纯远程网关编辑保留开关，换密钥不继承旧目录可用性，重新选择时整体替换', async () => {
+  const { db, service, fetchModels, repo } = setup();
+  try {
+    const a = { id: 'a', name: 'A' },
+      b = { id: 'b', name: 'B' };
+    fetchModels.mockResolvedValue([a, b, { id: 'old', name: '旧账号模型' }]);
+    const id = service.save({
+      ...compatible,
+      modelIds: [],
+      enabledModelIds: ['a'],
+    });
+    await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual(['a']);
+    service.setModelEnabled(id, 'a', false);
+    service.setModelEnabled(id, 'b', true);
+    const edit = {
+      ...compatible,
+      id,
+      modelIds: [],
+      name: '新名称',
+      apiKey: '',
+    };
+    expect(service.save(edit)).toBe(id);
+    await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual(['b']);
+
+    fetchModels
+      .mockRejectedValueOnce(new ModelFailure('auth'))
+      .mockResolvedValue([a, b, { id: 'new', name: '新账号模型' }]);
+    service.save({ ...edit, apiKey: 'new-key' });
+    await service.refresh(id);
+    expect(repo.models(id)).toEqual([]);
+    await expect(service.forChat(id, 'b')).rejects.toThrow('invalid');
+    await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual(['b']);
+    await expect(service.forChat(id, 'b')).resolves.toMatchObject({
+      key: 'new-key',
+    });
+    const moved = { ...edit, baseUrl: 'https://new.example', apiKey: null };
+    service.save({ ...moved, enabledModelIds: ['new'] });
+    await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual(['new']);
+    service.save({ ...moved, enabledModelIds: [] });
+    await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual([]);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('手动列表独立编辑可清空；仅新增纯手动项默认启用，不访问密钥或干扰远程开关', async () => {
+  const { db, service, fetchModels, repo, vault, notify } = setup();
+  try {
+    fetchModels.mockResolvedValue([
+      { id: 'a', name: '远程 A' },
+      { id: 'b', name: '远程 B' },
+    ]);
+    const id = service.save({
+      ...compatible,
+      modelIds: [],
+      enabledModelIds: ['b'],
+    });
+    const official = service.save({ kind: 'deepseek', apiKey: 'test' });
+    await Promise.all([service.refresh(id), service.refresh(official)]);
+    const credential = repo.credential(id);
+    const open = vi.spyOn(vault, 'open');
+    const seal = vi.spyOn(vault, 'seal');
+    notify.mockClear();
+    fetchModels.mockClear();
+    expect(() => service.setManualModels(official, ['local'])).toThrow(
+      'invalid',
+    );
+    expect(() => service.setManualModels(id, Array(101).fill('x'))).toThrow(
+      'invalid',
+    );
+    service.setManualModels(id, ['a', 'local', 'local']);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(repo.models(id)).toMatchObject([
+      {
+        id: 'a',
+        name: '远程 A',
+        manual: true,
+        source: 'remote',
+        enabled: false,
+      },
+      { id: 'b', manual: false, enabled: true },
+      { id: 'local', manual: true, source: null, enabled: true },
+    ]);
+    service.setModelEnabled(id, 'local', false);
+    service.setManualModels(id, ['local']);
+    expect(service.enabledModelIds(id)).toEqual(['b']);
+    service.setManualModels(id, []);
+    expect(repo.models(id)).toMatchObject([
+      { id: 'a', manual: false, source: 'remote', enabled: false },
+      { id: 'b', manual: false, source: 'remote', enabled: true },
+    ]);
+    expect(open).not.toHaveBeenCalled();
+    expect(seal).not.toHaveBeenCalled();
+    expect(repo.credential(id)).toEqual(credential);
+    expect(fetchModels).not.toHaveBeenCalled();
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('批量启停支持 5000 远程加 100 手动项，失败不提交，成功仅通知一次', async () => {
+  const { db, service, fetchModels, notify } = setup();
+  try {
+    const remote = Array.from({ length: 5000 }, (_, i) => `remote-${i}`);
+    const manual = Array.from({ length: 100 }, (_, i) => `local-${i}`);
+    const all = [...remote, ...manual];
+    fetchModels.mockResolvedValue(remote.map((id) => ({ id, name: id })));
+    const input = { ...compatible, modelIds: manual, enabledModelIds: all };
+    expect(() =>
+      service.save({ ...input, enabledModelIds: [...all, 'overflow'] }),
+    ).toThrow('invalid');
+    const id = service.save(input);
+    await service.refresh(id);
+    notify.mockClear();
+    expect(() =>
+      service.enableModels(id, ['local-0', 'unknown'], false),
+    ).toThrow('invalid');
+    expect(() => service.enableModels(id, [...all, 'local-0'], false)).toThrow(
+      'invalid',
+    );
+    db.exec(`CREATE TEMP TRIGGER fail_batch BEFORE UPDATE ON provider_model_preferences
+      WHEN NEW.model_id='remote-1' BEGIN SELECT RAISE(ABORT,'中断写入'); END`);
+    expect(() => service.enableModels(id, all, false)).toThrow('中断写入');
+    db.exec('DROP TRIGGER fail_batch');
+    expect(notify).not.toHaveBeenCalled();
+    expect(service.enabledModelIds(id)).toHaveLength(all.length);
+    service.enableModels(id, all, false);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(service.enabledModelIds(id)).toEqual([]);
+    service.enableModels(id, ['remote-1', 'local-0', 'local-0'], true);
+    expect(service.enabledModelIds(id)).toEqual(['local-0', 'remote-1']);
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('模型桥接返回保存 ID，探测仅允许已启用的已知模型，凭据由主进程提供', async () => {
+  const { db, service, fetchModels } = setup();
+  const worker = Object.assign(new EventEmitter(), {
+    kill: vi.fn(),
+    postMessage: vi.fn(),
+  });
+  const probes = vi.fn();
+  worker.postMessage.mockImplementation((raw) => {
+    const cmd = workerCommand.parse(raw);
+    if (cmd.type === 'close') worker.emit('exit');
+    if (cmd.type === 'ping')
+      worker.emit('message', { type: 'pong', requestId: cmd.requestId });
+    if (cmd.type === 'chat-probe') {
+      probes(cmd);
+      worker.emit('message', {
+        type: 'chat-result',
+        requestId: cmd.requestId,
+        value: cmd.modelId === 'remote',
+      });
+    }
+  });
+  const host = new Host(() => {
+    queueMicrotask(() => worker.emit('message', { type: 'ready' }));
+    return worker;
+  }, vi.fn());
+  const handle = controller(dispatch(new Settings(db), host, service));
+  const expose = vi.fn();
+  vi.doMock('electron', () => ({
+    ipcRenderer: { invoke: (_: string, raw: unknown) => handle(true, raw) },
+    contextBridge: { exposeInMainWorld: expose },
+  }));
+  try {
+    await import('../../src/preload/index');
+    const api: Bridge = expose.mock.calls[0]?.[1];
+    const models = [
+      { id: 'remote', name: '远程', reportedVision: true },
+      { id: 'unchecked', name: '未勾选', reportedVision: true },
+    ];
+    fetchModels.mockResolvedValue(models);
+    await expect(api.models.discover(connection)).resolves.toEqual({
+      state: 'ready',
+      models,
+    });
+    const input = { ...compatible, modelIds: [], enabledModelIds: ['remote'] };
+    await expect(api.models.test(input)).resolves.toBe('ready');
+    const id = await api.models.save(input);
+    await service.refresh(id);
+    expect((await api.models.get()).providers[0]?.id).toBe(id);
+    await expect(api.models.probe(id, 'remote')).resolves.toBe(true);
+    expect(probes).toHaveBeenCalledExactlyOnceWith({
+      type: 'chat-probe',
+      requestId: expect.any(String),
+      modelId: 'remote',
+      provider: {
+        id,
+        kind: connection.kind,
+        key: connection.apiKey,
+        baseUrl: 'https://gateway.example/v1',
+        visionModels: ['remote'],
+      },
+    });
+    await expect(api.models.probe(id, 'unchecked')).rejects.toThrow('invalid');
+    await api.models.enableModels(id, ['remote'], false);
+    await expect(api.models.probe(id, 'remote')).rejects.toThrow('invalid');
+    await expect(api.models.probe(id, 'unknown')).rejects.toThrow('invalid');
+    expect(
+      await handle(true, {
+        op: 'models.probe',
+        requestId: crypto.randomUUID(),
+        params: { id, modelId: 'remote', key: 'injected' },
+      }),
+    ).toMatchObject({ ok: false, error: 'invalid' });
+    expect(probes).toHaveBeenCalledOnce();
+    await api.models.setManualModels(id, ['local']);
+    await api.models.setModelVision(id, 'local', true);
+    await expect(api.models.probe(id, 'local')).resolves.toBe(false);
+    expect(probes.mock.lastCall?.[0]).toMatchObject({
+      modelId: 'local',
+      provider: { visionModels: ['local'] },
+    });
+  } finally {
+    vi.doUnmock('electron');
+    await host.close();
+    service.close();
+    db.close();
+  }
+});
 
 test('相同提供商合并额度查询，替换密钥或断开后不复用旧余额', async () => {
   const { db, service, usage, fetchModels } = setup();
@@ -82,7 +447,9 @@ test('相同提供商合并额度查询，替换密钥或断开后不复用旧�
 
 test('兼容配置安全落库，重启读取缓存，刷新失败保留模型', async () => {
   const first = setup();
-  first.fetchModels.mockResolvedValue([{ id: 'remote', name: '远程模型' }]);
+  first.fetchModels.mockResolvedValue([
+    { id: 'remote', name: '远程模型', reportedVision: true },
+  ]);
   const id = first.service.save({
     ...compatible,
     modelIds: [...compatible.modelIds],
@@ -104,10 +471,119 @@ test('兼容配置安全落库，重启读取缓存，刷新失败保留模型',
     expect(second.fetchModels).toHaveBeenCalledOnce();
     expect(second.service.snapshot().providers[0]).toMatchObject({
       refresh: 'unavailable',
-      models: [{ id: 'local' }, { id: 'remote' }],
+      models: [{ id: 'local' }, { id: 'remote', reportedVision: true }],
     });
   } finally {
     second.db.close();
+  }
+});
+
+test('兼容网关图片能力按实例和模型隔离，手动开关优先且刷新、重启后保留', async () => {
+  const first = setup();
+  const input = { ...compatible, modelIds: ['local'] };
+  const remote = { id: 'remote', name: '远程', reportedVision: true };
+  let id: string;
+  try {
+    first.fetchModels.mockResolvedValue([remote]);
+    id = first.service.save(input);
+    const other = first.service.save({
+      ...input,
+      name: '另一个网关',
+      apiKey: null,
+    });
+    await first.service.startup();
+    const vision = async (provider: string) =>
+      (await first.service.forChat(provider, 'local')).visionModels;
+    expect(await vision(id)).toEqual(['remote']);
+    first.service.setModelVision(id, 'local', true);
+    first.service.setModelVision(id, 'remote', false);
+    await first.service.refresh(id);
+    expect(await vision(id)).toEqual(['local']);
+    expect(await vision(other)).toEqual(['remote']);
+    expect(() => first.service.setModelVision(id, 'unknown', true)).toThrow(
+      'invalid',
+    );
+  } finally {
+    first.service.close();
+    first.db.close();
+  }
+  const { db, service } = setup(first.path);
+  try {
+    const vision = async () =>
+      (await service.forChat(id, 'local')).visionModels;
+    expect(await vision()).toEqual(['local']);
+    service.setModelVision(id, 'remote', null);
+    expect(await vision()).toEqual(['local', 'remote']);
+    service.setModelEnabled(id, 'remote', false);
+    expect(await vision()).toEqual(['local']);
+    service.setModelVision(id, 'local', null);
+    expect(await vision()).toEqual([]);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('网关目录移除模型、撤回声明或更换地址后不再沿用旧图片能力', async () => {
+  const { db, service, fetchModels } = setup();
+  try {
+    const input = { ...compatible, modelIds: ['local', 'second'] };
+    fetchModels
+      .mockResolvedValueOnce(
+        input.modelIds.map((id) => ({ id, name: id, reportedVision: true })),
+      )
+      .mockResolvedValueOnce([{ id: 'second', name: 'second' }])
+      .mockResolvedValue([]);
+    const id = service.save(input);
+    await service.refresh(id);
+    const vision = async () =>
+      (await service.forChat(id, 'local')).visionModels;
+    expect(await vision()).toEqual(['local', 'second']);
+    await service.refresh(id);
+    expect(await vision()).toEqual([]);
+    service.setModelVision(id, 'local', true);
+    service.save({ ...input, id, baseUrl: 'https://new.example/v1' });
+    await service.refresh(id);
+    expect(await vision()).toEqual([]);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('无密钥网关同名手动项保留图片设置，换地址重新勾选不继承旧能力', async () => {
+  const { db, service, fetchModels } = setup();
+  try {
+    const input = {
+      ...compatible,
+      apiKey: null,
+      modelIds: [],
+      enabledModelIds: ['auto', 'forced'],
+    };
+    fetchModels.mockResolvedValue([
+      { id: 'auto', name: '自动', reportedVision: true },
+      { id: 'forced', name: '强制', reportedVision: false },
+    ]);
+    const id = service.save(input);
+    await service.refresh(id);
+    service.setModelVision(id, 'forced', true);
+    service.setManualModels(id, input.enabledModelIds);
+    const vision = async () => (await service.forChat(id, 'auto')).visionModels;
+    expect(await vision()).toEqual(['auto', 'forced']);
+
+    fetchModels.mockRejectedValue(new ModelFailure('manual'));
+    service.save({
+      ...input,
+      id,
+      baseUrl: 'https://new.example/v1',
+      modelIds: input.enabledModelIds,
+    });
+    await service.refresh(id);
+    expect(service.enabledModelIds(id)).toEqual(['auto', 'forced']);
+    expect(await vision()).toEqual([]);
+  } finally {
+    service.close();
+    db.close();
   }
 });
 
