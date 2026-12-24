@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const targets = ['windows-x64.exe', 'macos-arm64.dmg', 'macos-x64.dmg'];
-const stable = /^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+export const stable = /^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
 const compare = new Intl.Collator('en', { numeric: true }).compare;
 
 // Match published assets, not Git tags: older releases may have a different
@@ -24,6 +24,11 @@ export function selectBase(releases, version, target, requested) {
       (best && compare(base, best.version) <= 0)
     )
       continue;
+    // 版本对比用上一个正式版，不受各平台补丁基线是否可用的影响。
+    if (!target) {
+      best = { tag, version: base };
+      continue;
+    }
     const name = `Lure-${base}-${target}`;
     const asset = release.assets.find(
       (item) => item.name === name && item.state === 'uploaded',

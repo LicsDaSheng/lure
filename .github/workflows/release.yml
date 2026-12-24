@@ -37,6 +37,13 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'push'
+        with:
+          node-version-file: .nvmrc
+      - name: Validate tag, package version and release notes before building
+        if: github.event_name == 'push'
+        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME"
 
   build:
     needs: prepare
@@ -124,6 +131,9 @@ jobs:
           zstd --version
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
           node scripts/release-patches.mjs "$RUNNER_TEMP/releases.json"
+      - name: Render release notes from the tag and verified assets
+        if: github.event_name == 'push'
+        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/releases.json"
       - uses: actions/upload-artifact@v4
         with:
           name: patches-and-checksums
@@ -146,10 +156,11 @@ jobs:
         working-directory: assets
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           sha256sum --check SHA256SUMS
+          # The title and body travel with the checksums but are not downloadable assets.
+          test -s RELEASE_TITLE
+          test -s RELEASE.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Lure $VERSION" --generate-notes \
-            --notes 'Binary patches require the exact base installer and zstd. Run `zstd -d -M1024MB --patch-from=OLD_INSTALLER PATCH_FILE -o NEW_INSTALLER` and verify the result against SHA256SUMS.' \
-            ./*
+            --title "$(cat RELEASE_TITLE)" --notes-file RELEASE.md \
+            ./Lure-* ./SHA256SUMS
