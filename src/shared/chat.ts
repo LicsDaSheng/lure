@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import {
+  agentAction,
   agentControl,
   agentId,
   agentInfo,
+  agentRef,
+  delegation,
   sender,
 } from '../../plugins/subagents/contract';
 import {
@@ -15,6 +18,7 @@ import { mcpProgram, sshMachine } from './environment';
 import { reference } from './library';
 import { modelId, providerId, providerKind } from './models';
 import { workspaceChoice } from './projects';
+import { type SkillRef, skillPolicy, skillRefs } from './skills';
 
 export const thinkingLevel = z.enum([
   'off',
@@ -118,21 +122,35 @@ export const imageRef = z.union([
 ]);
 export type ImageRef = z.infer<typeof imageRef>;
 const text = z.string().max(64000);
+// Durable 用户条目和排队条目共用的展示元数据。正文快照只写入模型消息。
+export const skillInputData = z.strictObject({
+  choice: chatChoice,
+  skills: skillRefs,
+  text,
+});
+const skills = skillRefs.optional();
 const inputFields = {
   text,
+  skills,
   images: z.array(chatImage).min(1).max(maxImages).optional(),
 };
 function validInput(input: {
   text: string;
   images?: ChatImage[];
+  skills?: SkillRef[];
+  target?: number;
   continueId?: string;
 }) {
-  return input.images ? !input.continueId : !!input.text.trim();
+  if (input.skills && (input.continueId || input.target)) return false;
+  return input.images
+    ? !input.continueId
+    : !!input.text.trim() || !!input.skills?.length;
 }
-export function sessionTitle(text: string) {
+export function sessionTitle(text: string, skills?: SkillRef[]) {
+  const title =
+    text.trim() || skills?.map((skill) => `@${skill.name}`).join(' ') || '';
   return (
-    Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 60).join('') ||
-    '图片消息'
+    Array.from(title.replace(/\s+/g, ' ')).slice(0, 60).join('') || '图片消息'
   );
 }
 export const sessionList = z.array(
@@ -171,6 +189,7 @@ export const sendInput = chatChoice
   })
   .refine(validInput)
   .refine((input) => !input.workspace || input.sessionId === null)
+  .refine((input) => !input.skills || input.workspace?.kind !== 'new')
   .refine(
     (input) =>
       !input.target ||
@@ -182,8 +201,8 @@ export const sendInput = chatChoice
 export type SendInput = z.infer<typeof sendInput>;
 const mode = z.enum(['steer', 'followUp']);
 const queuedMessage = z
-  .strictObject({ id: numericId, mode, text, imageCount })
-  .refine((item) => !!item.text.trim() || !!item.imageCount);
+  .strictObject({ id: numericId, mode, text, imageCount, skills })
+  .refine((item) => !!item.text.trim() || !!item.imageCount || !!item.skills);
 export type QueuedMessage = z.infer<typeof queuedMessage>;
 export const queueOperation = z.union([
   z
@@ -231,6 +250,8 @@ const modelCall = z.strictObject({
       contextChars: z.int().nonnegative().optional(),
       contextRef: contextRef.optional(),
       projectChars: z.int().nonnegative().optional(),
+      skillChars: z.int().nonnegative().optional(),
+      skillCount: z.int().nonnegative().optional(),
       toolsAdded: z.int().nonnegative(),
     })
     .optional(),
@@ -240,7 +261,9 @@ export const toolRecord = z.strictObject({
   id: z.string(),
   modelCall: modelCall.optional(),
   role: z.literal('tool'),
-  agent: sender.optional(),
+  agent: agentRef.optional(),
+  agentAction: agentAction.optional(),
+  delegation: delegation.optional(),
   name: z.string().min(1).max(256),
   path: z.string().max(512),
   status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),
@@ -298,6 +321,7 @@ export const chatMessage = z.union([
     sender: sender.optional(),
     text: z.string(),
     imageCount,
+    skills,
     modelId: z.string().optional(),
     modelCall: modelCall.optional(),
   }),
@@ -331,12 +355,14 @@ export const projectContext = z.strictObject({
   machine: sshMachine.optional(),
   mcp: mcpProgram.optional(),
   agentKnowledge: z.boolean().optional(),
+  skillPolicy: skillPolicy.optional(),
 });
 export type ProjectContext = z.infer<typeof projectContext>;
 const recoveryAction = z.enum(['resume', 'discard']);
 export const activeRun = chatProgress.extend({
   id: z.uuid(),
   imageCount,
+  skills,
   text: z.string(),
   stopping: z.boolean(),
   action: recoveryAction.or(z.literal('compact')).optional(),

@@ -93,6 +93,10 @@ export function App() {
         select={navigate}
         leave={() => navigate('home')}
         models={models}
+        skills={{
+          selectedProject,
+          current: (projectId) => chat.store.getState().threads[projectId],
+        }}
         preferences={preferences}
         saving={saving}
         failed={failed}

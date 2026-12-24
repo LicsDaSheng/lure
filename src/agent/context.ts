@@ -17,9 +17,9 @@ import {
 import {
   type ChatChoice,
   type ContextUsage,
-  chatChoice,
   fallbackContextWindow,
 } from '../shared/chat';
+import { inputChoice } from './skills/input';
 
 // 模型配置与输入一同提交。用量仅是按末条记录校验的缓存，不保存任何消息、图片或凭据。
 export const ContextDoc = defineDoc<{
@@ -96,7 +96,7 @@ async function priorChoice(root: Conversation, before: number) {
     const input = page.items.find(
       (e) => e.kind === 'lure.input' || e.kind === 'lure.followUp',
     );
-    if (input || !page.next) return chatChoice.safeParse(input?.data).data;
+    if (input || !page.next) return inputChoice(input?.data);
     page = await root.entries(range, 100, page.next, ctx);
   }
 }

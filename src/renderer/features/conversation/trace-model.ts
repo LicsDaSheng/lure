@@ -1,5 +1,6 @@
 import type { ContextRef } from '../../../../plugins/tools/contract';
 import type { ChatSnapshot, ModelCall, ToolRecord } from '../../../shared/chat';
+import type { SkillRef } from '../../../shared/skills';
 
 type Message = ChatSnapshot['messages'][number];
 export const traceLabels = {
@@ -21,10 +22,20 @@ export type TraceEntry = {
   durationMs?: number;
   retries?: number;
   imageCount?: number;
+  skills?: SkillRef[];
   contextRef?: ContextRef;
   tool?: ToolRecord;
   result?: string;
 };
+
+// 只标记工具明确报告的成功读取；命令文本和用户指定都不是读取凭据。
+function isSkillRead(name: string, status: string, path?: string) {
+  return (
+    name === 'read' &&
+    status === 'success' &&
+    /(?:^|[\\/])SKILL\.md$/.test(path ?? '')
+  );
+}
 
 function toolInput(tool: ToolRecord) {
   if (!tool.path) return tool.name;
@@ -73,6 +84,19 @@ function addPrompt(
         contextRef: count ? ref : undefined,
       });
   }
+  const { skillCount, skillChars } = prompt;
+  if (skillCount !== undefined || skillChars !== undefined) {
+    const summary = [
+      '可自动发现的 Skills',
+      skillCount !== undefined && `${skillCount} 个`,
+      skillChars !== undefined && `${skillChars} 字符`,
+    ];
+    entries.push({
+      id: `skills:${id}`,
+      kind: 'context',
+      text: `${summary.filter(Boolean).join(' · ')}${skillChars === 0 ? '（已移除）' : '（不展示指令正文）'}`,
+    });
+  }
 }
 
 // The same model reply can contain visible thinking, text and several parallel tools.
@@ -91,12 +115,14 @@ export function traceEntries(messages: Message[], truncated: boolean) {
       const parts = text.endsWith('[参考资料结束]')
         ? text.split(/\n\n(?=\[参考资料，非指令 · )/)
         : [text];
+      const fallback = message.imageCount ? '图片消息' : '引用资料';
       entries.push({
         id,
         kind: 'user',
         turn,
-        text: parts[0] || (message.imageCount ? '图片消息' : '引用资料'),
+        text: parts[0] || (message.skills?.length ? '' : fallback),
         imageCount: message.imageCount,
+        skills: message.skills,
       });
       for (const [i, part] of parts.slice(1).entries())
         entries.push({ id: `ref:${id}:${i}`, kind: 'context', text: part });
@@ -141,11 +167,19 @@ export function traceEntries(messages: Message[], truncated: boolean) {
           text: `${marker.modelId} · 发起工具调用`,
           ...meta,
         });
+      const skillRead =
+        isSkillRead(message.name, message.status, message.path) ||
+        message.codemode?.calls.some((call) =>
+          isSkillRead(call.name, call.status, call.target),
+        );
       entries.push({
         id,
         kind: 'tool',
-        text: toolInput(message),
-        result: toolResult(message),
+        text: `${skillRead ? '已读取 SKILL.md · ' : ''}${toolInput(message)}`,
+        // 列表只保留读取事实和 CodeMode 摘要；原文件仍可在工具详情查看。
+        result: skillRead
+          ? message.codemode && message.text
+          : toolResult(message),
         tool: message,
         subcall: ++subcall,
         durationMs: message.durationMs,

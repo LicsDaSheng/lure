@@ -89,6 +89,7 @@ const tools = (body: Request) => body.tools?.map((t) => t.function.name).sort();
 test('主对话先空闲，三个只读子代理并行完成，结果分别送达一次，重开可独立分页', async () => {
   const dir = temp();
   const release = deferred();
+  const before = Date.now();
   const progress: ChatProgress[] = [];
   const bodies = simulate(async (b) => {
     const { role, content } = last(b);
@@ -141,6 +142,24 @@ test('主对话先空闲，三个只读子代理并行完成，结果分别送�
       `任务-${row.name}`,
       `检查完成-任务-${row.name}`,
     ]);
+    const [spawn] = result.messages.flatMap((m) =>
+      m.role === 'tool' && m.agent?.id === row.id ? [m] : [],
+    );
+    expect(spawn?.delegation?.task).toBe(`任务-${row.name}`);
+    expect(spawn?.delegation?.startedAt).toBeGreaterThanOrEqual(before);
+    expect(spawn?.agent?.deliveryId).toBeGreaterThan(0);
+    expect(result.messages).toContainEqual(
+      expect.objectContaining({
+        sender: {
+          id: row.id,
+          name: row.name,
+          outcome: 'answered',
+          deliveryId: spawn?.agent?.deliveryId,
+          reportedAt: expect.any(Number),
+          answerId: Number(page.messages[1]?.id.split(':')[0]),
+        },
+      }),
+    );
   }
   await expect(readOlder(dir, 100, 999)).rejects.toThrow();
   const calls = bodies.length;
@@ -195,7 +214,18 @@ test('运行时限制并发，停止一个子代理不影响另一个，按 ID �
   await dispatch({ mode: 'agent', action: 'archive', id: b.id });
   for (const row of required(rows).slice(2))
     await dispatch({ mode: 'agent', action: 'stop', id: row.id });
-  expect((await done).agents?.find((x) => x.id === b.id)?.archived).toBe(true);
+  const stopped = await done;
+  expect(stopped.agents?.find((x) => x.id === b.id)?.archived).toBe(true);
+  const reports = stopped.messages.flatMap((m) =>
+    m.role === 'assistant' && m.sender ? [m.sender] : [],
+  );
+  expect(reports).toContainEqual({
+    id: b.id,
+    name: b.name,
+    outcome: 'stopped',
+    deliveryId: expect.any(Number),
+    reportedAt: expect.any(Number),
+  });
   const next = await sendChat(
     dir,
     {
@@ -210,6 +240,11 @@ test('运行时限制并发，停止一个子代理不影响另一个，按 ID �
   );
   expect(next.agents?.find((x) => x.id === b.id)?.archived).toBe(false);
   expect(next.messages.some((m) => m.text === '继续查资料')).toBe(false);
+  expect(
+    next.messages.flatMap((m) =>
+      m.role === 'assistant' && m.sender ? [m.sender] : [],
+    ),
+  ).toEqual(reports);
   expect(
     (await readOlder(dir, Number.MAX_SAFE_INTEGER, b.id)).messages.at(-1)?.text,
   ).toBe('已完成');
@@ -281,7 +316,7 @@ test('只读重开和放弃不调用模型，明确恢复后不会再次创建�
   expect((await readChat(copy)).state).toBe('idle');
 });
 
-test('CodeMode 一次性协作校验结构化回复、归档，结果只交给脚本', async () => {
+test.each(['wait', 'once'])('CodeMode %s 只交给脚本', async (mode) => {
   const bodies = simulate((b) => {
     const { role, content } = last(b);
     if (content === turn.text)
@@ -289,7 +324,7 @@ test('CodeMode 一次性协作校验结构化回复、归档，结果只交给�
         [
           'codemode',
           {
-            code: `const r=await tools.subagent({action:'spawn',name:'临时',task:'结构化请求',once:true,schema:{type:'object',properties:{count:{type:'integer'}},required:['count']}});text(JSON.stringify(r))`,
+            code: `const r=await tools.subagent({action:'spawn',name:'临时',task:'结构化请求',${mode}:true,schema:{type:'object',properties:{count:{type:'integer'}},required:['count']}});text(JSON.stringify(r))`,
           },
         ],
       ];
@@ -304,7 +339,9 @@ test('CodeMode 一次性协作校验结构化回复、归档，结果只交给�
     false,
     project,
   );
-  expect(result.agents).toMatchObject([{ name: '临时', archived: true }]);
+  expect(result.agents).toMatchObject([
+    { name: '临时', archived: mode === 'once' },
+  ]);
   expect(last(required(bodies.at(-1))).content).toContain('"count":12');
   expect(
     result.messages.filter((m) => m.role === 'assistant' && m.sender),
@@ -367,6 +404,54 @@ test('fork 继承上轮而不包含当前输入，可在授权工作区和同一
   expect(JSON.stringify(child?.messages)).not.toContain(turn.text);
   expect(JSON.stringify(child?.messages)).toContain('独立工作区');
   expect(result.agents?.[0]?.forked).toBe(true);
+});
+
+test('子代理按自己的工作区和实际 read 授权获得目录，不沿用主代理的 Skill', async () => {
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const projectRoot = temp(),
+    agentRoot = temp();
+  for (const [path, name] of [
+    [projectRoot, '主技能'],
+    [agentRoot, '独立技能'],
+  ] as const) {
+    const folder = join(path, '.lure', 'skills', name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      `---\ndescription: ${name}\n---\n不能自动注入`,
+    );
+  }
+  const project = {
+    projectRoot,
+    agentWorktrees: [{ id: crypto.randomUUID(), path: agentRoot }],
+    skillPolicy: { user: false, project: true, roam: false },
+  };
+  const bodies = simulate((b) =>
+    last(b).content === turn.text
+      ? [
+          spawn('只读', {
+            tools: ['read'],
+            location: { folder: agentRoot },
+            context: 'fork',
+          }),
+          spawn('通信', { tools: [], context: 'fork' }),
+        ]
+      : '完成',
+  );
+  const dir = temp();
+  const signal = new AbortController().signal;
+  await sendChat(dir, input, signal, vi.fn(), false, project);
+  await sendChat(dir, turn, signal, vi.fn(), true, project);
+  const prompt = (text: string) =>
+    required(bodies.find((b) => last(b).content === text))
+      .messages.filter((m) => m.role === 'system')
+      .map((m) => m.content)
+      .join('');
+  expect(prompt(turn.text)).toContain('主技能');
+  expect(prompt('任务-只读')).toContain('独立技能');
+  expect(prompt('任务-只读')).not.toContain('主技能');
+  expect(prompt('任务-通信')).not.toMatch(/主技能|独立技能/);
+  expect(JSON.stringify(bodies)).not.toContain('不能自动注入');
 });
 
 test('子代理尝试递归创建、越权写入会被拒绝，主代理下轮仍可委派', async () => {
@@ -534,6 +619,32 @@ test('list、answer、configure 读取已完成子代理，重新分派时使用
   expect(result.agents).toMatchObject([
     { name: '助理', tools: ['write', 'subagent'] },
   ]);
+  const calls = result.messages.filter((m) => m.role === 'tool');
+  expect(calls.map((m) => m.agentAction)).toEqual([
+    'spawn',
+    'list',
+    'answer',
+    'configure',
+    'send',
+  ]);
+  const assignments = calls.filter((m) => m.delegation);
+  expect(assignments).toMatchObject([
+    { agentAction: 'spawn', delegation: { task: '任务-助理' } },
+    {
+      agentAction: 'send',
+      delegation: { task: '重新分派', startedAt: expect.any(Number) },
+    },
+  ]);
+  const ids = assignments.map((m) => m.agent?.deliveryId);
+  expect(ids[1]).toBeGreaterThan(0);
+  expect(ids[1]).not.toBe(ids[0]);
+  expect(
+    result.messages.flatMap((m) =>
+      m.role === 'assistant' && m.sender?.outcome === 'answered'
+        ? [m.sender.deliveryId]
+        : [],
+    ),
+  ).toEqual(ids);
   const next = required(requests.find((b) => last(b).content === '重新分派'));
   expect(tools(next)).toEqual(['subagent', 'write']);
   const toolReplies = requests.flatMap((b) =>
@@ -626,6 +737,11 @@ test('子代理可向主对话提问；主代理工具停止子任务后不再�
     project,
   );
   expect(result.agents).toMatchObject([{ archived: true, name: '提问' }]);
+  const stop = result.messages.find(
+    (m) => m.role === 'tool' && m.agentAction === 'stop',
+  );
+  expect(stop).toMatchObject({ status: 'success', agent: { name: '提问' } });
+  expect(stop).not.toHaveProperty('agent.outcome');
   expect(
     result.messages.filter((m) => m.role === 'assistant' && m.sender),
   ).toMatchObject([{ text: '需确认范围' }]);
@@ -770,9 +886,11 @@ test('configure 可用 null 恢复继承；模型和目录必须在当前项目�
   });
   const result = await sendChat(dir, turn, signal, () => {}, false, project);
   expect(result.agents).toMatchObject([{ name: '助手', tools: ['subagent'] }]);
-  expect(
-    result.messages.filter((m) => m.role === 'tool' && m.status === 'failed'),
-  ).toHaveLength(2);
+  const failed = result.messages.filter(
+    (m) => m.role === 'tool' && m.status === 'failed',
+  );
+  expect(failed).toHaveLength(2);
+  for (const call of failed) expect(call).not.toHaveProperty('delegation');
   await sendChat(
     dir,
     { ...turn, text: '恢复继承', modelId: 'model-b' },

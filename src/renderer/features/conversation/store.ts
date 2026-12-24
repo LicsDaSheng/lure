@@ -4,6 +4,7 @@ import type {
   ActiveRun,
   ChatChoice,
   ChatImage,
+  ChatPage,
   ChatSnapshot,
   ExecutionOptions,
   ImageRef,
@@ -15,6 +16,12 @@ import type {
 import { interruption, sessionTitle } from '../../../shared/chat';
 import { attachmentText, type Reference } from '../../../shared/library';
 import type { WorkspaceChoice } from '../../../shared/projects';
+import {
+  maxSkillTotalBytes,
+  type SkillInfo,
+  type SkillRef,
+  skillError,
+} from '../../../shared/skills';
 import {
   ConversationModel,
   type ConversationSource,
@@ -33,6 +40,10 @@ export const stopMessages: Record<
 
 function referenceError(error: unknown) {
   if (!(error instanceof Error)) return;
+  if (error.message === 'skill_budget')
+    return `所选 Skill 文件合计超过 ${maxSkillTotalBytes / 1024} KiB，未发送。请减少选择后重试。`;
+  if (error.message === 'skill')
+    return 'Skill 已变更或失效，未发送。请移除后重新选择。';
   if (error.message === 'budget') return '引用超出预算，请缩小范围或移除。';
   if (error.message === 'conflict' || error.message === 'missing')
     return '引用已变更或不可用，未发送。请重新预览、更新或移除引用。';
@@ -51,12 +62,19 @@ type Draft = Pick<
   | 'draft'
   | 'agentDrafts'
   | 'references'
+  | 'skills'
   | 'attachments'
   | 'choice'
   | 'error'
   | 'unsaved'
   | 'workspace'
 >;
+// 说明和路径仅供选择时查看；所有发送入口都只交给主进程核验身份。
+function selectedSkills(skills?: SkillInfo[]): SkillRef[] | undefined {
+  return skills?.length
+    ? skills.map(({ id, name, source }) => ({ id, name, source }))
+    : undefined;
+}
 function readyImages(attachments: Attachment[]) {
   return attachments.flatMap(({ image }) => (image ? [image] : []));
 }
@@ -75,6 +93,7 @@ type Thread = {
   pendingDefault?: boolean;
   draft: string;
   references?: Reference[];
+  skills?: SkillInfo[];
   attachments: Attachment[];
   attachmentError?: string;
   error?: string;
@@ -83,6 +102,19 @@ type Thread = {
   queueing?: boolean;
   model: ConversationModel;
 };
+function saveDraft(thread: Thread): Draft {
+  return {
+    draft: thread.draft,
+    agentDrafts: thread.agentDrafts,
+    attachments: thread.attachments,
+    references: thread.references,
+    skills: thread.skills,
+    error: thread.error,
+    unsaved: thread.unsaved,
+    workspace: thread.workspace,
+    choice: thread.choice,
+  };
+}
 type Patch = Partial<Thread> & { run?: ActiveRun };
 const loadError =
   '无法加载对话，请检查 Agent 连接。若会话库缺失或损坏，请从备份恢复，不要覆盖原文件。';
@@ -93,7 +125,10 @@ export const emptyThread: Thread = {
   model: new ConversationModel(),
 };
 // 终态快照只含最新一页。有重叠时保留已加载的前缀；没有重叠时不能跨缺口拼接。
-function mergeLatest(previous: ChatSnapshot | undefined, latest: ChatSnapshot) {
+export function mergeLatest<T extends ChatPage>(
+  previous: ChatPage | undefined,
+  latest: T,
+): T {
   if (!previous || !latest.truncated) return latest;
   const first = latest.messages[0]?.id;
   const overlap = previous.messages.findIndex((m) => m.id === first);
@@ -212,6 +247,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         thread.draft ||
         thread.attachments.length ||
         thread.references?.length ||
+        thread.skills?.length ||
         thread.workspace)
     )
       thread.pendingDefault = false;
@@ -232,6 +268,9 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     return thread;
   }
   function patch(id: string, changes: Patch) {
+    // 切换草稿的工作区后必须在新目录重新选择；切换会话则显式恢复该会话的选择。
+    if ('workspace' in changes && !('skills' in changes))
+      changes = { ...changes, skills: undefined };
     const thread = apply(current(id), changes);
     // 运行中的草稿也属于该会话，切换回来时从同一个 job 还原。
     const job = thread.model.run && jobs.get(thread.model.run.id);
@@ -243,12 +282,12 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
   // 从资料预览返回时只更新指定的草稿字段，等对话重新可见再聚焦输入框。
   function compose(
     projectId: string,
-    changes: Pick<Patch, 'draft' | 'references'>,
+    changes: Pick<Patch, 'draft' | 'references' | 'skills' | 'agentId'>,
   ) {
     patch(projectId, {
       ...changes,
       focusRequest: (current(projectId).focusRequest ?? 0) + 1,
-      ...(changes.references && { error: undefined }),
+      ...((changes.references || changes.skills) && { error: undefined }),
     });
   }
   async function load(projectId: string) {
@@ -359,16 +398,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     }
     const blank = `blank:${projectId}`;
     if (!thread.model.run && thread.sessionId !== undefined)
-      drafts.set(thread.sessionId ?? blank, {
-        draft: thread.draft,
-        agentDrafts: thread.agentDrafts,
-        attachments: thread.attachments,
-        references: thread.references,
-        error: thread.error,
-        unsaved: thread.unsaved,
-        workspace: thread.workspace,
-        choice: thread.choice,
-      });
+      drafts.set(thread.sessionId ?? blank, saveDraft(thread));
     const active = [...jobs.values()].find(
       (j) => j.projectId === projectId && j.thread.sessionId === sessionId,
     )?.thread;
@@ -394,6 +424,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       draft: saved?.draft ?? '',
       attachments: saved?.attachments ?? [],
       references: saved?.references,
+      skills: saved?.skills,
       attachmentError: undefined,
       choice: saved?.choice ?? (sessionId === null ? initialChoice : undefined),
       // 仅新建时允许有效默认模型优先于继承值，切回空白草稿不重新预选。
@@ -541,7 +572,9 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         options.continueId !== snapshot.continueId)
     )
       return;
-    const images = !action && !continuing ? readyImages(attachments) : [];
+    const sendingDraft = !action && !continuing && !target;
+    const images = sendingDraft ? readyImages(attachments) : [];
+    const skills = sendingDraft ? selectedSkills(before.skills) : undefined;
     const recoveryId = snapshot.recoveryId;
     const runId = crypto.randomUUID();
     const fresh = !sessionId || before.unsaved;
@@ -579,7 +612,8 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         !choice ||
         snapshot.state === 'recovery' ||
         (!continuing &&
-          ((!draft.trim() && !images.length) ||
+          ((!draft.trim() && !images.length && !skills) ||
+            (skills && fresh && before.workspace?.kind === 'new') ||
             images.length !== attachments.length))
       )
         return;
@@ -592,9 +626,9 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
           ...choice,
           ...options,
           text: continuing ? '继续执行' : draft,
-          ...(!target &&
-            !continuing &&
+          ...(sendingDraft &&
             before.references?.length && { references: before.references }),
+          ...(skills && { skills }),
           ...(images.length && { images }),
         });
     }
@@ -609,7 +643,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       local.set(id, {
         id,
         projectId,
-        title: sessionTitle(draft),
+        title: sessionTitle(draft, skills),
         updated: Date.now(),
       });
     }
@@ -618,10 +652,10 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       unsaved: false,
       hasBlank: sessionId === null ? false : before.hasBlank,
       choice: target ? before.choice : (choice ?? snapshot.choice),
-      draft: action || continuing || target ? before.draft : '',
-      attachments: action || continuing || target ? before.attachments : [],
-      references:
-        action || continuing || target ? before.references : undefined,
+      draft: sendingDraft ? '' : before.draft,
+      attachments: sendingDraft ? [] : before.attachments,
+      references: sendingDraft ? undefined : before.references,
+      skills: sendingDraft ? undefined : before.skills,
       ...(target && { agentDrafts: { ...before.agentDrafts, [target]: '' } }),
       attachmentError: undefined,
       error: undefined,
@@ -629,10 +663,10 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         id: runId,
         sequence: 0,
         action,
-        text:
-          action || continuing || target
-            ? ''
-            : draft + attachmentText(before.references ?? []),
+        text: sendingDraft
+          ? draft + attachmentText(before.references ?? [])
+          : '',
+        ...(skills && { skills }),
         ...(images.length && { imageCount: images.length }),
         partial: '',
         stopping: false,
@@ -641,7 +675,15 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     markRead(id);
     jobs.set(runId, { projectId, thread: current(projectId), images });
     publish();
-    return track(projectId, id, runId, request, before);
+    // 失败也只恢复本次真正消费掉的草稿，子代理与主对话的输入相互独立。
+    return track(
+      projectId,
+      id,
+      runId,
+      request,
+      sendingDraft ? before : undefined,
+      target ? { target, draft } : undefined,
+    );
   }
   async function track(
     projectId: string,
@@ -649,6 +691,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     runId: string,
     request: () => Promise<ChatSnapshot>,
     before?: Thread,
+    agentDraft?: { target: number; draft: string },
   ) {
     try {
       const result = await request();
@@ -673,13 +716,20 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       let unsaved = false;
       let history: ChatSnapshot | undefined;
       try {
+        // Skill 在写入会话前核验。明确拒绝时保留已加载的历史页，新草稿仍未落库。
+        const rejected =
+          !!before &&
+          error instanceof Error &&
+          skillError.safeParse(error.message).success;
         unsaved =
           !!before &&
           (!before.sessionId || !!before.unsaved) &&
-          !(await window.lure.chat.list()).some((s) => s.id === id);
-        history = unsaved
-          ? before?.snapshot
-          : await source.history(projectId, id);
+          (rejected ||
+            !(await window.lure.chat.list()).some((s) => s.id === id));
+        history =
+          unsaved || rejected
+            ? before?.snapshot
+            : await source.history(projectId, id);
       } catch {
         /* 保留重载入口 */
       }
@@ -688,6 +738,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         !currentDraft?.draft &&
         !currentDraft?.attachments.length &&
         !currentDraft?.references?.length &&
+        !currentDraft?.skills?.length &&
         history?.state !== 'recovery';
       update(runId, {
         run: undefined,
@@ -698,9 +749,16 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         ...(restore &&
           before && {
             draft: before.draft,
-            agentDrafts: before.agentDrafts,
             attachments: before.attachments,
             references: before.references,
+            skills: before.skills,
+          }),
+        ...(agentDraft &&
+          !currentDraft?.agentDrafts?.[agentDraft.target] && {
+            agentDrafts: {
+              ...currentDraft?.agentDrafts,
+              [agentDraft.target]: agentDraft.draft,
+            },
           }),
         error:
           referenceError(error) ??
@@ -718,16 +776,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
     } finally {
       const finished = jobs.get(runId)?.thread;
       if (finished && current(projectId).sessionId !== id)
-        drafts.set(id, {
-          draft: finished.draft,
-          agentDrafts: finished.agentDrafts,
-          attachments: finished.attachments,
-          references: finished.references,
-          choice: finished.choice,
-          error: finished.error,
-          unsaved: finished.unsaved,
-          workspace: finished.workspace,
-        });
+        drafts.set(id, saveDraft(finished));
       jobs.delete(runId);
       const status = finished?.snapshot?.state;
       const activity =
@@ -760,6 +809,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       draft,
       attachments,
       references,
+      skills,
       queueing,
     } = current(projectId);
     if (
@@ -776,14 +826,17 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
       if (!run.queued?.some((item) => item.id === operation.id)) return;
     } else {
       const images = readyImages(attachments);
+      const refs = selectedSkills(skills);
       if (
-        (!draft.trim() && !images.length) ||
+        (!draft.trim() && !images.length && !refs) ||
         draft !== operation.text ||
         images.length !== attachments.length
       )
         return;
       request = {
-        ...operation,
+        mode: operation.mode,
+        text: draft,
+        ...(refs && { skills: refs }),
         ...(images.length && { images }),
         ...(references?.length && { references }),
       };
@@ -803,6 +856,7 @@ export function createChatStore(source: ConversationSource = window.lure.chat) {
         ...(operation.mode !== 'withdraw' &&
           latest && {
             ...(latest.draft === draft && { draft: '' }),
+            skills: latest.skills?.filter((item) => !skills?.includes(item)),
             references: latest.references?.filter(
               (item) => !references?.includes(item),
             ),

@@ -16,6 +16,7 @@ export class EnvironmentService {
     private workspaces: WorkspaceService,
     private call: EnvironmentCall,
     private confirm: (where: string, argv: string[]) => Promise<boolean>,
+    private localSkills?: { home: string; open: () => Promise<void> },
   ) {}
   async run(request: EnvironmentRequest): Promise<EnvironmentResult> {
     try {
@@ -30,6 +31,27 @@ export class EnvironmentService {
     switch (request.action) {
       case 'list':
         return { machines: this.machines.list() };
+      case 'skillSettings':
+        return {
+          skillSettings: this.projects.skills(request.projectId, request.patch),
+        };
+      case 'openSkills':
+        if (!this.localSkills) throw Error('本机目录不可用');
+        await this.localSkills.open();
+        return {};
+      case 'skills':
+        if (request.projectId) break;
+        if (!this.localSkills) throw Error('本机目录不可用');
+        return this.call({
+          action: 'skills',
+          target: {
+            cwd: this.localSkills.home,
+            projectId: 'home',
+            workspaceId: 'home',
+          },
+          policy: { ...this.projects.skills().global, project: false },
+          refresh: request.refresh,
+        });
       case 'scan':
         return this.call(request);
       case 'trust': {
@@ -72,6 +94,7 @@ export class EnvironmentService {
       }
     }
     const { projectId } = request;
+    if (!projectId) throw Error('项目不可用');
     const project = this.projects.list().find((p) => p.id === projectId);
     if (!project) throw Error('项目不可用');
     if (request.action === 'program')
@@ -108,6 +131,12 @@ export class EnvironmentService {
       projectId,
       workspaceId: id,
     };
+    if (operation.action === 'skills')
+      return this.call({
+        ...operation,
+        target,
+        policy: this.projects.skills(projectId).effective,
+      });
     return this.call({ ...operation, target });
   }
 }

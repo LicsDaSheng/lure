@@ -84,6 +84,8 @@ for (const file of files) {
           conversationRpc ||
           (scope === 'renderer' && id === '@tanstack/react-virtual') ||
           (scope === 'main' && id === '@parcel/watcher') ||
+          (file.replaceAll('\\', '/') === 'src/agent/skills/parser.ts' &&
+            id === 'js-yaml') ||
           allowed[scope].includes(id.split('/')[0]) ||
           (['main', 'agent'].includes(scope) && isBuiltin(id));
       if (!valid) throw Error(`${file} 禁止依赖 ${id}`);

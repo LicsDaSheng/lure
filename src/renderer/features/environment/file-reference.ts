@@ -27,9 +27,13 @@ export function insertFileReferences(
   return { draft: prefix + after, caret: prefix.length };
 }
 
-export function insertFileReference(draft: string, path: string) {
+// 只有明确选择候选时才消费末尾的 @ 查询，不解析正文中的字面量。
+export function withoutFileQuery(draft: string) {
   const query = fileQuery(draft);
-  const end = draft.length;
-  const start = query === undefined ? end : end - query.length - 1;
-  return insertFileReferences(draft, [path], start, end).draft;
+  return query === undefined ? draft : draft.slice(0, -query.length - 1);
+}
+
+export function insertFileReference(draft: string, path: string) {
+  const start = withoutFileQuery(draft).length;
+  return insertFileReferences(draft, [path], start, draft.length).draft;
 }

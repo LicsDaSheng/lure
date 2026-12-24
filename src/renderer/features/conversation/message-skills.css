@@ -1,0 +1,38 @@
+.message-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-user-message .message-skills {
+  justify-content: flex-end;
+  max-width: 85%;
+}
+.message-skills:not(:last-child) {
+  margin-bottom: 8px;
+}
+.message-skill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--selected);
+  color: var(--primary);
+  font-size: 12px;
+  line-height: 18px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.message-skill svg {
+  flex: none;
+}
+.queue-text .message-skills {
+  display: inline;
+}
+.queue-text .message-skill {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.chat-turn[data-highlighted] .message-skills:last-child .message-skill {
+  box-shadow: 0 0 0 2px var(--ring);
+}

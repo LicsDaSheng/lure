@@ -1,75 +1,173 @@
-.agent-bar,
-.agent-heading {
+.agent-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--muted-foreground);
-}
-.agent-bar {
   border: 0;
   min-width: 0;
   margin-inline: 0;
-  overflow-x: auto;
-  padding: 2px;
-  scrollbar-width: thin;
-}
-.agent-heading {
-  flex-wrap: wrap;
-}
-.agent-heading strong {
-  color: var(--heading);
-  margin-right: auto;
-}
-.agent-pill,
-.agent-stop-main,
-.agent-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
+  padding: 4px 6px 4px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 6%, var(--content));
   color: var(--muted-foreground);
+  font-size: 13px;
+}
+.agent-bar[data-compact="true"] {
+  padding-block: 0;
+  background: transparent;
   font-size: 12px;
-  min-height: 28px;
-  border-radius: 8px;
-  padding: 3px 8px;
 }
-.agent-pill {
-  background: var(--input);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding-inline: 10px;
+.agent-all {
+  flex: none;
+  margin-left: auto;
+  color: var(--primary);
 }
-.agent-pill strong {
-  max-width: 18ch;
+.agent-bar:not([aria-label]) .agent-all {
+  color: inherit;
+}
+.agent-bar strong,
+.agent-entry strong {
   color: var(--foreground);
+  font-weight: 600;
+}
+.agent-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.agent-summary [data-state] {
+  font-weight: 500;
+}
+:is(.agent-bar, .agent-list) [data-state="failed"] {
+  color: var(--error);
+}
+:is(.agent-bar, .agent-list) [data-state="interrupted"] {
+  color: var(--warning);
+}
+:is(.agent-bar, .agent-list) [data-state="working"] {
+  color: var(--primary);
+}
+:is(.agent-bar, .agent-list) [data-state="idle"] {
+  color: var(--success);
+}
+.agent-bar > button,
+.agent-picker {
+  min-width: 0;
+  padding-inline: 6px;
+  border-radius: 8px;
+  gap: 5px;
+  white-space: nowrap;
+}
+.agent-bar:where([data-compact="true"]) > button {
+  min-height: 26px;
+}
+.agent-picker {
+  color: var(--heading);
+  font-size: 14px;
+  font-weight: 600;
+}
+.agent-picker[data-recipient="true"] {
+  color: var(--link);
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 500;
+}
+.agent-bar svg,
+.agent-picker svg,
+.agent-list svg {
+  flex: none;
+}
+.agent-bar > svg,
+.agent-list [aria-current] > svg {
+  color: var(--primary);
+}
+.agent-direct strong,
+.agent-picker span,
+.agent-entry strong,
+.agent-entry small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
 }
-.agent-pill[data-state="working"] span,
-.agent-link {
-  color: var(--primary);
-}
-.agent-pill[data-state="failed"] span {
-  color: var(--error);
-}
-:is(.agent-pill, .agent-stop-main, .agent-link):not(:disabled):hover {
+:is(.agent-bar button, .agent-picker, .agent-list button):hover,
+:is(.agent-picker, .agent-all):has(+ :popover-open) {
   background: var(--hover);
 }
-:is(.agent-pill, .agent-stop-main, .agent-link):focus-visible {
+:is(.agent-bar button, .agent-picker, .agent-list button):focus-visible {
   outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
-.agent-link {
+
+/* 使用原生 popover 的隐式锚点，三个入口分别向空白处展开。 */
+.agent-list {
+  position: fixed;
+  inset: auto;
+  position-area: top span-left;
+  justify-self: end;
+  align-self: end;
+  margin: 6px 0;
+  width: min(356px, 100% - 12px);
+  max-height: min(400px, 60vh, 100% - 16px);
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--popover);
+  box-shadow: var(--popover-shadow);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:where(.agent-picker) + .agent-list {
+  position-area: bottom span-right;
+  justify-self: start;
+  align-self: start;
+}
+:where(.agent-picker[data-recipient="true"]) + .agent-list {
+  position-area: top span-right;
+  align-self: end;
+}
+.agent-list section + section {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.agent-list h3 {
+  padding: 6px 9px;
   font-weight: 500;
-  padding-inline: 4px;
-  overflow-wrap: anywhere;
 }
-.agent-stop-main:disabled {
-  color: var(--disabled-foreground);
-  opacity: 0.65;
+.agent-list button {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 10px;
+  text-align: left;
+  white-space: nowrap;
 }
-.agent-report {
-  border-left: 2px solid var(--border-strong);
-  padding-left: 12px;
+.agent-list button[aria-current] {
+  background: var(--selected);
+}
+.agent-entry {
+  flex: 1;
+  min-width: 0;
+}
+.agent-entry > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.agent-entry small {
+  display: block;
+  font-size: inherit;
+  margin-top: 2px;
+}
+@media (max-width: 640px), (max-height: 560px) {
+  .agent-list {
+    position-area: none;
+    inset: auto 12px 16px;
+    margin: auto;
+    width: min(356px, 100% - 24px);
+    max-height: 76vh;
+  }
+  .agent-picker[data-recipient="false"] + .agent-list {
+    inset: 16px 12px auto;
+  }
 }

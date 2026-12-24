@@ -6,10 +6,13 @@ export const Expansion = createContext<Map<string, boolean> | undefined>(
 );
 export function useExpansion(key: string, initial: boolean) {
   const memory = useContext(Expansion);
-  const [value, update] = useState(() => memory?.get(key) ?? initial);
+  // 默认值可随运行阶段改变。用户手动开合后，以当前记录自己的选择为准。
+  const [choice, update] = useState<{ key: string; open: boolean }>();
+  const value =
+    choice?.key === key ? choice.open : (memory?.get(key) ?? initial);
   function set(open: boolean) {
     memory?.set(key, open);
-    update(open);
+    update({ key, open });
   }
   return [value, set] as const;
 }

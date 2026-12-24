@@ -161,6 +161,7 @@ export const Carrier = defineTask<Delivery, Checkpoint, Answer | null>({
         const { team, row, quiet } = await release(tx, task.input, task.id);
         const stopped = settled.reason === 'aborted';
         let report = mode === 'report';
+        let answerId: number | undefined;
         if (
           settled.status === 'done' &&
           settled.type === 'input' &&
@@ -169,6 +170,7 @@ export const Carrier = defineTask<Delivery, Checkpoint, Answer | null>({
           if ((row.delivered[from] ?? 0) >= settled.answer) report = false;
           else if (mode !== 'person') row.delivered[from] = settled.answer;
           row.last = answer;
+          answerId = settled.answer;
         } else if (stopped) {
           if (
             quiet ||
@@ -182,6 +184,8 @@ export const Carrier = defineTask<Delivery, Checkpoint, Answer | null>({
           const data = {
             id: to,
             name: row.name,
+            deliveryId: task.id,
+            ...(answerId !== undefined && { answerId }),
             outcome: stopped
               ? 'stopped'
               : 'error' in answer

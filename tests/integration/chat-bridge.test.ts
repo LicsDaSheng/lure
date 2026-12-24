@@ -7,12 +7,18 @@ import { openApp } from '../../src/main/database';
 import { controller } from '../../src/main/ipc/controller';
 import { ModelRepository } from '../../src/main/models/repository';
 import { ModelService } from '../../src/main/models/service';
-import { Projects, Sessions, Settings } from '../../src/main/repositories';
+import {
+  Machines,
+  Projects,
+  Sessions,
+  Settings,
+} from '../../src/main/repositories';
 import { Library } from '../../src/main/repositories/library';
 import { Host } from '../../src/main/runtime/host';
 import { service } from '../../src/main/services';
 import { ChatService } from '../../src/main/services/chat';
 import { ConversationRpc } from '../../src/main/services/conversation-rpc';
+import { EnvironmentService } from '../../src/main/services/environment';
 import { ProjectService } from '../../src/main/services/projects';
 import {
   conversationChannel,
@@ -92,6 +98,18 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       models,
       new ProjectService(projects, async () => null),
       chat,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new EnvironmentService(
+        new Machines(db),
+        projects,
+        sessions,
+        chat.workspaces,
+        host.environment,
+        vi.fn(),
+      ),
     ),
   );
   await reads.start(handle);
@@ -159,6 +177,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       ),
   );
   vi.stubGlobal('fetch', request);
+  vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', root);
   try {
     const ready = host.health();
     await import('../../src/agent/index');
@@ -326,7 +345,14 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     git('init', '-q', '-b', 'main');
     const instructions = join(projectPath, 'AGENTS.md');
     writeFileSync(instructions, 'committed-instructions');
-    git('add', 'AGENTS.md');
+    const folder = join(projectPath, '.lure', 'skills', 'check');
+    mkdirSync(folder, { recursive: true });
+    const skillFile = join(folder, 'SKILL.md');
+    writeFileSync(
+      skillFile,
+      '---\ndescription: Worktree 技能\n---\n仅提供给模型的正文',
+    );
+    git('add', 'AGENTS.md', '.lure/skills/check/SKILL.md');
     git(
       '-c',
       'user.name=Test',
@@ -337,6 +363,12 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       'base',
     );
     writeFileSync(instructions, 'local-instructions');
+    writeFileSync(
+      skillFile,
+      '---\ndescription: 主目录技能\n---\n仅提供给模型的正文',
+    );
+    const policy = { action: 'skillSettings' as const, projectId: id };
+    await api.environment({ ...policy, patch: { project: true } });
     const fresh = await api.chat.send({
       ...params,
       runId: crypto.randomUUID(),
@@ -363,10 +395,33 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     });
     expect(await api.projects.gitStatus(id, first)).toMatchObject({
       branch: 'main',
-      changedFiles: 1,
+      changedFiles: 2,
     });
     const prompt = String(request.mock.calls.at(-1)?.[1]?.body);
     expect(prompt).toContain('committed-instructions');
+    expect(prompt).toContain('Worktree 技能');
+    expect(prompt).not.toContain('主目录技能');
+    expect(prompt).not.toContain('仅提供给模型的正文');
+    const { skillListing } = await api.environment({
+      action: 'skills',
+      projectId: id,
+      sessionId: fresh.sessionId,
+    });
+    if (skillListing?.status !== 'ready' || !skillListing.skills[0])
+      throw Error('缺少技能');
+    const { id: skillId, name, source } = skillListing.skills[0];
+    const skills = [{ id: skillId, name, source }];
+    expect(skillListing.skills[0].description).toBe('Worktree 技能');
+    expect(JSON.stringify(skillListing)).not.toContain('仅提供给模型的正文');
+    // 不能把别的工作区的引用用于首发。失败后没有残留会话。
+    const wrong = {
+      ...params,
+      sessionId: null,
+      skills,
+      runId: crypto.randomUUID(),
+    };
+    await expect(api.chat.send(wrong)).rejects.toThrow('skill');
+    expect(sessions.get(id, wrong.runId)).toBeUndefined();
     expect(prompt).not.toContain('local-instructions');
     expect(prompt).toContain(JSON.stringify(tree.path).slice(1, -1));
     expect(fresh.sessionId).not.toBe(first);
@@ -436,6 +491,18 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       ...steer,
       operation: { ...steer.operation, references },
     });
+    const local = (await api.environment({ action: 'skills', projectId: id }))
+      .skillListing;
+    if (local?.status !== 'ready' || !local.skills[0])
+      throw Error('缺少本地技能');
+    const localSkill = {
+      ...steer.operation,
+      skills: [{ id: local.skills[0].id, name, source }],
+    };
+    await api.environment({ ...policy, patch: { project: false } });
+    await expect(
+      api.chat.queue({ ...steer, operation: localSkill }),
+    ).rejects.toThrow('skill');
     await expect(
       api.chat.queue({ ...steer, projectId: other }),
     ).rejects.toThrow('invalid');
@@ -792,6 +859,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
       providerId: deepseek,
       modelId: 'deepseek-flash',
     };
+    await api.environment({ ...policy, patch: { project: true } });
     const sent = api.chat.send(vision);
     const imageTarget = {
       projectId: id,
@@ -804,7 +872,12 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     });
     await api.chat.queue({
       ...imageTarget,
-      operation: { mode: 'followUp', text: '', images: [png] },
+      operation: {
+        mode: 'followUp',
+        text: '',
+        images: [png],
+        skills: localSkill.skills,
+      },
     });
     await vi.waitFor(async () => {
       const active = (await api.chat.history(id, photo.runId)).active;
@@ -812,10 +885,16 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
         imageCount: 1,
         queued: [
           { mode: 'steer', text: '比对', imageCount: 2 },
-          { mode: 'followUp', text: '', imageCount: 1 },
+          {
+            mode: 'followUp',
+            text: '',
+            imageCount: 1,
+            skills: localSkill.skills,
+          },
         ],
       });
       expect(JSON.stringify(active)).not.toContain(png.data);
+      expect(JSON.stringify(active)).not.toContain('仅提供给模型的正文');
     });
     const queued = (await api.chat.history(id, photo.runId)).active
       ?.queued?.[0];
@@ -841,7 +920,10 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(calls + 2));
     expect(body().messages.slice(-2)).toEqual([
       user([{ type: 'text', text: '比对' }, imagePart, imagePart]),
-      user([imagePart]),
+      user([
+        { type: 'text', text: expect.stringContaining('仅提供给模型的正文') },
+        imagePart,
+      ]),
     ]);
     finish();
     const completed = await sent;
@@ -851,7 +933,7 @@ test('贯通沙箱桥接、项目会话、子进程协议和 Durable；拒绝伪
     expect(history.messages.filter((m) => m.role === 'user')).toMatchObject([
       { text: '', imageCount: 1 },
       { text: '比对', imageCount: 2 },
-      { text: '', imageCount: 1 },
+      { text: '', imageCount: 1, skills: localSkill.skills },
     ]);
     const ref = {
       kind: 'entry' as const,

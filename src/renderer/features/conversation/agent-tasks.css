@@ -1,0 +1,222 @@
+.agent-tasks {
+  margin-block: 16px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  overflow: hidden;
+  font-size: 13px;
+  container-type: inline-size;
+}
+.agent-tasks button:focus-visible {
+  outline-offset: -3px;
+}
+.task-heading,
+.task-open,
+.task-line,
+.task-label,
+.task-title,
+.task-track {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.task-heading,
+.task-open {
+  width: 100%;
+  color: var(--muted-foreground);
+  text-align: left;
+  padding-left: 18px;
+}
+.task-heading {
+  min-height: 48px;
+  padding-right: 15px;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+.task-heading strong {
+  margin-right: auto;
+}
+.task-heading strong,
+.task-title strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--heading);
+}
+.task-heading :where(svg:first-child) {
+  color: var(--primary);
+}
+.task-heading[aria-expanded="false"] :where(svg:last-child) {
+  transform: rotate(-90deg);
+}
+.task-heading:hover {
+  background: var(--hover);
+}
+.task-track {
+  gap: 3px;
+  max-width: 75px;
+}
+.task-track i {
+  width: 15px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border);
+}
+.task-track i[data-state="idle"] {
+  background: var(--success);
+}
+.task-track i[data-state="failed"] {
+  background: var(--error);
+}
+.task-track i[data-state="interrupted"] {
+  background: var(--warning);
+}
+.agent-task {
+  border-top: 1px solid var(--divider);
+}
+.task-line {
+  padding-right: 9px;
+}
+.task-line:has(.task-open:is(:hover, :focus-visible)) {
+  background: color-mix(in srgb, var(--selected) 45%, var(--content));
+  box-shadow: inset 3px 0 var(--ring);
+}
+.task-open {
+  gap: 12px;
+  min-height: 76px;
+  padding-block: 10px;
+  flex: 1;
+}
+.task-open:disabled {
+  cursor: default;
+}
+.task-open svg {
+  flex: none;
+}
+.task-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  background: var(--code);
+  border-radius: 11px;
+}
+.task-open:is(:hover, :focus-visible) .task-icon {
+  color: var(--primary);
+  background: var(--selected);
+}
+.task-body {
+  min-width: 0;
+  flex: 1;
+}
+.task-title {
+  gap: 10px;
+}
+.task-title strong,
+.task-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-elapsed {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.task-preview {
+  display: block;
+  margin-top: 4px;
+}
+.task-label {
+  gap: 5px;
+  white-space: nowrap;
+  flex: none;
+  font-weight: 500;
+}
+.agent-task[data-state="working"] .task-label {
+  color: var(--primary);
+}
+.agent-task[data-state="idle"] .task-label {
+  color: var(--success);
+}
+.agent-task[data-state="failed"] .task-label,
+.task-failed {
+  color: var(--error);
+}
+.agent-task[data-state="interrupted"] .task-label,
+.task-paused {
+  color: var(--warning);
+}
+.task-control {
+  flex: none;
+  width: 28px;
+  margin-left: 4px;
+  border-radius: 7px;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+.task-control:hover:not(:disabled) {
+  color: var(--primary);
+  background: var(--hover);
+}
+.agent-task[data-state="working"] .task-control:hover:not(:disabled) {
+  color: var(--error);
+}
+.task-control[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.task-report {
+  padding: 0 20px 14px;
+}
+.agent-stop-main,
+.agent-stop-all {
+  flex: none;
+  color: var(--muted-foreground);
+  padding-inline: 8px;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  min-height: 28px;
+}
+.agent-stop-all {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.agent-stop-main:disabled,
+.agent-stop-all:disabled {
+  opacity: 0.6;
+}
+.agent-stop-main:hover:not(:disabled),
+.agent-stop-all:hover:not(:disabled) {
+  color: var(--error);
+  background: var(--selected);
+}
+@container (width < 490px) {
+  .task-heading,
+  .task-open {
+    padding-left: 10px;
+    gap: 6px;
+  }
+  .task-track,
+  .task-icon,
+  .task-elapsed {
+    display: none;
+  }
+  .task-heading {
+    padding-right: 8px;
+  }
+  .task-label {
+    font-size: 12px;
+  }
+  .task-preview {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}
+@container (width < 610px) {
+  .chat-controls:has(.agent-stop-all) {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+}

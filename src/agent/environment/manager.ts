@@ -26,6 +26,7 @@ import type {
   ExecutionTarget,
   Machine,
 } from '../../shared/environment';
+import { SkillCatalog } from '../skills/catalog';
 import { browse, directory, FileIndexes, preview } from './files';
 import { Forwards } from './forwards';
 import { Terminals } from './terminals';
@@ -40,6 +41,7 @@ export class EnvironmentManager {
   >();
   private scans = new Map<string, Pending>();
   private indexes = new FileIndexes();
+  readonly skills = new SkillCatalog();
   private terminals: Terminals;
   private forwards = new Forwards();
   private closed = false;
@@ -83,6 +85,7 @@ export class EnvironmentManager {
       if (old.revision > revision) throw Error('连接配置已过期');
       void old.connection.close();
       this.indexes.close();
+      this.skills.close(key);
     }
     let connection: Connection;
     if (machine)
@@ -122,6 +125,7 @@ export class EnvironmentManager {
     const old = this.connections.get(machine.id);
     this.connections.delete(machine.id);
     this.indexes.close();
+    this.skills.close(machine.id);
     await old?.connection.close();
     await forgetHostKey(this.ssh(machine));
   }
@@ -201,6 +205,16 @@ export class EnvironmentManager {
     const env = this.environment(target);
     const { cwd } = target;
     switch (job.action) {
+      case 'skills':
+        return {
+          skillListing: await this.skills.list(
+            env,
+            target.machine,
+            job.policy,
+            signal,
+            job.refresh,
+          ),
+        };
       case 'verify':
         if ((await directory(env, cwd, ctx)) !== cwd)
           throw Error('目录已被替换');
@@ -260,6 +274,7 @@ export class EnvironmentManager {
     this.forwards.close();
     this.scans.clear();
     this.indexes.close();
+    this.skills.close();
     await Promise.allSettled(
       [...this.connections.values()].map((x) => x.connection.close()),
     );

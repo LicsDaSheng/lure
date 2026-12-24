@@ -520,6 +520,37 @@ it('搜索设置只筛选导航，回车打开结果，清空搜索不影响右�
   expect(screen.getByDisplayValue('草稿')).toBeDefined();
 });
 
+it('搜索技能进入独立 Skills 设置，首次打开和切换对话后都使用当前项目与会话', async () => {
+  await renderTwoProjects();
+  const environment = vi.fn<Bridge['environment']>(async ({ action }) => {
+    const global = { user: true, project: false, roam: false };
+    return action === 'skillSettings'
+      ? { skillSettings: { global, effective: global, overrides: {} } }
+      : { skillListing: { status: 'ready', skills: [], skipped: [] } };
+  });
+  window.lure.environment = environment;
+  const check = async (projectId: string, sessionId: string) => {
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    const search = screen.getByRole('searchbox', { name: '搜索设置' });
+    fireEvent.change(search, { target: { value: '技能' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    screen.getByRole('button', { name: 'Skills', current: 'page' });
+    await screen.findByRole('heading', { name: '当前工作区技能' });
+    expect(environment).toHaveBeenCalledWith({
+      action: 'skills',
+      projectId,
+      sessionId,
+    });
+  };
+  await check('a', 'first');
+  fireEvent.click(screen.getByRole('button', { name: '返回工作区' }));
+  await screen.findByText('回答甲');
+  fireEvent.click(screen.getByRole('button', { name: '项目乙' }));
+  fireEvent.click(screen.getByRole('button', { name: '对话乙' }));
+  await screen.findByText('回答乙');
+  await check('b', 'second');
+});
+
 it('通用设置默认一档，调整后已有对话立即按新档位显示，不重载历史', async () => {
   const { history } = await renderTwoProjects();
   expect(screen.queryByText('分析甲')).toBeNull();

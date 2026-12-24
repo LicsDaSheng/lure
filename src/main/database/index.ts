@@ -17,6 +17,7 @@ import { optionalApiKey } from './migrations/013';
 import { modelPreferences } from './migrations/014';
 import { reconcileModelPreferences } from './migrations/015';
 import { modelVision } from './migrations/016';
+import { skills } from './migrations/017';
 export function transaction<T>(db: DatabaseSync, work: () => T) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -45,7 +46,10 @@ export const migrations = [
   modelPreferences,
   reconcileModelPreferences,
   modelVision,
+  skills,
 ];
+export class DatabaseVersionError extends Error {}
+
 export function migrate(db: DatabaseSync, steps = migrations) {
   // SQLite 变更唯一键需重建父表，禁止中途级联删除；提交前完整检查所有引用。
   const foreignKeys =
@@ -59,11 +63,12 @@ export function migrate(db: DatabaseSync, steps = migrations) {
       const versions = db
         .prepare('SELECT version FROM schema_migrations ORDER BY version')
         .all();
-      if (
-        versions.length > steps.length ||
-        versions.some((v, i) => v.version !== i + 1)
-      )
-        throw Error('不支持的数据库版本');
+      if (versions.some((v, i) => v.version !== i + 1))
+        throw new DatabaseVersionError('不支持的数据库版本：迁移记录不连续。');
+      if (versions.length > steps.length)
+        throw new DatabaseVersionError(
+          `不支持的数据库版本：当前为 ${versions.length}，此版本最高支持 ${steps.length}。请使用较新的 Lure 打开。`,
+        );
       steps.forEach((sql, i) => {
         if (i < versions.length) return;
         if (typeof sql === 'string') db.exec(sql);

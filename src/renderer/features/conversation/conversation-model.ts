@@ -1,4 +1,9 @@
-import type { ActiveRun, ChatSnapshot, ToolRecord } from '../../../shared/chat';
+import type {
+  ActiveRun,
+  ChatPage,
+  ChatSnapshot,
+  ToolRecord,
+} from '../../../shared/chat';
 import type { Bridge } from '../../../shared/ipc';
 
 export type ConversationSource = Pick<
@@ -42,6 +47,15 @@ function rowOf(message: Message): Row {
   };
 }
 
+type UserInput = Pick<ActiveRun, 'text' | 'imageCount' | 'skills'>;
+function inputChanged(previous?: UserInput, next?: UserInput) {
+  return (
+    previous?.text !== next?.text ||
+    previous?.imageCount !== next?.imageCount ||
+    previous?.skills !== next?.skills
+  );
+}
+
 function updateRow(row: Row, message: Message, dirty: Set<Notify>) {
   const previous = row.content.read();
   if (previous === message) return;
@@ -55,14 +69,10 @@ function updateRow(row: Row, message: Message, dirty: Set<Notify>) {
       previous.text !== message.text
     )
       row.summary?.set(message, dirty);
+  } else if (previous.role === 'user' && message.role === 'user') {
+    if (!inputChanged(previous, message)) return;
   } else if (previous.text === message.text) return;
   row.content.set(message, dirty);
-}
-
-function append(turns: Row[][], row: Row) {
-  const last = turns.at(-1);
-  if (!last || row.role === 'user') turns.push([row]);
-  else last.push(row);
 }
 
 export type Layout = {
@@ -88,6 +98,26 @@ export class ConversationModel {
   private committedById = new Map<string, Row>();
   private live = new Map<string, Row>();
   private current?: ActiveRun;
+  // 仅为手动加载过更早记录的成员保留分页，随父会话释放。
+  readonly agentPages = new Map<number, ChatPage>();
+  constructor(private readonly scope: 'main' | 'subagent' = 'main') {}
+
+  // 分派消息在子对话中是新问题，不应把前一次追问的最终回答折入执行过程。
+  private append(turns: Row[][], row: Row) {
+    const last = turns.at(-1);
+    const message = row.content.read();
+    if (
+      !last ||
+      message.role === 'user' ||
+      (this.scope === 'subagent' &&
+        message.role === 'assistant' &&
+        message.sender &&
+        !message.sender.outcome)
+    )
+      turns.push([row]);
+    else last.push(row);
+  }
+
   get run() {
     return this.current;
   }
@@ -105,7 +135,7 @@ export class ConversationModel {
       const row = prior?.role === message.role ? prior : rowOf(message);
       updateRow(row, message, dirty);
       index.set(row.id, row);
-      append(committed, row);
+      this.append(committed, row);
     }
     // Pagination can extend a truncated first turn. Only regroup changed turns.
     this.committed = committed.map((turn) => {
@@ -130,8 +160,7 @@ export class ConversationModel {
     let rebuild =
       changedHistory ||
       previous?.id !== run?.id ||
-      previous?.text !== run?.text ||
-      previous?.imageCount !== run?.imageCount ||
+      inputChanged(previous, run) ||
       previous?.action !== run?.action ||
       previous?.stopping !== run?.stopping ||
       previous?.mainIdle !== run?.mainIdle ||
@@ -148,7 +177,22 @@ export class ConversationModel {
         const prior = before[index];
         if (prior === message) continue;
         const row = this.live.get(message.id);
-        if (!row || row.role !== message.role || prior?.id !== message.id)
+        if (
+          !row ||
+          row.role !== message.role ||
+          prior?.id !== message.id ||
+          // 对话导航订阅布局；同一补充消息的 Skill 变化也会改变导航标题。
+          (message.role === 'user' &&
+            prior.role === 'user' &&
+            inputChanged(prior, message)) ||
+          // 委派和停止回执可改变本轮或先前任务卡，即使本帧没有追加消息也要重排。
+          (message.role === 'tool' &&
+            message.name === 'subagent' &&
+            prior.role === 'tool' &&
+            (prior.status !== message.status ||
+              prior.agent?.id !== message.agent?.id ||
+              prior.agent?.deliveryId !== message.agent?.deliveryId))
+        )
           rebuild = true;
         else updateRow(row, message, dirty);
       }
@@ -185,15 +229,16 @@ export class ConversationModel {
         const tail = turns.at(-1);
         if (tail && tail === this.committed.at(-1) && message.role !== 'user')
           turns[turns.length - 1] = tail.slice();
-        append(turns, row);
+        this.append(turns, row);
       };
       if (run) {
-        if (!run.action && (run.text || run.imageCount))
+        if (!run.action && (run.text || run.imageCount || run.skills?.length))
           add({
             id: `user:${run.id}`,
             role: 'user',
             text: run.text,
             ...(run.imageCount && { imageCount: run.imageCount }),
+            ...(run.skills && { skills: run.skills }),
           });
         for (const message of run.records ?? empty) add(message);
         if (run.thought && !next.has(run.thought.id)) add(run.thought);

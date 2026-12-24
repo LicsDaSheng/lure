@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { project } from './projects';
+import { skillListing, skillPatch, skillPolicy, skillSettings } from './skills';
 
 const word = z
   .string()
@@ -72,6 +73,30 @@ const operations = [
 ] as const;
 export const environmentRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('openSkills') }),
+  z
+    .strictObject({
+      action: z.literal('skillSettings'),
+      projectId: z.uuid().optional(),
+      patch: skillPatch.optional(),
+    })
+    .refine(
+      (request) =>
+        !!request.projectId ||
+        !Object.values(request.patch ?? {}).includes(null),
+    ),
+  z
+    .strictObject({
+      action: z.literal('skills'),
+      ...scope,
+      projectId: z.uuid().optional(),
+      refresh: z.boolean().optional(),
+    })
+    .refine(
+      (request) =>
+        !(request.sessionId && request.workspaceId) &&
+        (!!request.projectId || !(request.sessionId || request.workspaceId)),
+    ),
   address.extend({ action: z.literal('scan') }),
   z.strictObject({ action: z.literal('trust'), token: z.uuid() }),
   z.strictObject({ action: z.enum(['remove', 'test']), machineId: z.uuid() }),
@@ -100,6 +125,12 @@ export const environmentJob = z.discriminatedUnion('action', [
   z.strictObject({ action: z.enum(['test', 'forget']), machine: sshMachine }),
   z.strictObject({ action: z.literal('place'), machine: sshMachine, folder }),
   z.strictObject({
+    action: z.literal('skills'),
+    ...target,
+    policy: skillPolicy,
+    refresh: z.boolean().optional(),
+  }),
+  z.strictObject({
     action: z.enum([
       'verify',
       'canonical',
@@ -120,6 +151,8 @@ export const environmentJob = z.discriminatedUnion('action', [
 export type EnvironmentJob = z.infer<typeof environmentJob>;
 const entry = z.strictObject({ path: z.string(), directory: z.boolean() });
 export const environmentResult = z.strictObject({
+  skillSettings: skillSettings.optional(),
+  skillListing: skillListing.optional(),
   machines: z.array(sshMachine).optional(),
   machine: sshMachine.optional(),
   project: project.optional(),

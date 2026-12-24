@@ -11,6 +11,12 @@ import {
   workspace,
 } from '../../shared/projects';
 import { type ProxySettings, proxySettings } from '../../shared/proxy';
+import {
+  type SkillPatch,
+  type SkillSettings,
+  skillPatch,
+  skillPolicy,
+} from '../../shared/skills';
 import { transaction } from '../database';
 
 class Repository {
@@ -109,6 +115,41 @@ export class Machines extends Repository {
   }
 }
 export class Projects extends Repository {
+  // json_patch 的 null 表示删除覆盖，而不是把当前默认值复制到项目。
+  skills(projectId?: string, change?: SkillPatch): SkillSettings {
+    if (change) {
+      const patch = skillPatch.parse(change);
+      if (projectId) {
+        this.db
+          .prepare(
+            "UPDATE projects SET skillOverrides=json_patch(skillOverrides, ?) WHERE id=? AND status='active'",
+          )
+          .run(JSON.stringify(patch), projectId);
+      } else {
+        if (Object.values(patch).includes(null))
+          throw Error('全局设置不能继承');
+        this.db
+          .prepare(
+            'UPDATE settings SET skillPolicy=json_patch(skillPolicy, ?) WHERE id=1',
+          )
+          .run(JSON.stringify(patch));
+      }
+    }
+    const raw = this.db
+      .prepare('SELECT skillPolicy FROM settings WHERE id=1')
+      .get()?.skillPolicy;
+    if (typeof raw !== 'string') throw Error('缺少技能设置');
+    const global = skillPolicy.parse(JSON.parse(raw));
+    if (!projectId) return { global, overrides: {}, effective: global };
+    const local = this.db
+      .prepare(
+        "SELECT skillOverrides FROM projects WHERE id=? AND status='active'",
+      )
+      .get(projectId)?.skillOverrides;
+    if (typeof local !== 'string') throw Error('项目不可用');
+    const overrides = skillPolicy.partial().parse(JSON.parse(local));
+    return { global, overrides, effective: { ...global, ...overrides } };
+  }
   machine(projectId: string) {
     const id = this.db
       .prepare('SELECT machineId FROM projects WHERE id=?')
@@ -207,6 +248,11 @@ export class Sessions extends Repository {
         )
         .run(id, project, title, `sessions/${id}`, Date.now(), workspaceId);
     });
+  }
+  cancelCreation(id: string) {
+    this.db
+      .prepare("DELETE FROM sessions WHERE id=? AND status='creating'")
+      .run(id);
   }
   setStopReason(id: string, reason: ChatSnapshot['stopReason']) {
     this.db

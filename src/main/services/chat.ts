@@ -1,4 +1,4 @@
-import { lstat } from 'node:fs/promises';
+import { lstat, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { ArchiveChange } from '../../../plugins/subagents/contract';
@@ -22,6 +22,7 @@ import {
   supportsImages,
   thinkingCatalog,
 } from '../../shared/chat';
+import { SkillFailure } from '../../shared/skills';
 import { ModelFailure } from '../models/discovery';
 import type { ModelService } from '../models/service';
 import type { Projects, Sessions } from '../repositories';
@@ -218,7 +219,7 @@ export class ChatService {
       throw new ModelFailure('invalid');
     return this.start(params.projectId, params.sessionId, {
       ...this.freeze(params.projectId, params),
-      title: sessionTitle(params.text),
+      title: sessionTitle(params.text, params.skills),
     }).then((result) => {
       if (params.references && result.sessionId)
         this.library?.recordCitations(
@@ -265,6 +266,10 @@ export class ChatService {
         requestId: crypto.randomUUID(),
         targetId,
         operation: frozen,
+        ...('skills' in frozen &&
+          frozen.skills && {
+            skillPolicy: this.projects.skills(projectId).effective,
+          }),
       });
       if (
         operation.mode !== 'withdraw' &&
@@ -277,7 +282,8 @@ export class ChatService {
           operation.references,
           true,
         );
-    } catch {
+    } catch (error) {
+      if (error instanceof SkillFailure) throw error;
       throw new ModelFailure('unavailable');
     }
   }
@@ -344,6 +350,8 @@ export class ChatService {
               'text' in params && !params.continueId && !params.target
                 ? params.text
                 : '',
+            ...('skills' in params &&
+              params.skills && { skills: params.skills }),
             ...('images' in params &&
               params.images && { imageCount: params.images.length }),
             action: 'action' in params ? params.action : undefined,
@@ -501,6 +509,7 @@ export class ChatService {
             machine: this.projects.machine(projectId),
             mcp: this.projects.program(projectId),
             agentKnowledge: tools?.agentKnowledge,
+            skillPolicy: this.projects.skills(projectId).effective,
             ...(await this.agentResources(projectId, choice.providerId)),
             projectRoot: (await this.workspaces.resolve(projectId, sessionId))
               .path,
@@ -704,6 +713,7 @@ export class ChatService {
       machine: this.projects.machine(projectId),
       mcp: this.projects.program(projectId),
       agentKnowledge: tools?.agentKnowledge,
+      skillPolicy: this.projects.skills(projectId).effective,
     };
     try {
       signal.throwIfAborted();
@@ -720,6 +730,7 @@ export class ChatService {
             thinking,
             fastMode,
             text,
+            skills: params.skills,
             images,
             maxTurns,
             continueId,
@@ -736,6 +747,14 @@ export class ChatService {
       if (!this.closed) this.sessions.mark(id, 'ready');
       return { ...snapshot, sessionId: id };
     } catch (error) {
+      // Skill 校验在 Agent 打开会话库之前完成。只撤销本次预留的空目录，不删除任何已有文件。
+      if (error instanceof SkillFailure) {
+        if (!previous && !this.closed) {
+          this.sessions.cancelCreation(id);
+          await rmdir(dir).catch(() => {});
+        }
+        throw error;
+      }
       if (!previous && !this.closed) this.sessions.mark(id, 'failed');
       if (error instanceof ChatInterrupted) throw error;
       throw new ModelFailure('unavailable');
