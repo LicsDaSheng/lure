@@ -4,10 +4,16 @@ import {
   CompactionEntry,
   type EntryRecord,
   type LiveState,
+  ROOT_CONVERSATION_ID as root,
   type ToolDiagnostic,
   ToolResultEntry,
 } from '@earendil-works/pi-durable';
-import { sender } from '../../plugins/subagents/contract';
+import {
+  agentAction,
+  agentRef,
+  maxTaskPreview,
+  sender,
+} from '../../plugins/subagents/contract';
 import {
   appliedChanges,
   proposedChanges,
@@ -37,6 +43,25 @@ function positive(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
     ? value
     : undefined;
+}
+
+function taskPreview(value: unknown) {
+  if (typeof value !== 'string') return;
+  // Unicode 模式下只移除孤立代理项（含截断的半对）。
+  return value
+    .trimStart()
+    .slice(0, maxTaskPreview)
+    .replace(/[\uD800-\uDFFF]/gu, '')
+    .trim();
+}
+
+function agentSender(entry: EntryRecord, timestamp: number) {
+  if (entry.kind === 'lure.agentMessage')
+    return agentRef.safeParse(entry.data).data;
+  if (entry.kind !== 'lure.agentReport') return;
+  const author = sender.safeParse(entry.data).data;
+  if (author?.outcome) author.reportedAt = positive(timestamp);
+  return author;
 }
 
 export function outputTail(text: string) {
@@ -136,6 +161,8 @@ export function projectEntries(
 ) {
   const messages: ChatSnapshot['messages'] = [];
   const calls = new Map<string, ToolRecord>();
+  // 新建和复用成员都由主对话成功投递的回执确认，工具参数只取有界预览。
+  const assignments = new Map<ToolRecord, { to: string; task: string }>();
   // 成功的历史调用只处理实际差异，不再生成一份参数预览。
   const proposals = new Map<ToolRecord, () => ToolRecord['changes']>();
   let choice: ChatSnapshot['choice'];
@@ -177,11 +204,7 @@ export function projectEntries(
         };
       } else if (message.role === 'user') {
         overflow = false;
-        const author =
-          entry.kind === 'lure.agentMessage' ||
-          entry.kind === 'lure.agentReport'
-            ? sender.safeParse(entry.data).data
-            : undefined;
+        const author = agentSender(entry, message.timestamp);
         if (author) {
           const { text } = userSummary(message.content);
           messages.push({
@@ -249,6 +272,22 @@ export function projectEntries(
             status: 'unconfirmed',
             text: '结果未确认',
           };
+          if (name === 'subagent') {
+            const action = agentAction.safeParse(part.arguments?.action).data;
+            if (action) record.agentAction = action;
+            if (
+              entry.conversationId === root &&
+              (action === 'spawn' || action === 'send')
+            ) {
+              const args = part.arguments;
+              const to = action === 'spawn' ? args.name : args.to;
+              const task = taskPreview(
+                action === 'spawn' ? args.task : args.message,
+              );
+              if (typeof to === 'string' && to.trim() && to !== 'main' && task)
+                assignments.set(record, { to, task });
+            }
+          }
           if (name === 'codemode')
             record.codemode = scriptRecord(ref, part.arguments.code);
           if (name === 'read') {
@@ -301,11 +340,21 @@ export function projectEntries(
           continue;
         const diagnostics = entry.data?.diagnostics ?? [];
         const details = message.details;
-        if (record.name === 'subagent') {
-          const agent = sender.safeParse(details).data;
+        if (record.name === 'subagent' && !message.isError) {
+          const agent = agentRef.safeParse(details).data;
           if (agent) {
             record.agent = agent;
             record.path = agent.name;
+            const assignment = assignments.get(record);
+            if (
+              assignment?.to === agent.name &&
+              agent.id !== root &&
+              agent.deliveryId
+            )
+              record.delegation = {
+                task: assignment.task,
+                startedAt: positive(message.timestamp),
+              };
           }
         }
         if (

@@ -139,13 +139,18 @@ test('子代理后台运行：重连、硬中断、确认恢复、单次回报�
         1,
       );
       await button('打开子代理 检查员 · 已完成').click();
+      await expect(
+        page.getByText('已回报主对话', { exact: true }),
+      ).toBeVisible();
+      await button('子代理详情与管理').click();
       await button('归档子代理').click();
-      await expect(button('恢复子代理')).toBeEnabled();
+      await expect(button('取消归档')).toBeEnabled();
       await page.reload();
       await expect(page.getByText('汇总完成', { exact: true })).toBeVisible();
       await expect(page.getByLabel('子代理列表')).toHaveCount(0);
+      await expect(button('已归档的子代理')).toBeVisible();
       await button('检查员').click();
-      await expect(button('恢复子代理')).toBeEnabled();
+      await expect(button('取消归档')).toBeEnabled();
       await expect(page.getByText('独立检查', { exact: true })).toHaveCount(1);
       expect(requests).toHaveLength(5);
       await page.getByLabel('子代理消息').fill('追问');
@@ -154,6 +159,19 @@ test('子代理后台运行：重连、硬中断、确认恢复、单次回报�
       await button('返回主对话').click();
       await expect(button('打开子代理 检查员 · 已完成')).toBeVisible();
       await expect(page.getByText('追问结果', { exact: true })).toHaveCount(0);
+      const draft = page.getByLabel('消息', { exact: true });
+      await draft.fill('结合这条结论检查');
+      await button('检查员').click();
+      await button('切换收件人').click();
+      const picker = page.getByRole('dialog', { name: '全部子代理' });
+      await expect(picker).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(picker).toHaveCount(0);
+      await button('引用到主对话').click();
+      await expect(draft).toHaveValue(
+        '结合这条结论检查\n\n> 子代理「检查员」\n> 追问结果\n\n',
+      );
+      await expect(draft).toBeFocused();
       expect(requests).toHaveLength(6);
       expect(childModels).toEqual([
         'review-model',

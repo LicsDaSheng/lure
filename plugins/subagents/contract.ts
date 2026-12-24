@@ -2,14 +2,41 @@ import { z } from 'zod';
 
 // 1 是 Durable 的根对话。子对话 ID 只在所属会话中有效。
 export const agentId = z.int().min(2);
-export const sender = z.strictObject({
+export const agentAction = z.enum([
+  'spawn',
+  'send',
+  'answer',
+  'configure',
+  'stop',
+  'list',
+]);
+export type AgentAction = z.infer<typeof agentAction>;
+export const agentRef = z.strictObject({
   id: z.int().positive(),
   name: z.string().min(1).max(80),
-  outcome: z.enum(['answered', 'stopped', 'failed']).optional(),
+  // 同一成员可能先后收到多次委派。
+  deliveryId: z.int().positive().optional(),
+});
+export const sender = agentRef
+  .extend({
+    outcome: z.enum(['answered', 'stopped', 'failed']).optional(),
+    reportedAt: z.int().positive().optional(),
+    answerId: z.int().positive().optional(),
+  })
+  .refine(
+    ({ outcome, reportedAt, answerId }) =>
+      (reportedAt === undefined || outcome !== undefined) &&
+      (answerId === undefined || outcome === 'answered'),
+  );
+export type AgentSender = z.infer<typeof sender>;
+export const maxTaskPreview = 240;
+export const delegation = z.strictObject({
+  task: z.string().min(1).max(maxTaskPreview),
+  startedAt: z.int().positive().optional(),
 });
 export const agentInfo = z.strictObject({
   id: agentId,
-  name: sender.shape.name,
+  name: agentRef.shape.name,
   modelId: z.string(),
   tools: z.array(z.string()),
   archived: z.boolean(),

@@ -1,4 +1,4 @@
-import { ArrowLeft, Play } from 'lucide-react';
+import { Info, Play } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -6,23 +6,32 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { useStore } from 'zustand';
 import type { AgentInfo } from '../../../../plugins/subagents/contract';
-import { status } from '../../../../plugins/subagents/web';
+import { AgentPicker } from '../../../../plugins/subagents/web';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
+import { Expansion } from '../../../../plugins/tools/expansion';
 import type { ChatPage, ImageRef } from '../../../shared/chat';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import { LibraryContext } from '../library/References';
+import type { Position } from '../workbench/tabs';
+import { AgentHeader } from './AgentHeader';
+import { AgentReplies } from './AgentReplies';
 import { LoadImage } from './ChatImages';
-import { ConversationViews } from './ConversationViews';
+import { ConversationViews, isTranscriptControl } from './ConversationViews';
 import { ConversationModel } from './conversation-model';
-import { type ChatStore, emptyThread } from './store';
+import { type ChatStore, emptyThread, mergeLatest } from './store';
 import { Timeline } from './Timeline';
+import { atBottom } from './useConversationNavigator';
+import './agent-detail.css';
 
 // 当前选中的子对话才加载正文。状态栏只需要注册信息、增量和末条记录编号。
 export function SubagentView({
   agent,
+  agents,
+  position,
   chat,
   projectId,
   sessionId,
@@ -31,6 +40,8 @@ export function SubagentView({
   open,
 }: {
   agent: AgentInfo;
+  agents: AgentInfo[];
+  position?: Position;
   chat: ChatStore;
   projectId: string;
   sessionId: string;
@@ -43,14 +54,88 @@ export function SubagentView({
     (s) => s.threads[projectId] ?? emptyThread,
   );
   const { id, through, state } = agent;
-  const [model] = useState(() => new ConversationModel());
-  const [page, setPage] = useState<ChatPage>();
+  const [model] = useState(() => new ConversationModel('subagent'));
+  const pages = thread.model.agentPages;
+  const [page, setPage] = useState<ChatPage | undefined>(() => pages.get(id));
+  const paginated = useRef(pages.has(id));
+  useLayoutEffect(() => {
+    if (page && paginated.current) pages.set(id, page);
+  }, [pages, page, id]);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(false);
   const log = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const [reading] = useState<Position>(() => {
+    const saved = position?.agents?.get(id);
+    if (saved) return saved;
+    const next = { expanded: new Map<string, boolean>() };
+    if (position) {
+      position.agents ??= new Map();
+      position.agents.set(id, next);
+    }
+    return next;
+  });
+  const restored = useRef(false);
+  const anchor = useRef<number | undefined>(undefined);
+  const [citeError, setCiteError] = useState('');
   const run = thread.model.run;
+  const main = thread.model.layout;
+  const { turns } = useSyncExternalStore(main.subscribe, main.read);
+  const reported = useMemo(() => {
+    const ids = new Set<number>();
+    for (const turn of turns) {
+      for (const row of turn) {
+        const message = row.content.read();
+        if (
+          message.role === 'assistant' &&
+          message.sender?.id === id &&
+          message.sender.answerId
+        )
+          ids.add(message.sender.answerId);
+      }
+    }
+    return ids;
+  }, [turns, id]);
+  const cite = useCallback(
+    (text: string) => {
+      const original = chat.store.getState().threads[projectId];
+      if (original?.sessionId !== sessionId || original.agentId !== id) return;
+      const source = agent.name.replace(/\s+/g, ' ');
+      const quote = `> 子代理「${source}」\n> ${text.replace(/\r\n?|\n/g, '\n> ')}\n\n`;
+      const draft = original.draft ? `${original.draft}\n\n${quote}` : quote;
+      if (draft.length > 64000) {
+        setCiteError(
+          '引用后将超过 64,000 字符。请先精简主对话草稿，或复制部分回复。',
+        );
+        return;
+      }
+      chat.compose(projectId, { draft, agentId: undefined });
+    },
+    [chat, projectId, sessionId, id, agent.name],
+  );
+  const replies = useMemo(() => ({ reported, cite }), [reported, cite]);
+  useEffect(() => {
+    function back(event: KeyboardEvent) {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.repeat ||
+        event.defaultPrevented ||
+        !log.current ||
+        log.current.closest('[inert],[hidden]') ||
+        (event.target instanceof Element &&
+          event.target.closest('dialog,[popover]')) ||
+        (typeof HTMLElement.prototype.showPopover === 'function' &&
+          document.querySelector(':popover-open')) ||
+        document.querySelector('dialog[open]')
+      )
+        return;
+      event.preventDefault();
+      open(1);
+    }
+    window.addEventListener('keydown', back);
+    return () => window.removeEventListener('keydown', back);
+  }, [open]);
   const busy = !!run && state === 'working';
   const draft = thread.agentDrafts?.[id] ?? '';
   const disabled =
@@ -78,21 +163,7 @@ export function SubagentView({
       .then(
         (latest) => {
           if (!current) return;
-          setPage((old) => {
-            if (!old || !latest.truncated) return latest;
-            const index = old.messages.findIndex(
-              (m) => m.id === latest.messages[0]?.id,
-            );
-            return index < 0
-              ? latest
-              : {
-                  ...old,
-                  messages: [
-                    ...old.messages.slice(0, index),
-                    ...latest.messages,
-                  ],
-                };
-          });
+          setPage((old) => mergeLatest(old, latest));
         },
         () => {
           if (current) setFailed(true);
@@ -112,6 +183,10 @@ export function SubagentView({
         page.olderEntryId,
         id,
       );
+      const box = log.current;
+      if (!box) return;
+      paginated.current = true;
+      anchor.current = box.scrollHeight - box.scrollTop;
       setPage((latest) =>
         latest && latest.olderEntryId === page.olderEntryId
           ? { ...older, messages: [...older.messages, ...latest.messages] }
@@ -160,12 +235,37 @@ export function SubagentView({
           }
         : undefined,
     );
-    const box = log.current;
-    if (box && follow.current) box.scrollTop = box.scrollHeight;
   }, [model, messages, agent, busy, run, id, through]);
+  const layout = useSyncExternalStore(
+    model.layout.subscribe,
+    model.layout.read,
+  );
+  useLayoutEffect(() => {
+    const box = log.current;
+    if (!box || !page || layout !== model.layout.read()) return;
+    if (anchor.current !== undefined) {
+      box.scrollTop = box.scrollHeight - anchor.current;
+      reading.top = box.scrollTop;
+      anchor.current = undefined;
+    } else if (!restored.current || reading.top === undefined) {
+      box.scrollTop = reading.top ?? box.scrollHeight;
+    }
+    restored.current = true;
+  }, [layout, model, page, reading]);
+  useEffect(() => {
+    const box = log.current;
+    if (!box?.firstElementChild || typeof ResizeObserver === 'undefined')
+      return;
+    const resize = new ResizeObserver(() => {
+      if (reading.top === undefined) box.scrollTop = box.scrollHeight;
+    });
+    resize.observe(box.firstElementChild);
+    resize.observe(box);
+    return () => resize.disconnect();
+  }, [reading]);
   const send = () => {
     if (!canSend) return;
-    follow.current = true;
+    reading.top = undefined;
     void chat.agent(projectId, {
       mode: 'agent',
       action: 'send',
@@ -185,145 +285,135 @@ export function SubagentView({
       loadImage={loadImage}
       older={older}
     >
-      <div
-        className="chat-log"
-        ref={log}
-        onScroll={(event) => {
-          const node = event.currentTarget;
-          follow.current =
-            node.scrollHeight - node.scrollTop - node.clientHeight < 60;
-        }}
-      >
-        <div className="chat-transcript" role="log" aria-label="子代理对话">
-          {failed && (
-            <button
-              className="model-button"
-              type="button"
-              onClick={() => setRetry(retry + 1)}
-            >
-              加载失败，重试
-            </button>
-          )}
-          {older && (
-            <button
-              type="button"
-              className="chat-older"
-              onClick={loadOlder}
-              disabled={loading}
-            >
-              {older.label}
-            </button>
-          )}
-          <LoadImage.Provider value={loadImage}>
-            <LibraryContext.Provider value={null}>
-              <Timeline
-                detail={detail}
-                model={model}
-                modelId={agent.modelId}
-                loadDetail={loadDetail}
-              />
-            </LibraryContext.Provider>
-          </LoadImage.Provider>
-        </div>
-      </div>
-      <div className="chat-compose-area">
-        <div className="agent-heading">
-          <button
-            type="button"
-            className="agent-link"
-            aria-label="返回主对话"
-            onClick={() => open(1)}
-          >
-            <ArrowLeft size={15} />
-            主对话
-          </button>
-          <strong>{agent.name}</strong>
-          <span>{agent.archived ? '已归档' : status[state]}</span>
-          {busy && (
-            <button
-              type="button"
-              className="model-button"
-              disabled={disabled}
-              onClick={() =>
-                void chat.agent(projectId, {
-                  mode: 'agent',
-                  action: 'stop',
-                  id,
-                })
-              }
-            >
-              停止子代理
-            </button>
-          )}
-          <button
-            type="button"
-            className="model-button"
-            disabled={disabled}
-            onClick={() =>
-              void chat.agent(projectId, {
-                mode: 'agent',
-                action: agent.archived ? 'restore' : 'archive',
-                id,
-              })
-            }
-          >
-            {agent.archived ? '恢复子代理' : '归档子代理'}
-          </button>
-        </div>
-        <p className="chat-hint">
-          {agent.modelId} · {agent.tokens.toLocaleString()} tokens
-          {agent.cost > 0 ? ` · $${agent.cost.toFixed(4)}` : ''} ·{' '}
-          {agent.workspaceId ? '独立工作区' : '共享工作区'} ·{' '}
-          {agent.tools.join('、')}
-        </p>
-        {thread.error && <p role="alert">{thread.error}</p>}
-        {thread.snapshot?.state === 'recovery' && !run && (
-          <p role="alert">请先返回主对话确认恢复或放弃任务。</p>
-        )}
-        <form
-          className="chat-composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            send();
+      <div className="agent-thread">
+        <AgentHeader
+          agent={agent}
+          agents={agents}
+          open={open}
+          busy={busy}
+          disabled={!!disabled}
+          control={(action) =>
+            void chat.agent(projectId, { mode: 'agent', action, id })
+          }
+        />
+        <div
+          className="chat-log"
+          ref={log}
+          onClickCapture={(event) => {
+            if (isTranscriptControl(event.target))
+              reading.top = event.currentTarget.scrollTop;
+          }}
+          onWheel={(event) => {
+            if (event.deltaY > 0 && atBottom(event.currentTarget))
+              reading.top = undefined;
+          }}
+          onScroll={(event) => {
+            const node = event.currentTarget;
+            if (restored.current)
+              reading.top = atBottom(node) ? undefined : node.scrollTop;
           }}
         >
-          <textarea
-            aria-label="子代理消息"
-            rows={2}
-            maxLength={64000}
-            placeholder={
-              agent.archived
-                ? '发送消息将恢复此子代理'
-                : `向 ${agent.name} 发送消息`
-            }
-            value={draft}
-            onChange={(e) =>
-              chat.patch(projectId, {
-                agentDrafts: { ...thread.agentDrafts, [id]: e.target.value },
-              })
-            }
-            onKeyDown={(e) => {
-              if (
-                e.key === 'Enter' &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                if (!e.repeat) send();
-              }
-            }}
-          />
-          <div className="chat-controls">
-            <button
-              type="submit"
-              className="chat-submit"
-              aria-label="发送给子代理"
-              disabled={!canSend}
-            >
-              <Play size={12} fill="currentColor" />
-            </button>
+          <div className="chat-transcript" role="log" aria-label="子代理对话">
+            {failed && (
+              <button
+                className="model-button"
+                type="button"
+                onClick={() => setRetry(retry + 1)}
+              >
+                加载失败，重试
+              </button>
+            )}
+            {older && (
+              <button
+                type="button"
+                className="chat-older"
+                onClick={loadOlder}
+                disabled={loading}
+              >
+                {older.label}
+              </button>
+            )}
+            <LoadImage.Provider value={loadImage}>
+              <LibraryContext.Provider value={null}>
+                <AgentReplies.Provider value={replies}>
+                  <Expansion.Provider value={reading.expanded}>
+                    <Timeline
+                      detail={detail}
+                      model={model}
+                      modelId={agent.modelId}
+                      loadDetail={loadDetail}
+                    />
+                  </Expansion.Provider>
+                </AgentReplies.Provider>
+              </LibraryContext.Provider>
+            </LoadImage.Provider>
           </div>
-        </form>
+        </div>
+        <div className="chat-compose-area">
+          <p className="agent-reply-hint">
+            <Info size={14} aria-hidden="true" />
+            追问结果默认留在这里。引用只会加入主对话草稿，不会自动发送。
+          </p>
+          {citeError && <p role="alert">{citeError}</p>}
+          {thread.error && <p role="alert">{thread.error}</p>}
+          {thread.snapshot?.state === 'recovery' && !run && (
+            <p role="alert">请先返回主对话确认恢复或放弃任务。</p>
+          )}
+          <form
+            className="chat-composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send();
+            }}
+          >
+            <textarea
+              aria-label="子代理消息"
+              rows={2}
+              maxLength={64000}
+              placeholder={
+                agent.archived
+                  ? '发送消息将取消归档并继续执行'
+                  : '继续追问或补充要求…'
+              }
+              value={draft}
+              onChange={(e) =>
+                chat.patch(projectId, {
+                  agentDrafts: { ...thread.agentDrafts, [id]: e.target.value },
+                })
+              }
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.nativeEvent.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  if (!e.repeat) send();
+                }
+              }}
+            />
+            <div className="chat-controls">
+              <AgentPicker
+                agents={agents}
+                current={agent}
+                open={open}
+                recipient
+              />
+              <span className="agent-model" title={agent.modelId}>
+                {agent.modelId}
+              </span>
+              <button
+                type="submit"
+                className="chat-submit"
+                aria-label="发送给子代理"
+                disabled={!canSend}
+              >
+                <Play size={12} fill="currentColor" />
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </ConversationViews>
   );

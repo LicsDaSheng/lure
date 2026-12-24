@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import {
+  agentAction,
   agentControl,
   agentId,
   agentInfo,
+  agentRef,
+  delegation,
   sender,
 } from '../../plugins/subagents/contract';
 import {
@@ -240,7 +243,9 @@ export const toolRecord = z.strictObject({
   id: z.string(),
   modelCall: modelCall.optional(),
   role: z.literal('tool'),
-  agent: sender.optional(),
+  agent: agentRef.optional(),
+  agentAction: agentAction.optional(),
+  delegation: delegation.optional(),
   name: z.string().min(1).max(256),
   path: z.string().max(512),
   status: z.enum(['pending', 'running', 'success', 'failed', 'unconfirmed']),

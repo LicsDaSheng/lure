@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { Markdown } from '../../../../plugins/markdown/web';
+import { useExpansion } from '../../../../plugins/tools/expansion';
 import { thinking, thoughtIcon } from './progress';
 
 export const ThoughtRow = memo(function ThoughtRow({
@@ -15,8 +16,7 @@ export const ThoughtRow = memo(function ThoughtRow({
   expanded?: boolean;
 }) {
   const autoOpen = expanded || streaming;
-  const [open, setOpen] = useState(autoOpen);
-  useLayoutEffect(() => setOpen(autoOpen), [autoOpen]);
+  const [open, setOpen] = useExpansion(`thought:${id}:${autoOpen}`, autoOpen);
   const [elapsed, setElapsed] = useState<number>();
   const start = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {

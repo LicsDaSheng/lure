@@ -19,6 +19,7 @@ export type Position = {
   left?: number;
   raw?: boolean;
   expanded: Map<string, boolean>;
+  agents?: Map<number, Position>;
 };
 export function createTabs() {
   const positions = new Map<string, Position>();

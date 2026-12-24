@@ -2,19 +2,21 @@ import { memo, useMemo, useSyncExternalStore } from 'react';
 import type { LoadToolDetail } from '../../../../plugins/tools/contract';
 import type { TranscriptDetail } from '../../../shared/ipc';
 import { Activity } from './Activity';
+import { AgentTasks, collectTasks, type TaskGroup } from './AgentTasks';
 import type { ConversationModel, Layout, Row } from './conversation-model';
 import { MessageRow } from './MessageRow';
 import { finalAnswer } from './navigator-model';
 import { progressFor, thinking } from './progress';
 
-function rows(turn: Row[], detail: TranscriptDetail) {
+function rows(turn: Row[], detail: TranscriptDetail, group?: TaskGroup) {
   const answer = finalAnswer(turn);
   const items: (Row | Row[])[] = [];
   for (const message of turn) {
+    if (group?.hidden.has(message)) continue;
     const content = message.content.read();
     if (
-      (content.role === 'assistant' && content.sender) ||
-      (content.role === 'tool' && content.name === 'subagent')
+      message === group?.tasks[0]?.row ||
+      (content.role === 'assistant' && content.sender)
     ) {
       items.push(message);
       continue;
@@ -45,8 +47,9 @@ const Turn = memo(function Turn({
   live,
   loadDetail,
   modelId,
-}: Options & { turn: Row[]; index: number; live?: Layout }) {
-  const items = useMemo(() => rows(turn, detail), [turn, detail]);
+  group,
+}: Options & { turn: Row[]; index: number; live?: Layout; group?: TaskGroup }) {
+  const items = useMemo(() => rows(turn, detail, group), [turn, detail, group]);
   return (
     <section
       className="chat-turn"
@@ -71,6 +74,8 @@ const Turn = memo(function Turn({
                     : undefined
             }
           />
+        ) : group && group.tasks[0]?.row === item ? (
+          <AgentTasks key={item.id} group={group} id={item.id} />
         ) : (
           <MessageRow
             key={item.id}
@@ -117,6 +122,7 @@ export const Timeline = memo(function Timeline({
     if (last?.length) visible.push(last);
     return visible;
   }, [layout, detail]);
+  const groups = useMemo(() => collectTasks(turns), [turns]);
   const tail = turns.at(-1)?.at(-1);
   const progress = progressFor(layout);
   const generating = detail === 1 && !!layout.answering;
@@ -131,6 +137,7 @@ export const Timeline = memo(function Timeline({
               ?.id ?? turn[0]?.id
           }
           turn={turn}
+          group={groups.get(turn)}
           index={index}
           detail={detail}
           loadDetail={loadDetail}
