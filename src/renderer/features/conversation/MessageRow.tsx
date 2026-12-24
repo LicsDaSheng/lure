@@ -6,6 +6,7 @@ import { ToolCard, ToolResult } from '../../../../plugins/tools/web';
 import { AgentMessage, AnswerActions } from './AgentReplies';
 import { MessageImages } from './ChatImages';
 import type { Row } from './conversation-model';
+import { MessageSkills } from './MessageSkills';
 import { thoughtIcon } from './progress';
 import { ThoughtRow } from './ThoughtRow';
 
@@ -96,6 +97,7 @@ export const MessageRow = memo(function MessageRow({
       </h3>
       {user ? (
         <>
+          <MessageSkills skills={message.skills} />
           {message.imageCount && (
             <MessageImages id={message.id} count={message.imageCount} />
           )}

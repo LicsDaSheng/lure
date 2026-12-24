@@ -1,6 +1,14 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
+import { developmentRoot } from '../../src/main/data-root';
 import { migrate, migrations, openApp } from '../../src/main/database';
 import { materials } from '../../src/main/database/migrations/008';
 import { agentKnowledge } from '../../src/main/database/migrations/009';
@@ -250,6 +258,68 @@ test.each([
   }
 });
 
+test('旧 Skills 014 开发库重开时保留技能策略，补齐模型偏好和视觉字段', () => {
+  const root = temp();
+  const old = new DatabaseSync(join(root, 'app.sqlite'));
+  try {
+    migrate(old, [
+      ...migrations.slice(0, 13),
+      `ALTER TABLE settings ADD COLUMN skillPolicy TEXT NOT NULL DEFAULT '{"user":true,"project":false,"roam":false}' CHECK(json_valid(skillPolicy));
+       ALTER TABLE projects ADD COLUMN skillOverrides TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(skillOverrides));`,
+    ]);
+    const projects = new Projects(old);
+    projects.add('project', root, '旧项目');
+    projects.skills(undefined, { user: false });
+    projects.skills('project', { project: true });
+    old.exec(`
+      INSERT INTO model_providers(id,kind,name,base_url,created_at,updated_at)
+        VALUES ('gateway','openai_compatible','网关','https://gateway.example',1,1);
+      INSERT INTO provider_models(provider_id,model_id,name,is_manual,enabled)
+        VALUES ('gateway','a','手动',1,0);
+    `);
+  } finally {
+    old.close();
+  }
+  const db = openApp(root);
+  try {
+    expect(new Projects(db).skills('project')).toEqual({
+      global: { user: false, project: false, roam: false },
+      overrides: { project: true },
+      effective: { user: false, project: true, roam: false },
+    });
+    expect(new ModelRepository(db).models('gateway')).toMatchObject([
+      { id: 'a', enabled: false },
+    ]);
+    expect(db.prepare('SELECT * FROM provider_models').get()).toMatchObject({
+      reported_vision: null,
+      vision_override: null,
+    });
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('016 升级为存量项目补齐默认技能策略，未覆盖的字段继承全局设置', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrate(db, migrations.slice(0, 16));
+    const projects = new Projects(db);
+    projects.add('project', temp(), '旧项目');
+    migrate(db);
+    const defaults = { user: true, project: false, roam: false };
+    expect(projects.skills('project')).toEqual({
+      global: defaults,
+      overrides: {},
+      effective: defaults,
+    });
+    projects.skills(undefined, { user: false });
+    expect(projects.skills('project').effective.user).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
 test('迁移失败回滚', () => {
   const db = new DatabaseSync(join(temp(), 'rollback.sqlite'));
   try {
@@ -342,14 +412,66 @@ test('008 升级失败回滚，重开 011 默认启用全局检索，不从旧�
   }
 });
 
+function createNewerDatabase(dir: string) {
+  const db = openApp(dir);
+  try {
+    db.prepare('INSERT INTO schema_migrations VALUES(?,0)').run(
+      migrations.length + 1,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+test('开发工作树的数据库和会话按检出路径隔离，不改动主检出的高版本库', () => {
+  const home = temp();
+  const main = temp();
+  const shared = join(home, '.lure-dev');
+  expect(developmentRoot(home, main)).toBe(shared);
+  mkdirSync(join(main, '.git'));
+  expect(developmentRoot(home, main)).toBe(shared);
+  createNewerDatabase(shared);
+  const original = readFileSync(join(shared, 'app.sqlite'));
+
+  const checkout = temp();
+  const other = temp();
+  for (const dir of [checkout, other]) {
+    writeFileSync(join(dir, '.git'), 'gitdir: ../repo/.git/worktrees/dev');
+  }
+  const first = developmentRoot(home, checkout);
+  const second = developmentRoot(home, other);
+  expect(first).not.toBe(second);
+  expect(first).not.toBe(shared);
+  const local = openApp(first);
+  try {
+    new Settings(local).update({ theme: 'dark' });
+    writeFileSync(join(first, 'sessions', 'marker'), 'local');
+  } finally {
+    local.close();
+  }
+  const alias = join(home, 'alias');
+  symlinkSync(checkout, alias, 'junction');
+  const reopened = openApp(developmentRoot(home, alias));
+  const sibling = openApp(second);
+  try {
+    expect(new Settings(reopened).get().theme).toBe('dark');
+    expect(new Settings(sibling).get().theme).toBe('light');
+    expect(existsSync(join(second, 'sessions', 'marker'))).toBe(false);
+    expect(readFileSync(join(shared, 'app.sqlite')).equals(original)).toBe(
+      true,
+    );
+  } finally {
+    reopened.close();
+    sibling.close();
+  }
+});
+
 test('不打开高版本的应用库', () => {
   const dir = temp();
-  const db = openApp(dir);
-  db.prepare('INSERT INTO schema_migrations VALUES(?,0)').run(
-    migrations.length + 1,
+  createNewerDatabase(dir);
+  expect(() => openApp(dir)).toThrow(
+    `不支持的数据库版本：当前为 ${migrations.length + 1}，此版本最高支持 ${migrations.length}`,
   );
-  db.close();
-  expect(() => openApp(dir)).toThrow('不支持的数据库版本');
 });
 
 test('从初版库原地升级，旧会话绑定项目本地工作区', async () => {

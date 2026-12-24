@@ -576,6 +576,89 @@ test('SSH 授权令牌一次有效，同机器共用连接，过期版本不得�
   }
 });
 
+test('SSH 技能目录、首轮自动发现和正文展开共用目标机环境，不接受本机的同名引用', async () => {
+  const sdk = await import('@earendil-works/pi-env');
+  const { manager, root } = fixture(true);
+  const { input, gateway } = await import('../fixtures/tool-gateway');
+  const { sendChat } = await import('../../src/agent/chat');
+  const connect = vi.spyOn(sdk, 'sshConnection').mockImplementation(() => ({
+    connection: new sdk.Connection({ command: [sdk.localDaemon()] }),
+    remote: () => undefined,
+  }));
+  const local = join(root, 'client'),
+    home = join(root, 'ssh');
+  vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', local);
+  const machine = {
+    ...remote,
+    home,
+    platform:
+      process.platform === 'win32' ? ('windows' as const) : ('posix' as const),
+  };
+  const policy = { user: true, project: false, roam: false };
+  const target = { cwd: root, projectId: 'project', workspaceId: 'project' };
+  const bodies = gateway([]);
+  try {
+    for (const [place, tool, name, desc] of [
+      [local, '.lure', 'demo', '本机独有'],
+      [home, '.lure', 'demo', '远端独有'],
+      [local, '.claude', 'client', '本机独有 Claude Code'],
+      [home, '.dsh', 'server', '远端独有 DeepSeek Harness'],
+    ] as const) {
+      const folder = join(place, tool, 'skills', name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(
+        join(folder, 'SKILL.md'),
+        `---\ndescription: ${desc}说明\n---\n${desc}正文`,
+      );
+    }
+    const list = async (ssh: boolean) => {
+      const { skillListing } = await manager.execute({
+        action: 'skills',
+        target: ssh ? { ...target, machine } : target,
+        policy,
+      });
+      assert(skillListing?.status === 'ready' && skillListing.skills[0]);
+      expect(skillListing.skills.map((item) => item.name)).toEqual([
+        'demo',
+        ssh ? 'server' : 'client',
+      ]);
+      const { id, source, name, description } = skillListing.skills[0];
+      expect(description).toBe(ssh ? '远端独有说明' : '本机独有说明');
+      return { id, source, name };
+    };
+    const localRef = await list(false),
+      remoteRef = await list(true);
+    const run = (ref: typeof localRef) =>
+      sendChat(
+        temp(),
+        { ...input, skills: [ref] },
+        new AbortController().signal,
+        vi.fn(),
+        false,
+        { projectRoot: root, machine, skillPolicy: policy },
+        undefined,
+        undefined,
+        undefined,
+        manager,
+      );
+    await expect(run(localRef)).rejects.toThrow('skill');
+    expect((await run(remoteRef)).state).toBe('idle');
+    expect(bodies).toHaveLength(1);
+    expect(JSON.stringify(bodies)).toContain('远端独有说明');
+    expect(JSON.stringify(bodies)).toContain('远端独有正文');
+    expect(JSON.stringify(bodies)).toContain('远端独有 DeepSeek Harness说明');
+    expect(JSON.stringify(bodies)).not.toContain(
+      '远端独有 DeepSeek Harness正文',
+    );
+    expect(JSON.stringify(bodies)).not.toContain('本机独有');
+    expect(connect).toHaveBeenCalledTimes(1);
+  } finally {
+    connect.mockRestore();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
+
 test('项目 MCP 工具进入模型工具表，并行聊天使用各自目录，离线只读重开不启动服务', async () => {
   const { manager, root } = fixture();
   const { input, gateway } = await import('../fixtures/tool-gateway');

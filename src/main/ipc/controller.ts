@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { type Command, command, response } from '../../shared/ipc';
+import { SkillFailure } from '../../shared/skills';
 import { ModelFailure } from '../models/discovery';
 import { LibraryFailure } from '../repositories/library';
 import { ChatInterrupted } from '../runtime/host';
@@ -23,7 +24,7 @@ export function controller(execute: (cmd: Command) => Promise<unknown>) {
       });
     } catch (failure) {
       const error =
-        failure instanceof LibraryFailure
+        failure instanceof SkillFailure || failure instanceof LibraryFailure
           ? failure.code
           : failure instanceof ChatInterrupted
             ? failure.reason

@@ -1,6 +1,7 @@
 import {
   Archive,
   ArrowLeft,
+  BookOpen,
   ChevronDown,
   Cpu,
   Search,
@@ -13,6 +14,11 @@ import type { useModelSnapshot } from '../models/useModelSnapshot';
 import { ArchivedProjects } from './ArchivedProjects';
 import { NetworkProxy } from './NetworkProxy';
 import { SettingSwitch } from './SettingSwitch';
+import {
+  type SkillContext,
+  SkillsSettings,
+  userSkillDirectories,
+} from './SkillsSettings';
 
 const groups = [
   {
@@ -31,6 +37,12 @@ const groups = [
         icon: Cpu,
         keywords:
           '模型提供商 OpenAI Codex ChatGPT DeepSeek OpenAI 兼容接口 兼容模式 API Key 网关 授权 手动添加模型 常用 默认模型',
+      },
+      {
+        key: 'skills',
+        title: 'Skills',
+        icon: BookOpen,
+        keywords: `技能 用户技能 项目技能 技能目录 Pi Roam SKILL.md ${userSkillDirectories}`,
       },
     ],
   },
@@ -240,9 +252,13 @@ export function SettingsPage({
   select,
   leave,
   models,
+  skills,
   ...general
 }: Navigation &
-  GeneralProps & { models: ReturnType<typeof useModelSnapshot> }) {
+  GeneralProps & {
+    models: ReturnType<typeof useModelSnapshot>;
+    skills: SkillContext;
+  }) {
   const [modelPage, resetModelPage] = useState(0);
   return (
     <main className="settings-page" aria-label="设置">
@@ -260,6 +276,8 @@ export function SettingsPage({
         <div className="settings-content" key={section}>
           {section === 'general' ? (
             <GeneralSettings {...general} />
+          ) : section === 'skills' ? (
+            <SkillsSettings {...skills} />
           ) : section === 'archived' ? (
             <ArchivedProjects />
           ) : (

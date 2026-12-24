@@ -77,6 +77,9 @@
   bottom: 100%;
   left: 0;
   width: min(430px, 100%);
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   z-index: 5;
   color: var(--foreground);
@@ -92,8 +95,60 @@
   padding: 5px 10px;
   border-radius: 6px;
 }
-.env-suggestions button svg {
+.env-suggestions fieldset,
+.env-skill-chips {
+  min-width: 0;
+}
+.env-suggestions p {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+.env-suggestions span {
+  min-width: 0;
+}
+.env-suggestions button small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.env-skill-chips,
+.env-skill-chip {
+  display: flex;
+  align-items: center;
+}
+.env-skill-chips {
+  padding: 8px 12px 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.env-skill-chip {
+  max-width: min(100%, 250px);
+  color: var(--primary);
+  background: var(--selected);
+  border-radius: 8px;
+}
+.env-skill-chip button {
+  min-height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: 7px;
+  gap: 4px;
+}
+.env-suggestions button svg,
+.env-skill-chip button svg,
+.env-skill-chip button:last-child {
   flex: none;
+}
+.env-skill-chip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.env-skill-chip button:hover {
+  background: var(--hover);
 }
 .env-toggle {
   min-height: 26px;

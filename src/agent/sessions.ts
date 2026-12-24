@@ -16,6 +16,8 @@ import { retryPolicy } from './model-retry';
 import { offline } from './models';
 import { projectContextSections } from './project-context';
 import type { ProjectToolPlan } from './project-tools';
+import { SkillCatalog } from './skills/catalog';
+import { skillSection } from './skills/prompt';
 
 async function storage(dir: string, existing: boolean) {
   const file = join(dir, 'session.sqlite');
@@ -64,10 +66,13 @@ export async function openHarness(
     if (!readOnly) {
       registry.install({
         name: 'lure.project-context',
-        sections: projectContextSections(
-          project?.projectRoot,
-          project?.machine?.name,
-        ),
+        sections: [
+          ...projectContextSections(
+            project?.projectRoot,
+            project?.machine?.name,
+          ),
+          skillSection(project, environments?.skills ?? new SkillCatalog()),
+        ],
       });
     }
     return await Harness.open(

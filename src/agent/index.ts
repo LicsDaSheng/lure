@@ -2,6 +2,7 @@ import { setGlobalProxyFromEnv } from 'node:http';
 import { type ChatProgress, stopRequest } from '../shared/chat';
 import { workerCommand } from '../shared/ipc';
 import { proxyRuntime, proxySettings } from '../shared/proxy';
+import { SkillFailure } from '../shared/skills';
 import { RunActivity } from './activity';
 import {
   capabilities,
@@ -92,9 +93,14 @@ async function start() {
     else if (cmd.type === 'chat-queue') {
       const { requestId, targetId, operation } = cmd;
       const queue = jobs.get(targetId)?.queue;
-      const fail = () => port.postMessage({ type: 'chat-failed', requestId });
+      const fail = (error?: unknown) =>
+        port.postMessage({
+          type: 'chat-failed',
+          requestId,
+          ...(error instanceof SkillFailure && { reason: error.code }),
+        });
       if (!queue) return fail();
-      void queue(operation).then(
+      void queue(operation, cmd.skillPolicy).then(
         () => port.postMessage({ type: 'chat-result', requestId, value: null }),
         fail,
       );
@@ -200,11 +206,12 @@ async function start() {
           )
             value.stopReason = stopRequest.safeParse(cancel.signal.reason).data;
           port.postMessage({ type: 'chat-result', requestId, value });
-        } catch {
+        } catch (error) {
           port.postMessage({
             type: 'chat-failed',
             requestId,
             ...(cmd.type === 'chat-history' && { reason: 'storage' }),
+            ...(error instanceof SkillFailure && { reason: error.code }),
           });
         } finally {
           if (exclusive) writers.delete(dir);
